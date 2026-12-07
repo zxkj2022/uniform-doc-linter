@@ -1,0 +1,239 @@
+/**
+ * Shared type contracts for UniForm · 格度.
+ * Engine, rule pack and UI all speak these types — no `any` leaks.
+ */
+import type JSZip from 'jszip';
+
+/* ------------------------------------------------------------------ */
+/* Rule pack (JSON-serialisable, import / export friendly)              */
+/* ------------------------------------------------------------------ */
+
+export type Severity = 'error' | 'warning' | 'pass';
+
+/** `off` lets a rule pack disable a dimension without deleting it. */
+export type RuleSeverity = Severity | 'off';
+
+export type FieldKind =
+  | 'text'
+  | 'gender'
+  | 'ethnic'
+  | 'political'
+  | 'birthYearMonth'
+  | 'idCard'
+  | 'phone'
+  | 'longText';
+
+export interface FieldRule {
+  key: string;
+  label: string;
+  /** Header texts that identify this field inside the form table. */
+  aliases: string[];
+  required: boolean;
+  kind: FieldKind;
+  /** `gender` / `political`: canonical values. */
+  allowedValues?: string[];
+  /** `political`: colloquial form -> canonical full name. */
+  aliasMap?: Record<string, string>;
+  /** `ethnic`: suffix that must be present (e.g. `族`). */
+  requiredSuffix?: string;
+  /** `birthYearMonth`: canonical output format. */
+  canonicalFormat?: string;
+  /** `longText`: minimum length + severity of a shortfall. */
+  minLength?: number;
+  minLengthSeverity?: Severity;
+}
+
+export type CrossCheckKind = 'idGender' | 'idBirthYearMonth';
+
+export interface CrossRule {
+  id: string;
+  kind: CrossCheckKind;
+  /** Source field key (must be an `idCard` field). */
+  from: string;
+  /** Target field key (`gender` or `birthYearMonth`). */
+  to: string;
+  severity: Severity;
+  enabled: boolean;
+}
+
+export interface RulePack {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  updatedAt: string;
+  fileName: {
+    /** JS-compatible regular expression source. */
+    pattern: string;
+    patternDescription: string;
+    example: string;
+    /** `{学号}` / `{姓名}` / `{表名}` placeholders. */
+    renameTemplate: string;
+    defaultFormName: string;
+  };
+  fonts: {
+    whitelist: string[];
+    severity: RuleSeverity;
+  };
+  pagination: {
+    renderedPageBreakSeverity: RuleSeverity;
+    manualBreakInTableSeverity: RuleSeverity;
+    manualBreakInBodySeverity: RuleSeverity;
+  };
+  idCard: {
+    /** Valid two-digit province prefixes (GB/T 2260). */
+    provinceCodes: string[];
+    minYear: number;
+    maxYear: number;
+  };
+  phone: {
+    pattern: string;
+    patternDescription: string;
+  };
+  ethnicGroups: string[];
+  fields: FieldRule[];
+  crossChecks: CrossRule[];
+  scoring: {
+    base: number;
+    errorPenalty: number;
+    warningPenalty: number;
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Document model                                                      */
+/* ------------------------------------------------------------------ */
+
+export interface CellModel {
+  /** 1-based logical row. */
+  row: number;
+  /** 1-based logical column of the cell's left edge. */
+  col: number;
+  colSpan: number;
+  rowSpan: number;
+  text: string;
+  /** Live `<w:tc>` element — the write-back target. */
+  tc: Element;
+  /** Fonts referenced by runs inside this cell. */
+  fonts: string[];
+  /** True for the lower cells of a vertical merge (no own content). */
+  continuation: boolean;
+}
+
+export interface TableModel {
+  /** 1-based table ordinal inside the document. */
+  index: number;
+  rows: CellModel[][];
+  /** Dense logical matrix; merged continuations point at their origin cell. */
+  matrix: (CellModel | null)[][];
+  columnCount: number;
+  /** `<w:gridCol w:w>` values in twips, used for a faithful preview. */
+  colWidths: number[];
+  tbl: Element;
+}
+
+/** Body content in document order, so the preview keeps paragraphs and tables interleaved. */
+export type BodyBlock =
+  | { kind: 'paragraph'; text: string }
+  | { kind: 'table'; tableIndex: number };
+
+export interface PageBreakMark {
+  kind: 'rendered' | 'manual';
+  /** True when the mark sits inside a table (the usual 串页 symptom). */
+  inTable: boolean;
+  tableIndex: number | null;
+  /** 1-based logical row when inside a table. */
+  row: number | null;
+  col: number | null;
+  /** Owning paragraph text, truncated for display. */
+  context: string;
+  element: Element;
+}
+
+export interface ParsedDocx {
+  fileName: string;
+  zip: JSZip;
+  document: Document;
+  tables: TableModel[];
+  /** Body-level paragraph texts (table content excluded). */
+  paragraphs: string[];
+  /** Paragraphs and tables in document order. */
+  blocks: BodyBlock[];
+  fonts: string[];
+  pageBreaks: PageBreakMark[];
+}
+
+export interface FieldExtraction {
+  key: string;
+  label: string;
+  value: string;
+  /** `Table 1 · R2C4` */
+  coordinate: string;
+  tableIndex: number;
+  row: number;
+  col: number;
+  tc: Element | null;
+  fonts: string[];
+}
+
+/* ------------------------------------------------------------------ */
+/* Diagnostics                                                         */
+/* ------------------------------------------------------------------ */
+
+export type DiagnosticLayer = 'file' | 'layout' | 'field' | 'cross';
+
+export type FixAction =
+  | { type: 'cellText'; fieldKey: string; newValue: string }
+  | { type: 'rename'; newFileName: string };
+
+export interface Diagnostic {
+  id: string;
+  code: string;
+  layer: DiagnosticLayer;
+  severity: Severity;
+  /** Field display name, e.g. `民族`. */
+  title: string;
+  fieldKey?: string;
+  /** `Table 1 · R2C4` — empty for file-level findings. */
+  coordinate: string;
+  location?: { tableIndex: number; row: number; col: number };
+  originalValue: string;
+  /** What the standard requires. */
+  expected: string;
+  message: string;
+  autoFixable: boolean;
+  fix?: FixAction;
+}
+
+export interface ValidationResult {
+  fileName: string;
+  rulePackId: string;
+  diagnostics: Diagnostic[];
+  fields: Record<string, FieldExtraction>;
+  score: number;
+  errorCount: number;
+  warningCount: number;
+  passCount: number;
+  autoFixableCount: number;
+  /** No errors at all — the file can be submitted as-is. */
+  passed: boolean;
+  suggestedFileName: string;
+  durationMs: number;
+}
+
+export interface AppliedFix {
+  code: string;
+  title: string;
+  coordinate: string;
+  before: string;
+  after: string;
+}
+
+/** A file loaded into the workbench (upload, demo sample, or batch hand-off). */
+export interface SourceFile {
+  fileName: string;
+  bytes: Uint8Array;
+  origin: 'upload' | 'demo' | 'batch';
+  /** Human label for demo samples. */
+  label?: string;
+}
