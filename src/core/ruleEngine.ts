@@ -1,0 +1,878 @@
+/**
+ * ruleEngine.ts — deterministic three-layer QC engine.
+ *
+ * Layer 1 文件层: file naming.
+ * Layer 2 排版层: pagination marks + font whitelist.
+ * Layer 3 字段与交叉逻辑层: required fields, enumerations, GB 11643-1999 ID card,
+ *   and cross-field consistency derived from the ID number.
+ *
+ * The engine is pure data-in / data-out: it never guesses, never calls out to
+ * a network service, and every finding carries its own evidence.
+ */
+import { extractFields } from './docxEngine';
+import type {
+  Diagnostic,
+  FieldExtraction,
+  FieldRule,
+  ParsedDocx,
+  RulePack,
+  RuleSeverity,
+  Severity,
+  ValidationResult,
+} from '../types';
+
+/* ------------------------------------------------------------------ */
+/* Normalisation helpers                                               */
+/* ------------------------------------------------------------------ */
+
+const ID_WEIGHTS = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2];
+const ID_CHECK_CHARS = ['1', '0', 'X', '9', '8', '7', '6', '5', '4', '3', '2'];
+
+export type IdCardFailure = 'ID_LENGTH' | 'ID_FORMAT' | 'ID_REGION' | 'ID_DATE' | 'ID_CHECKSUM';
+
+export interface IdCardCheck {
+  valid: boolean;
+  failure?: IdCardFailure;
+  message?: string;
+  /** `YYYY.MM` derived from digits 7–12. */
+  birth: string;
+  /** Derived from the parity of digit 17. */
+  gender: '男' | '女';
+}
+
+function isRealDate(year: number, month: number, day: number): boolean {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (
+    date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+  );
+}
+
+/** Strict GB 11643-1999 validation of an 18-digit resident ID number. */
+export function checkIdCard(raw: string, pack: RulePack): IdCardCheck {
+  const value = raw.replace(/\s/g, '').toUpperCase();
+  const empty: IdCardCheck = { valid: false, birth: '', gender: '男' };
+
+  if (value.length !== 18) {
+    return {
+      ...empty,
+      failure: 'ID_LENGTH',
+      message: `身份证号应为 18 位，当前为 ${value.length} 位`,
+    };
+  }
+  if (!/^\d{17}[\dX]$/.test(value)) {
+    return { ...empty, failure: 'ID_FORMAT', message: '身份证号前 17 位必须为数字，末位为数字或 X' };
+  }
+
+  const province = value.slice(0, 2);
+  if (!pack.idCard.provinceCodes.includes(province)) {
+    return { ...empty, failure: 'ID_REGION', message: `地区码前两位 ${province} 不属于有效省级行政区` };
+  }
+  if (value.slice(2, 6) === '0000') {
+    return { ...empty, failure: 'ID_REGION', message: '地区码后四位不能全为 0' };
+  }
+
+  const year = Number.parseInt(value.slice(6, 10), 10);
+  const month = Number.parseInt(value.slice(10, 12), 10);
+  const day = Number.parseInt(value.slice(12, 14), 10);
+  if (!isRealDate(year, month, day) || year < pack.idCard.minYear || year > pack.idCard.maxYear) {
+    return {
+      ...empty,
+      failure: 'ID_DATE',
+      message: `身份证中的出生日期 ${value.slice(6, 14)} 不是合法日期`,
+    };
+  }
+
+  let sum = 0;
+  for (let i = 0; i < 17; i += 1) sum += Number.parseInt(value[i], 10) * ID_WEIGHTS[i];
+  const expectedCheck = ID_CHECK_CHARS[sum % 11];
+  if (value[17] !== expectedCheck) {
+    return {
+      ...empty,
+      failure: 'ID_CHECKSUM',
+      message: `第 18 位校验码应为 ${expectedCheck}，当前为 ${value[17]}`,
+    };
+  }
+
+  const genderDigit = Number.parseInt(value[16], 10);
+  return {
+    valid: true,
+    birth: `${year}.${String(month).padStart(2, '0')}`,
+    gender: genderDigit % 2 === 1 ? '男' : '女',
+  };
+}
+
+export interface BirthParse {
+  ok: boolean;
+  canonical: string;
+  year: number;
+  month: number;
+}
+
+/** Accepts `2005年3月` / `2005/3` / `2005-03-12` / `2005.3` / `200503`. */
+export function parseBirthYearMonth(raw: string): BirthParse {
+  const value = raw.replace(/[\s\u00a0\u3000]/g, '');
+  const patterns: RegExp[] = [
+    /^(\d{4})年(\d{1,2})月(?:(\d{1,2})日?)?$/,
+    /^(\d{4})年(\d{1,2})$/,
+    /^(\d{4})[./\-](\d{1,2})(?:[./\-](\d{1,2}))?$/,
+    /^(\d{4})(\d{2})$/,
+  ];
+
+  for (const pattern of patterns) {
+    const match = value.match(pattern);
+    if (!match) continue;
+    const year = Number.parseInt(match[1], 10);
+    const month = Number.parseInt(match[2], 10);
+    const day = match[3] ? Number.parseInt(match[3], 10) : 1;
+    if (year < 1900 || year > 2100) return { ok: false, canonical: '', year, month };
+    if (!isRealDate(year, month, day)) return { ok: false, canonical: '', year, month };
+    return {
+      ok: true,
+      canonical: `${year}.${String(month).padStart(2, '0')}`,
+      year,
+      month,
+    };
+  }
+  return { ok: false, canonical: '', year: 0, month: 0 };
+}
+
+export function countMeaningfulChars(value: string): number {
+  return value.replace(/\s/g, '').length;
+}
+
+function detectFormName(paragraphs: string[], fallback: string): string {
+  for (const paragraph of paragraphs) {
+    const match = paragraph.match(/([\u4e00-\u9fa5]{2,14}(?:申请表|登记表|评审表|推荐表))$/);
+    if (match) return match[1].replace(/^(?:学年|年度|学期)/, '');
+  }
+  return fallback;
+}
+
+export function buildStandardFileName(
+  pack: RulePack,
+  fields: Record<string, FieldExtraction>,
+  paragraphs: string[],
+): string | null {
+  const studentId = fields.studentId?.value.trim() ?? '';
+  const name = fields.name?.value.trim() ?? '';
+  if (!studentId || !name) return null;
+  const formName = detectFormName(paragraphs, pack.fileName.defaultFormName);
+  return pack.fileName.renameTemplate
+    .replace('{学号}', studentId)
+    .replace('{姓名}', name)
+    .replace('{表名}', formName);
+}
+
+/* ------------------------------------------------------------------ */
+/* Diagnostic assembly                                                 */
+/* ------------------------------------------------------------------ */
+
+type Draft = Omit<Diagnostic, 'id'>;
+
+class DiagnosticCollector {
+  private readonly items: Diagnostic[] = [];
+
+  add(draft: Draft): void {
+    this.items.push({ ...draft, id: `${draft.code}#${this.items.length}` });
+  }
+
+  all(): Diagnostic[] {
+    return this.items;
+  }
+}
+
+function severityOf(rule: RuleSeverity): Severity | null {
+  return rule === 'off' ? null : rule;
+}
+
+function fieldBase(field: FieldRule, extraction: FieldExtraction) {
+  return {
+    fieldKey: field.key,
+    title: field.label,
+    coordinate: extraction.coordinate,
+    location: { tableIndex: extraction.tableIndex, row: extraction.row, col: extraction.col },
+    originalValue: extraction.value,
+  };
+}
+
+function checkField(
+  pack: RulePack,
+  field: FieldRule,
+  extraction: FieldExtraction,
+  out: DiagnosticCollector,
+): void {
+  const value = extraction.value.trim();
+  const base = fieldBase(field, extraction);
+
+  if (value === '') {
+    if (field.required) {
+      out.add({
+        ...base,
+        code: 'FIELD_REQUIRED',
+        layer: 'field',
+        severity: 'error',
+        expected: `「${field.label}」为必填项`,
+        message: `「${field.label}」未填写，表格中该单元格为空`,
+        autoFixable: false,
+      });
+    }
+    return;
+  }
+
+  switch (field.kind) {
+    case 'text': {
+      out.add({
+        ...base,
+        code: 'FIELD_OK',
+        layer: 'field',
+        severity: 'pass',
+        expected: '已填写',
+        message: `「${field.label}」已填写`,
+        autoFixable: false,
+      });
+      return;
+    }
+
+    case 'gender': {
+      const allowed = field.allowedValues ?? ['男', '女'];
+      if (allowed.includes(value)) {
+        out.add({
+          ...base,
+          code: 'FIELD_OK',
+          layer: 'field',
+          severity: 'pass',
+          expected: allowed.join(' / '),
+          message: `「${field.label}」填写规范`,
+          autoFixable: false,
+        });
+        return;
+      }
+      out.add({
+        ...base,
+        code: 'GENDER_INVALID',
+        layer: 'field',
+        severity: 'error',
+        expected: `仅限 ${allowed.join(' / ')}`,
+        message: `「${field.label}」当前为“${value}”，不在允许取值内`,
+        autoFixable: false,
+      });
+      return;
+    }
+
+    case 'ethnic': {
+      const suffix = field.requiredSuffix ?? '族';
+      const normalized = value.replace(/\s/g, '');
+      if (pack.ethnicGroups.includes(normalized)) {
+        out.add({
+          ...base,
+          code: 'FIELD_OK',
+          layer: 'field',
+          severity: 'pass',
+          expected: '56 个民族规范全称',
+          message: `「${field.label}」填写规范`,
+          autoFixable: false,
+        });
+        return;
+      }
+      const completed = `${normalized}${suffix}`;
+      if (pack.ethnicGroups.includes(completed)) {
+        out.add({
+          ...base,
+          code: 'ETHNIC_MISSING_SUFFIX',
+          layer: 'field',
+          severity: 'error',
+          expected: completed,
+          message: `民族缺少“${suffix}”字，应写全称“${completed}”`,
+          autoFixable: true,
+          fix: { type: 'cellText', fieldKey: field.key, newValue: completed },
+        });
+        return;
+      }
+      out.add({
+        ...base,
+        code: 'ETHNIC_UNKNOWN',
+        layer: 'field',
+        severity: 'error',
+        expected: '56 个民族规范全称（如 汉族、回族、维吾尔族）',
+        message: `“${value}”不在 56 个民族字典内`,
+        autoFixable: false,
+      });
+      return;
+    }
+
+    case 'political': {
+      const allowed = field.allowedValues ?? [];
+      if (allowed.includes(value)) {
+        out.add({
+          ...base,
+          code: 'FIELD_OK',
+          layer: 'field',
+          severity: 'pass',
+          expected: allowed.join(' / '),
+          message: `「${field.label}」填写规范`,
+          autoFixable: false,
+        });
+        return;
+      }
+      const canonical = field.aliasMap?.[value];
+      if (canonical && allowed.includes(canonical)) {
+        out.add({
+          ...base,
+          code: 'POLITICAL_ALIAS',
+          layer: 'field',
+          severity: 'error',
+          expected: canonical,
+          message: `政治面貌应使用标准全称，“${value}”应写为“${canonical}”`,
+          autoFixable: true,
+          fix: { type: 'cellText', fieldKey: field.key, newValue: canonical },
+        });
+        return;
+      }
+      out.add({
+        ...base,
+        code: 'POLITICAL_INVALID',
+        layer: 'field',
+        severity: 'error',
+        expected: allowed.join(' / '),
+        message: `“${value}”不是规范的政治面貌全称`,
+        autoFixable: false,
+      });
+      return;
+    }
+
+    case 'birthYearMonth': {
+      const parsed = parseBirthYearMonth(value);
+      if (!parsed.ok) {
+        out.add({
+          ...base,
+          code: 'BIRTH_UNPARSEABLE',
+          layer: 'field',
+          severity: 'error',
+          expected: field.canonicalFormat ?? 'YYYY.MM',
+          message: `无法识别“${value}”，请按 YYYY.MM 格式填写（如 2005.03）`,
+          autoFixable: false,
+        });
+        return;
+      }
+      if (parsed.canonical === value) {
+        out.add({
+          ...base,
+          code: 'FIELD_OK',
+          layer: 'field',
+          severity: 'pass',
+          expected: field.canonicalFormat ?? 'YYYY.MM',
+          message: `「${field.label}」格式规范`,
+          autoFixable: false,
+        });
+        return;
+      }
+      out.add({
+        ...base,
+        code: 'BIRTH_FORMAT',
+        layer: 'field',
+        severity: 'error',
+        expected: parsed.canonical,
+        message: `出生年月格式不规范，“${value}”应写为“${parsed.canonical}”`,
+        autoFixable: true,
+        fix: { type: 'cellText', fieldKey: field.key, newValue: parsed.canonical },
+      });
+      return;
+    }
+
+    case 'idCard': {
+      const check = checkIdCard(value, pack);
+      if (check.valid) {
+        out.add({
+          ...base,
+          code: 'FIELD_OK',
+          layer: 'field',
+          severity: 'pass',
+          expected: 'GB 11643-1999 18 位公民身份号码',
+          message: '身份证号长度、地区码、出生日期与校验码均通过',
+          autoFixable: false,
+        });
+        return;
+      }
+      out.add({
+        ...base,
+        code: check.failure ?? 'ID_INVALID',
+        layer: 'field',
+        severity: 'error',
+        expected: 'GB 11643-1999 18 位公民身份号码',
+        message: check.message ?? '身份证号不合法',
+        autoFixable: false,
+      });
+      return;
+    }
+
+    case 'phone': {
+      const pattern = new RegExp(pack.phone.pattern);
+      if (pattern.test(value.replace(/[\s-]/g, ''))) {
+        out.add({
+          ...base,
+          code: 'FIELD_OK',
+          layer: 'field',
+          severity: 'pass',
+          expected: pack.phone.patternDescription,
+          message: `「${field.label}」填写规范`,
+          autoFixable: false,
+        });
+        return;
+      }
+      out.add({
+        ...base,
+        code: 'PHONE_INVALID',
+        layer: 'field',
+        severity: 'error',
+        expected: pack.phone.patternDescription,
+        message: `“${value}”不是有效手机号（应为 ${pack.phone.patternDescription}）`,
+        autoFixable: false,
+      });
+      return;
+    }
+
+    case 'longText': {
+      const min = field.minLength ?? 0;
+      const length = countMeaningfulChars(value);
+      if (length >= min) {
+        out.add({
+          ...base,
+          code: 'FIELD_OK',
+          layer: 'field',
+          severity: 'pass',
+          expected: `不少于 ${min} 字`,
+          message: `「${field.label}」共 ${length} 字，满足要求`,
+          autoFixable: false,
+        });
+        return;
+      }
+      out.add({
+        ...base,
+        code: 'LONG_TEXT_TOO_SHORT',
+        layer: 'field',
+        severity: field.minLengthSeverity ?? 'warning',
+        expected: `不少于 ${min} 字`,
+        message: `「${field.label}」当前 ${length} 字，少于要求的 ${min} 字`,
+        autoFixable: false,
+      });
+      return;
+    }
+
+    default:
+      return;
+  }
+}
+
+function checkCrossField(
+  pack: RulePack,
+  fields: Record<string, FieldExtraction>,
+  out: DiagnosticCollector,
+): void {
+  for (const rule of pack.crossChecks) {
+    if (!rule.enabled) continue;
+    const source = fields[rule.from];
+    const target = fields[rule.to];
+    if (!source?.value.trim() || !target?.value.trim()) continue;
+
+    const idCheck = checkIdCard(source.value, pack);
+    if (!idCheck.valid) continue; // an invalid ID cannot be trusted as evidence
+
+    if (rule.kind === 'idGender') {
+      const actual = target.value.trim();
+      if (actual === idCheck.gender) {
+        out.add({
+          code: 'CROSS_OK',
+          layer: 'cross',
+          severity: 'pass',
+          title: '性别 · 身份证交叉核验',
+          fieldKey: rule.to,
+          coordinate: target.coordinate,
+          location: { tableIndex: target.tableIndex, row: target.row, col: target.col },
+          originalValue: actual,
+          expected: idCheck.gender,
+          message: `身份证第 17 位推算性别为“${idCheck.gender}”，与表内一致`,
+          autoFixable: false,
+        });
+        continue;
+      }
+      out.add({
+        code: 'CROSS_GENDER_MISMATCH',
+        layer: 'cross',
+        severity: rule.severity,
+        title: '性别 · 身份证交叉核验',
+        fieldKey: rule.to,
+        coordinate: target.coordinate,
+        location: { tableIndex: target.tableIndex, row: target.row, col: target.col },
+        originalValue: actual,
+        expected: idCheck.gender,
+        message: `身份证第 17 位为“${source.value.trim()[16]}”，推算性别应为“${idCheck.gender}”，与表内“${actual}”矛盾`,
+        autoFixable: false,
+      });
+      continue;
+    }
+
+    if (rule.kind === 'idBirthYearMonth') {
+      const parsed = parseBirthYearMonth(target.value);
+      if (!parsed.ok) continue; // format already reported on the field layer
+      if (parsed.canonical === idCheck.birth) {
+        out.add({
+          code: 'CROSS_OK',
+          layer: 'cross',
+          severity: 'pass',
+          title: '出生年月 · 身份证交叉核验',
+          fieldKey: rule.to,
+          coordinate: target.coordinate,
+          location: { tableIndex: target.tableIndex, row: target.row, col: target.col },
+          originalValue: target.value.trim(),
+          expected: idCheck.birth,
+          message: `身份证第 7–12 位推算年月为“${idCheck.birth}”，与表内一致`,
+          autoFixable: false,
+        });
+        continue;
+      }
+      out.add({
+        code: 'CROSS_BIRTH_MISMATCH',
+        layer: 'cross',
+        severity: rule.severity,
+        title: '出生年月 · 身份证交叉核验',
+        fieldKey: rule.to,
+        coordinate: target.coordinate,
+        location: { tableIndex: target.tableIndex, row: target.row, col: target.col },
+        originalValue: target.value.trim(),
+        expected: idCheck.birth,
+        message: `身份证第 7–12 位推算年月为“${idCheck.birth}”，与表内“${target.value.trim()}”矛盾`,
+        autoFixable: false,
+      });
+    }
+  }
+}
+
+function checkFileName(
+  pack: RulePack,
+  parsed: ParsedDocx,
+  fields: Record<string, FieldExtraction>,
+  out: DiagnosticCollector,
+): string {
+  const suggested = buildStandardFileName(pack, fields, parsed.paragraphs) ?? parsed.fileName;
+  const pattern = new RegExp(pack.fileName.pattern);
+
+  if (pattern.test(parsed.fileName)) {
+    out.add({
+      code: 'FILE_NAME_OK',
+      layer: 'file',
+      severity: 'pass',
+      title: '文件命名',
+      coordinate: '',
+      originalValue: parsed.fileName,
+      expected: pack.fileName.patternDescription,
+      message: '文件名符合命名规范',
+      autoFixable: false,
+    });
+    return suggested;
+  }
+
+  const canRename = suggested !== parsed.fileName;
+  out.add({
+    code: 'FILE_NAME_INVALID',
+    layer: 'file',
+    severity: 'error',
+    title: '文件命名',
+    coordinate: '',
+    originalValue: parsed.fileName,
+    expected: pack.fileName.patternDescription,
+    message: canRename
+      ? `文件命名不符合「${pack.fileName.patternDescription}」规范`
+      : `文件命名不符合「${pack.fileName.patternDescription}」规范，且表内缺少学号或姓名，无法自动重命名`,
+    autoFixable: canRename,
+    fix: canRename ? { type: 'rename', newFileName: suggested } : undefined,
+  });
+  return suggested;
+}
+
+function checkLayout(pack: RulePack, parsed: ParsedDocx, out: DiagnosticCollector): void {
+  // Fonts.
+  const fontSeverity = severityOf(pack.fonts.severity);
+  const whitelist = pack.fonts.whitelist.map((f) => f.toLowerCase());
+  const offenders = parsed.fonts.filter((font) => !whitelist.includes(font.toLowerCase()));
+  if (fontSeverity) {
+    if (offenders.length === 0) {
+      out.add({
+        code: 'FONT_OK',
+        layer: 'layout',
+        severity: 'pass',
+        title: '字体白名单',
+        coordinate: '',
+        originalValue: parsed.fonts.join('、') || '（未显式声明字体）',
+        expected: `仅允许 ${pack.fonts.whitelist.join('、')}`,
+        message: '文档内未出现白名单以外的字体',
+        autoFixable: false,
+      });
+    } else {
+      for (const font of offenders) {
+        out.add({
+          code: 'FONT_NOT_ALLOWED',
+          layer: 'layout',
+          severity: fontSeverity,
+          title: '异常字体',
+          coordinate: '',
+          originalValue: font,
+          expected: `仅允许 ${pack.fonts.whitelist.join('、')}`,
+          message: `文档使用了白名单以外的字体“${font}”，打印或报送时可能被替换`,
+          autoFixable: false,
+        });
+      }
+    }
+  }
+
+  // Pagination.
+  const renderedSeverity = severityOf(pack.pagination.renderedPageBreakSeverity);
+  const manualInTableSeverity = severityOf(pack.pagination.manualBreakInTableSeverity);
+  const manualInBodySeverity = severityOf(pack.pagination.manualBreakInBodySeverity);
+  let flagged = 0;
+
+  for (const mark of parsed.pageBreaks) {
+    const coordinate =
+      mark.tableIndex && mark.row && mark.col
+        ? `Table ${mark.tableIndex} · R${mark.row}C${mark.col}`
+        : mark.tableIndex
+          ? `Table ${mark.tableIndex}`
+          : '';
+
+    if (mark.kind === 'rendered') {
+      if (!mark.inTable || !renderedSeverity) continue;
+      flagged += 1;
+      out.add({
+        code: 'PAGE_BREAK_IN_TABLE',
+        layer: 'layout',
+        severity: renderedSeverity,
+        title: '疑似串页',
+        coordinate,
+        location:
+          mark.tableIndex && mark.row && mark.col
+            ? { tableIndex: mark.tableIndex, row: mark.row, col: mark.col }
+            : undefined,
+        originalValue: mark.context || '（单元格内容为空）',
+        expected: '表格应完整位于同一页内',
+        message: '该单元格内出现分页标记，表格被拆到两页，属于疑似串页',
+        autoFixable: false,
+      });
+      continue;
+    }
+
+    const severity = mark.inTable ? manualInTableSeverity : manualInBodySeverity;
+    if (!severity) continue;
+    flagged += 1;
+    out.add({
+      code: mark.inTable ? 'MANUAL_BREAK_IN_TABLE' : 'MANUAL_BREAK_IN_BODY',
+      layer: 'layout',
+      severity,
+      title: mark.inTable ? '表格内手动分页符' : '正文手动分页符',
+      coordinate,
+      location:
+        mark.tableIndex && mark.row && mark.col
+          ? { tableIndex: mark.tableIndex, row: mark.row, col: mark.col }
+          : undefined,
+      originalValue: mark.context || '（段落内容为空）',
+      expected: mark.inTable ? '表格内不应插入分页符' : '确认分页位置是否必要',
+      message: mark.inTable
+        ? '表格单元格内插入了手动分页符，会直接撕裂表格版式'
+        : '正文存在手动分页符，请确认是否为有意分页',
+      autoFixable: false,
+    });
+  }
+
+  if (flagged === 0) {
+    out.add({
+      code: 'PAGINATION_OK',
+      layer: 'layout',
+      severity: 'pass',
+      title: '分页与串页',
+      coordinate: '',
+      originalValue: `${parsed.pageBreaks.length} 处分页标记`,
+      expected: '表格内无分页标记',
+      message: '未发现表格被拆分或手动分页符',
+      autoFixable: false,
+    });
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Entry point                                                         */
+/* ------------------------------------------------------------------ */
+
+export function validateDocument(parsed: ParsedDocx, pack: RulePack): ValidationResult {
+  const started = performance.now();
+  const out = new DiagnosticCollector();
+  const fields = extractFields(parsed, pack.fields);
+
+  const suggestedFileName = checkFileName(pack, parsed, fields, out);
+  checkLayout(pack, parsed, out);
+
+  for (const field of pack.fields) {
+    const extraction = fields[field.key];
+    if (!extraction) {
+      if (field.required) {
+        out.add({
+          code: 'FIELD_NOT_FOUND',
+          layer: 'field',
+          severity: 'error',
+          title: field.label,
+          fieldKey: field.key,
+          coordinate: '',
+          originalValue: '',
+          expected: `表格中应存在「${field.label}」栏位`,
+          message: `未在表格中找到「${field.label}」表头，请确认使用的是标准申请表模板`,
+          autoFixable: false,
+        });
+      }
+      continue;
+    }
+    checkField(pack, field, extraction, out);
+  }
+
+  checkCrossField(pack, fields, out);
+
+  const diagnostics = out.all();
+  const errorCount = diagnostics.filter((d) => d.severity === 'error').length;
+  const warningCount = diagnostics.filter((d) => d.severity === 'warning').length;
+  const passCount = diagnostics.filter((d) => d.severity === 'pass').length;
+  const autoFixableCount = diagnostics.filter((d) => d.autoFixable && d.fix).length;
+
+  const rawScore =
+    pack.scoring.base - errorCount * pack.scoring.errorPenalty - warningCount * pack.scoring.warningPenalty;
+  const score = Math.max(0, Math.min(pack.scoring.base, rawScore));
+
+  return {
+    fileName: parsed.fileName,
+    rulePackId: pack.id,
+    diagnostics,
+    fields,
+    score,
+    errorCount,
+    warningCount,
+    passCount,
+    autoFixableCount,
+    passed: errorCount === 0,
+    suggestedFileName,
+    durationMs: Math.max(1, Math.round(performance.now() - started)),
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Rule pack import                                                    */
+/* ------------------------------------------------------------------ */
+
+const FIELD_KINDS = new Set([
+  'text',
+  'gender',
+  'ethnic',
+  'political',
+  'birthYearMonth',
+  'idCard',
+  'phone',
+  'longText',
+]);
+
+function requireString(source: Record<string, unknown>, path: string): string {
+  const value = source[path];
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw new Error(`规则包缺少字符串字段：${path}`);
+  }
+  return value;
+}
+
+function requireArray(source: Record<string, unknown>, path: string): unknown[] {
+  const value = source[path];
+  if (!Array.isArray(value)) throw new Error(`规则包缺少数组字段：${path}`);
+  return value;
+}
+
+/** Validate an imported rule pack; throws a readable error when malformed. */
+export function assertRulePack(raw: unknown): RulePack {
+  if (!raw || typeof raw !== 'object') throw new Error('规则包必须是一个 JSON 对象');
+  const source = raw as Record<string, unknown>;
+
+  requireString(source, 'id');
+  requireString(source, 'name');
+  requireString(source, 'version');
+
+  const fileName = source.fileName as Record<string, unknown> | undefined;
+  if (!fileName || typeof fileName !== 'object') throw new Error('规则包缺少 fileName 配置');
+  const pattern = requireString(fileName, 'pattern');
+  try {
+    new RegExp(pattern);
+  } catch {
+    throw new Error(`fileName.pattern 不是合法正则：${pattern}`);
+  }
+  requireString(fileName, 'patternDescription');
+  requireString(fileName, 'renameTemplate');
+
+  const fonts = source.fonts as Record<string, unknown> | undefined;
+  if (!fonts || typeof fonts !== 'object') throw new Error('规则包缺少 fonts 配置');
+  requireArray(fonts, 'whitelist');
+
+  const pagination = source.pagination as Record<string, unknown> | undefined;
+  if (!pagination || typeof pagination !== 'object') throw new Error('规则包缺少 pagination 配置');
+
+  const idCard = source.idCard as Record<string, unknown> | undefined;
+  if (!idCard || typeof idCard !== 'object') throw new Error('规则包缺少 idCard 配置');
+  requireArray(idCard, 'provinceCodes');
+
+  const phone = source.phone as Record<string, unknown> | undefined;
+  if (!phone || typeof phone !== 'object') throw new Error('规则包缺少 phone 配置');
+  const phonePattern = requireString(phone, 'pattern');
+  try {
+    new RegExp(phonePattern);
+  } catch {
+    throw new Error(`phone.pattern 不是合法正则：${phonePattern}`);
+  }
+
+  requireArray(source, 'ethnicGroups');
+
+  const fields = requireArray(source, 'fields').map((item, index) => {
+    if (!item || typeof item !== 'object') throw new Error(`fields[${index}] 不是对象`);
+    const field = item as Record<string, unknown>;
+    requireString(field, 'key');
+    requireString(field, 'label');
+    const kind = requireString(field, 'kind');
+    if (!FIELD_KINDS.has(kind)) throw new Error(`fields[${index}].kind 不受支持：${kind}`);
+    requireArray(field, 'aliases');
+    if (typeof field.required !== 'boolean') throw new Error(`fields[${index}].required 必须为布尔值`);
+    return field;
+  });
+
+  const fieldKeys = new Set(fields.map((f) => (f as { key: string }).key));
+  const crossChecks = requireArray(source, 'crossChecks').map((item, index) => {
+    if (!item || typeof item !== 'object') throw new Error(`crossChecks[${index}] 不是对象`);
+    const rule = item as Record<string, unknown>;
+    const from = requireString(rule, 'from');
+    const to = requireString(rule, 'to');
+    if (!fieldKeys.has(from) || !fieldKeys.has(to)) {
+      throw new Error(`crossChecks[${index}] 引用了不存在的字段：${from} / ${to}`);
+    }
+    return rule;
+  });
+
+  const scoring = source.scoring as Record<string, unknown> | undefined;
+  if (!scoring || typeof scoring !== 'object') throw new Error('规则包缺少 scoring 配置');
+  for (const key of ['base', 'errorPenalty', 'warningPenalty']) {
+    if (typeof scoring[key] !== 'number') throw new Error(`scoring.${key} 必须为数字`);
+  }
+
+  return {
+    ...(source as unknown as RulePack),
+    fields: fields as unknown as RulePack['fields'],
+    crossChecks: crossChecks as unknown as RulePack['crossChecks'],
+  };
+}
+
+export function parseRulePack(json: string): RulePack {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(json);
+  } catch {
+    throw new Error('规则包不是合法 JSON');
+  }
+  return assertRulePack(raw);
+}

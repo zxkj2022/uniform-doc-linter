@@ -1,0 +1,211 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { cellKey } from '../core/diagnostics';
+import { findLabelCells } from '../core/docxEngine';
+import type { CellModel, Diagnostic, ParsedDocx, RulePack, Severity } from '../types';
+
+interface TablePreviewProps {
+  parsed: ParsedDocx;
+  pack: RulePack;
+  diagnostics: Diagnostic[];
+  numbers: Map<string, number>;
+  activeId: string | null;
+  flashNonce: number;
+  onSelect: (diagnostic: Diagnostic) => void;
+}
+
+interface CellIssue {
+  severity: Severity;
+  items: { diagnostic: Diagnostic; number: number }[];
+}
+
+const SEVERITY_RANK: Record<Severity, number> = { error: 0, warning: 1, pass: 2 };
+
+export function TablePreview({
+  parsed,
+  pack,
+  diagnostics,
+  numbers,
+  activeId,
+  flashNonce,
+  onSelect,
+}: TablePreviewProps) {
+  const cellRefs = useRef(new Map<string, HTMLTableCellElement>());
+  const [flashCell, setFlashCell] = useState<string | null>(null);
+
+  const labelCells = useMemo(() => {
+    const set = new Set<Element>();
+    for (const hit of findLabelCells(parsed.tables, pack.fields)) set.add(hit.cell.tc);
+    return set;
+  }, [parsed, pack]);
+
+  const issuesByCell = useMemo(() => {
+    const map = new Map<string, CellIssue>();
+    for (const diagnostic of diagnostics) {
+      if (diagnostic.severity === 'pass' || !diagnostic.location) continue;
+      const key = cellKey(
+        diagnostic.location.tableIndex,
+        diagnostic.location.row,
+        diagnostic.location.col,
+      );
+      const existing = map.get(key);
+      const item = { diagnostic, number: numbers.get(diagnostic.id) ?? 0 };
+      if (!existing) {
+        map.set(key, { severity: diagnostic.severity, items: [item] });
+        continue;
+      }
+      existing.items.push(item);
+      if (SEVERITY_RANK[diagnostic.severity] < SEVERITY_RANK[existing.severity]) {
+        existing.severity = diagnostic.severity;
+      }
+    }
+    return map;
+  }, [diagnostics, numbers]);
+
+  const activeDiagnostic = useMemo(
+    () => diagnostics.find((item) => item.id === activeId) ?? null,
+    [diagnostics, activeId],
+  );
+
+  useEffect(() => {
+    if (!activeDiagnostic?.location) return;
+    const key = cellKey(
+      activeDiagnostic.location.tableIndex,
+      activeDiagnostic.location.row,
+      activeDiagnostic.location.col,
+    );
+    const element = cellRefs.current.get(key);
+    setFlashCell(null);
+    const frame = window.requestAnimationFrame(() => {
+      element?.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+      setFlashCell(key);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [activeDiagnostic, flashNonce]);
+
+  const renderCell = (tableIndex: number, cell: CellModel) => {
+    const key = cellKey(tableIndex, cell.row, cell.col);
+    const issue = issuesByCell.get(key);
+    const isLabel = labelCells.has(cell.tc);
+    const isActive =
+      !!activeDiagnostic?.location &&
+      cellKey(
+        activeDiagnostic.location.tableIndex,
+        activeDiagnostic.location.row,
+        activeDiagnostic.location.col,
+      ) === key;
+    const center = isLabel || cell.text.length <= 12;
+
+    const tone = issue?.severity === 'error' ? 'error' : issue?.severity === 'warning' ? 'warning' : null;
+
+    return (
+      <td
+        key={key}
+        ref={(node) => {
+          if (node) cellRefs.current.set(key, node);
+          else cellRefs.current.delete(key);
+        }}
+        colSpan={cell.colSpan > 1 ? cell.colSpan : undefined}
+        rowSpan={cell.rowSpan > 1 ? cell.rowSpan : undefined}
+        onClick={issue ? () => onSelect(issue.items[0].diagnostic) : undefined}
+        className={[
+          'relative border border-slate-300 px-2 py-1.5 align-middle text-[13px] leading-[1.45] whitespace-pre-wrap break-words',
+          issue ? 'pr-5' : '',
+          center ? 'text-center' : 'text-left',
+          isLabel ? 'bg-surface font-medium text-ink' : 'bg-canvas text-ink',
+          tone === 'error' ? 'bg-error/[0.04] ring-1 ring-inset ring-error' : '',
+          tone === 'warning' ? 'bg-warning/[0.04] ring-1 ring-inset ring-warning' : '',
+          isActive ? 'outline outline-2 outline-offset-[-2px] outline-accent' : '',
+          flashCell === key ? 'cell-flash' : '',
+          issue ? 'cursor-pointer' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
+      >
+        {cell.text || <span className="text-muted/50">—</span>}
+        {issue && (
+          <span
+            className={`absolute right-0 top-0 rounded-bl px-1 font-mono text-[10px] font-medium leading-4 text-white ${
+              issue.severity === 'error' ? 'bg-error' : 'bg-warning'
+            }`}
+          >
+            {issue.items
+              .map((item) => item.number)
+              .filter((n) => n > 0)
+              .join('·')}
+          </span>
+        )}
+      </td>
+    );
+  };
+
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line px-4 py-2 text-2xs text-muted">
+        <span className="tabular font-mono">{parsed.tables.length} 个表格</span>
+        <span className="tabular font-mono">{parsed.fonts.length} 种字体</span>
+        <span className="tabular font-mono">{parsed.pageBreaks.length} 处分页标记</span>
+        <span className="ml-auto hidden items-center gap-3 sm:inline-flex">
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2 w-2 rounded-sm bg-error" aria-hidden /> 错误
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2 w-2 rounded-sm bg-warning" aria-hidden /> 警告
+          </span>
+          <span className="font-mono">角标 = 诊断序号</span>
+        </span>
+      </div>
+
+      <div className="thin-scroll flex-1 overflow-auto bg-surface/40 px-3 py-4 sm:px-6">
+        <div className="mx-auto w-full max-w-[900px] rounded border border-line bg-canvas p-4 shadow-panel sm:p-6">
+          {parsed.blocks.map((block, index) => {
+            if (block.kind === 'paragraph') {
+              const isTitle = index === 0;
+              return (
+                <p
+                  key={`p-${index}`}
+                  className={
+                    isTitle
+                      ? 'mb-3 text-center text-base font-semibold tracking-tight text-ink'
+                      : 'mb-2 text-xs leading-relaxed text-muted'
+                  }
+                >
+                  {block.text}
+                </p>
+              );
+            }
+
+            const table = parsed.tables.find((item) => item.index === block.tableIndex);
+            if (!table) return null;
+            const total = table.colWidths.reduce((sum, width) => sum + width, 0);
+
+            return (
+              <div key={`t-${table.index}`} className="mb-4 overflow-x-auto">
+                <table className="w-full min-w-[520px] table-fixed border-collapse border border-ink">
+                  {total > 0 && (
+                    <colgroup>
+                      {table.colWidths.map((width, colIndex) => (
+                        <col key={colIndex} style={{ width: `${(width / total) * 100}%` }} />
+                      ))}
+                    </colgroup>
+                  )}
+                  <tbody>
+                    {table.rows.map((row, rowIndex) => (
+                      <tr key={`${table.index}-${rowIndex}`}>
+                        {row
+                          .filter((cell) => !cell.continuation)
+                          .map((cell) => renderCell(table.index, cell))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <p className="mt-1 font-mono text-2xs text-muted">
+                  Table {table.index} · {table.rows.length} 行 × {table.columnCount} 列
+                </p>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}

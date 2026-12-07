@@ -1,0 +1,757 @@
+/**
+ * demoGenerator.ts — in-browser factory for legal OOXML demo forms.
+ *
+ * Every sample is a real `.docx` package (OPC parts + `word/document.xml`)
+ * with genuine `<w:gridSpan>` / `<w:vMerge>` merges, so the engine is
+ * exercised on the same structures Word and WPS produce.
+ */
+import JSZip from 'jszip';
+import { DOCX_MIME } from './docxEngine';
+
+/* ------------------------------------------------------------------ */
+/* Specs                                                               */
+/* ------------------------------------------------------------------ */
+
+export interface DemoValues {
+  name: string;
+  gender: string;
+  birth: string;
+  ethnic: string;
+  studentId: string;
+  political: string;
+  idCard: string;
+  phone: string;
+  college: string;
+  /** Paragraphs of the 申请理由 cell. */
+  reason: string[];
+  /** Paragraphs of the 主要事迹 cell. */
+  deeds: string[];
+  award: string;
+  counselorOpinion: string;
+}
+
+export interface DemoSpec {
+  fileName: string;
+  title: string;
+  values: DemoValues;
+  /** Fragment values across several `<w:r><w:t>` runs, like Word does. */
+  splitRuns?: boolean;
+  /** Extra font used by the 姓名 value cell (font-whitelist demo). */
+  offenderFont?: string;
+  pageBreak?: { kind: 'rendered' | 'manual'; target: 'reason' | 'deeds' | 'body' };
+}
+
+export interface DemoSampleMeta {
+  id: string;
+  fileName: string;
+  /** Short label for the UI list. */
+  label: string;
+  /** One-line description of what is wrong. */
+  summary: string;
+  issues: string[];
+  spec: DemoSpec;
+}
+
+/* ------------------------------------------------------------------ */
+/* ID card helper (GB 11643-1999)                                      */
+/* ------------------------------------------------------------------ */
+
+const ID_WEIGHTS = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2];
+const ID_CHECK_CHARS = ['1', '0', 'X', '9', '8', '7', '6', '5', '4', '3', '2'];
+
+/** Build a checksum-valid 18-digit ID. `seq` last digit decides the gender. */
+export function makeIdCard(
+  region: string,
+  year: number,
+  month: number,
+  day: number,
+  seq: number,
+): string {
+  const body =
+    region +
+    String(year) +
+    String(month).padStart(2, '0') +
+    String(day).padStart(2, '0') +
+    String(seq).padStart(3, '0');
+  let sum = 0;
+  for (let i = 0; i < 17; i += 1) sum += Number.parseInt(body[i], 10) * ID_WEIGHTS[i];
+  return body + ID_CHECK_CHARS[sum % 11];
+}
+
+/* ------------------------------------------------------------------ */
+/* XML building blocks                                                 */
+/* ------------------------------------------------------------------ */
+
+const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+const R = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+
+function esc(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+interface RunOptions {
+  font?: string;
+  size?: number;
+  bold?: boolean;
+  /** Emit the text as several runs, optionally separated by `<w:proofErr/>`. */
+  split?: boolean;
+  /** Prefix the run with a page-break marker. */
+  breakMark?: 'rendered' | 'manual';
+}
+
+function rPr(font: string, size: number, bold: boolean): string {
+  return (
+    `<w:rPr><w:rFonts w:ascii="${esc(font)}" w:eastAsia="${esc(font)}" w:hAnsi="${esc(font)}" w:cs="${esc(font)}"/>` +
+    (bold ? '<w:b/><w:bCs/>' : '') +
+    `<w:sz w:val="${size}"/><w:szCs w:val="${size}"/></w:rPr>`
+  );
+}
+
+function run(text: string, options: RunOptions = {}): string {
+  const font = options.font ?? '宋体';
+  const size = options.size ?? 21;
+  const props = rPr(font, size, options.bold ?? false);
+  const mark =
+    options.breakMark === 'rendered'
+      ? '<w:lastRenderedPageBreak/>'
+      : options.breakMark === 'manual'
+        ? '<w:br w:type="page"/>'
+        : '';
+
+  if (!options.split || text.length < 2) {
+    return `<w:r>${props}${mark}<w:t xml:space="preserve">${esc(text)}</w:t></w:r>`;
+  }
+
+  // Word-like fragmentation: split in the middle and interleave proofErr.
+  const cut = Math.ceil(text.length / 2);
+  const head = text.slice(0, cut);
+  const tail = text.slice(cut);
+  return (
+    `<w:r>${props}${mark}<w:t xml:space="preserve">${esc(head)}</w:t></w:r>` +
+    `<w:proofErr w:type="spellStart"/>` +
+    `<w:r>${props}<w:t xml:space="preserve">${esc(tail)}</w:t></w:r>` +
+    `<w:proofErr w:type="spellEnd"/>`
+  );
+}
+
+interface ParagraphOptions {
+  align?: 'center' | 'left' | 'both';
+  size?: number;
+  bold?: boolean;
+  font?: string;
+  spacing?: { before?: number; after?: number; line?: number };
+  indentFirstLine?: number;
+}
+
+function paragraph(runs: string, options: ParagraphOptions = {}): string {
+  const spacing = options.spacing ?? { before: 0, after: 0, line: 280 };
+  const pPr =
+    `<w:pPr>` +
+    `<w:spacing w:before="${spacing.before ?? 0}" w:after="${spacing.after ?? 0}" w:line="${spacing.line ?? 280}" w:lineRule="auto"/>` +
+    (options.indentFirstLine ? `<w:ind w:firstLine="${options.indentFirstLine}"/>` : '') +
+    `<w:jc w:val="${options.align ?? 'left'}"/>` +
+    `<w:rPr>${rPr(options.font ?? '宋体', options.size ?? 21, options.bold ?? false).replace(/^<w:rPr>|<\/w:rPr>$/g, '')}</w:rPr>` +
+    `</w:pPr>`;
+  return `<w:p>${pPr}${runs}</w:p>`;
+}
+
+interface CellOptions {
+  width: number;
+  span?: number;
+  vMerge?: 'restart' | 'continue';
+  shade?: string;
+  align?: 'center' | 'left' | 'both';
+  valign?: 'center' | 'top';
+}
+
+function cell(paragraphs: string[], options: CellOptions): string {
+  const tcPr =
+    `<w:tcPr>` +
+    `<w:tcW w:w="${options.width}" w:type="dxa"/>` +
+    (options.span && options.span > 1 ? `<w:gridSpan w:val="${options.span}"/>` : '') +
+    (options.vMerge === 'restart'
+      ? '<w:vMerge w:val="restart"/>'
+      : options.vMerge === 'continue'
+        ? '<w:vMerge/>'
+        : '') +
+    (options.shade ? `<w:shd w:val="clear" w:color="auto" w:fill="${options.shade}"/>` : '') +
+    `<w:vAlign w:val="${options.valign ?? 'center'}"/>` +
+    `</w:tcPr>`;
+
+  const body =
+    paragraphs.length > 0
+      ? paragraphs.join('')
+      : paragraph('', { align: options.align ?? 'center' });
+
+  return `<w:tc>${tcPr}${body}</w:tc>`;
+}
+
+function labelCell(text: string, width: number, options: CellOptions): string {
+  return cell([paragraph(run(text, { bold: true, size: 21 }), { align: 'center' })], {
+    ...options,
+    width,
+    shade: options.shade ?? 'F1F5F9',
+  });
+}
+
+function valueCell(
+  runs: string,
+  width: number,
+  options: CellOptions & { align?: 'center' | 'left' | 'both'; breakMark?: 'rendered' | 'manual' },
+): string {
+  return cell([paragraph(runs, { align: options.align ?? 'center' })], { ...options, width });
+}
+
+function row(cells: string[], height = 520): string {
+  return `<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val="${height}"/></w:trPr>${cells.join('')}</w:tr>`;
+}
+
+const BORDERS =
+  '<w:tblBorders>' +
+  '<w:top w:val="single" w:sz="6" w:space="0" w:color="0F172A"/>' +
+  '<w:left w:val="single" w:sz="6" w:space="0" w:color="0F172A"/>' +
+  '<w:bottom w:val="single" w:sz="6" w:space="0" w:color="0F172A"/>' +
+  '<w:right w:val="single" w:sz="6" w:space="0" w:color="0F172A"/>' +
+  '<w:insideH w:val="single" w:sz="4" w:space="0" w:color="64748B"/>' +
+  '<w:insideV w:val="single" w:sz="4" w:space="0" w:color="64748B"/>' +
+  '</w:tblBorders>';
+
+function table(gridWidths: number[], rows: string[]): string {
+  const grid = gridWidths.map((w) => `<w:gridCol w:w="${w}"/>`).join('');
+  const total = gridWidths.reduce((sum, w) => sum + w, 0);
+  return (
+    `<w:tbl>` +
+    `<w:tblPr>` +
+    `<w:tblW w:w="${total}" w:type="dxa"/>` +
+    `<w:jc w:val="center"/>` +
+    BORDERS +
+    `<w:tblLayout w:type="fixed"/>` +
+    `<w:tblCellMar><w:top w:w="40" w:type="dxa"/><w:left w:w="60" w:type="dxa"/><w:bottom w:w="40" w:type="dxa"/><w:right w:w="60" w:type="dxa"/></w:tblCellMar>` +
+    `</w:tblPr>` +
+    `<w:tblGrid>${grid}</w:tblGrid>` +
+    rows.join('') +
+    `</w:tbl>`
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Document body                                                       */
+/* ------------------------------------------------------------------ */
+
+const GRID_MAIN = [1000, 1350, 1050, 1400, 1100, 900, 650, 950, 600];
+/** Single-line values are set one half-point smaller so numbers never wrap. */
+const VALUE_SIZE = 20;
+const GRID_OPINION = [1800, 2700, 1500, 3000];
+
+function sumWidths(from: number, count: number): number {
+  return GRID_MAIN.slice(from, from + count).reduce((sum, w) => sum + w, 0);
+}
+
+function buildDocumentXml(spec: DemoSpec): string {
+  const v = spec.values;
+  const split = spec.splitRuns ?? false;
+  const offender = spec.offenderFont;
+
+  const photoCell = (mode: 'restart' | 'continue'): string =>
+    cell(
+      mode === 'restart'
+        ? [
+            paragraph(run('一寸照片', { size: 18 }), { align: 'center' }),
+            paragraph(run('（近期免冠）', { size: 16 }), { align: 'center' }),
+          ]
+        : [paragraph('', { align: 'center' })],
+      { width: GRID_MAIN[8], vMerge: mode, shade: 'FFFFFF' },
+    );
+
+  const reasonBreak = spec.pageBreak?.target === 'reason' ? spec.pageBreak.kind : undefined;
+  const deedsBreak = spec.pageBreak?.target === 'deeds' ? spec.pageBreak.kind : undefined;
+
+  const reasonParagraphs = v.reason.map((text, index) =>
+    paragraph(
+      run(text, {
+        size: 21,
+        breakMark: index === 0 ? reasonBreak : undefined,
+      }),
+      { align: 'both', indentFirstLine: 420 },
+    ),
+  );
+
+  const deedsParagraphs = v.deeds.map((text, index) =>
+    paragraph(
+      run(text, {
+        size: 21,
+        breakMark: index === 0 ? deedsBreak : undefined,
+      }),
+      { align: 'both', indentFirstLine: 420 },
+    ),
+  );
+
+  const mainRows = [
+    row([
+      labelCell('姓名', GRID_MAIN[0], { width: GRID_MAIN[0] }),
+      valueCell(run(v.name, { split, size: VALUE_SIZE, font: offender ?? '宋体' }), GRID_MAIN[1], {
+        width: GRID_MAIN[1],
+      }),
+      labelCell('性别', GRID_MAIN[2], { width: GRID_MAIN[2] }),
+      valueCell(run(v.gender, { split, size: VALUE_SIZE }), GRID_MAIN[3], { width: GRID_MAIN[3] }),
+      labelCell('出生年月', GRID_MAIN[4], { width: GRID_MAIN[4] }),
+      valueCell(run(v.birth, { split, size: VALUE_SIZE }), GRID_MAIN[5], { width: GRID_MAIN[5] }),
+      labelCell('民族', GRID_MAIN[6], { width: GRID_MAIN[6] }),
+      valueCell(run(v.ethnic, { split, size: VALUE_SIZE }), GRID_MAIN[7], { width: GRID_MAIN[7] }),
+      photoCell('restart'),
+    ]),
+    row([
+      labelCell('学号', GRID_MAIN[0], { width: GRID_MAIN[0] }),
+      valueCell(run(v.studentId, { split, size: VALUE_SIZE }), GRID_MAIN[1], {
+        width: GRID_MAIN[1],
+      }),
+      labelCell('政治面貌', GRID_MAIN[2], { width: GRID_MAIN[2] }),
+      valueCell(run(v.political, { split, size: VALUE_SIZE }), GRID_MAIN[3], {
+        width: GRID_MAIN[3],
+      }),
+      labelCell('身份证号', GRID_MAIN[4], { width: GRID_MAIN[4] }),
+      valueCell(run(v.idCard, { split, size: VALUE_SIZE }), sumWidths(5, 3), {
+        width: sumWidths(5, 3),
+        span: 3,
+      }),
+      photoCell('continue'),
+    ]),
+    row([
+      labelCell('联系电话', GRID_MAIN[0], { width: GRID_MAIN[0] }),
+      valueCell(run(v.phone, { split, size: VALUE_SIZE }), sumWidths(1, 2), {
+        width: sumWidths(1, 2),
+        span: 2,
+      }),
+      labelCell('所属学院', GRID_MAIN[3], { width: GRID_MAIN[3] }),
+      valueCell(run(v.college, { size: VALUE_SIZE }), sumWidths(4, 4), {
+        width: sumWidths(4, 4),
+        span: 4,
+      }),
+      photoCell('continue'),
+    ]),
+    row(
+      [
+        labelCell('申请理由', GRID_MAIN[0], { width: GRID_MAIN[0], valign: 'top' }),
+        cell(reasonParagraphs, {
+          width: sumWidths(1, 8),
+          span: 8,
+          valign: 'top',
+          align: 'both',
+        }),
+      ],
+      1500,
+    ),
+    row(
+      [
+        labelCell('主要事迹', GRID_MAIN[0], { width: GRID_MAIN[0], valign: 'top' }),
+        cell(deedsParagraphs, {
+          width: sumWidths(1, 8),
+          span: 8,
+          valign: 'top',
+          align: 'both',
+        }),
+      ],
+      1500,
+    ),
+    row([
+      labelCell('获奖情况', GRID_MAIN[0], { width: GRID_MAIN[0] }),
+      cell([paragraph(run(v.award), { align: 'both' })], {
+        width: sumWidths(1, 8),
+        span: 8,
+        align: 'both',
+      }),
+    ]),
+  ];
+
+  const opinionRows = [
+    row([
+      labelCell('辅导员意见', GRID_OPINION[0], { width: GRID_OPINION[0], valign: 'top' }),
+      cell(
+        [paragraph(run(v.counselorOpinion), { align: 'both', indentFirstLine: 420 })],
+        { width: GRID_OPINION[1] + GRID_OPINION[2] + GRID_OPINION[3], span: 3, valign: 'top' },
+      ),
+    ], 1100),
+    row([
+      labelCell('辅导员签字', GRID_OPINION[0], { width: GRID_OPINION[0] }),
+      valueCell('', GRID_OPINION[1], { width: GRID_OPINION[1] }),
+      labelCell('日期', GRID_OPINION[2], { width: GRID_OPINION[2] }),
+      valueCell('', GRID_OPINION[3], { width: GRID_OPINION[3] }),
+    ]),
+  ];
+
+  const bodyBreak = spec.pageBreak?.target === 'body' ? spec.pageBreak.kind : undefined;
+
+  const body = [
+    paragraph(run(spec.title, { bold: true, size: 32 }), {
+      align: 'center',
+      spacing: { before: 0, after: 120, line: 320 },
+    }),
+    paragraph(
+      run('填表说明：请用黑色签字笔或宋体小四号字如实填写，日期统一使用 YYYY.MM 格式。', {
+        size: 18,
+      }),
+      { align: 'left', spacing: { before: 0, after: 160, line: 260 } },
+    ),
+    table(GRID_MAIN, mainRows),
+    paragraph(
+      run(
+        bodyBreak
+          ? '注：本表一式两份，辅导员与院系各留存一份。'
+          : '注：本表一式两份，辅导员与院系各留存一份。',
+        { size: 18, breakMark: bodyBreak },
+      ),
+      { align: 'left', spacing: { before: 160, after: 160, line: 260 } },
+    ),
+    table(GRID_OPINION, opinionRows),
+    paragraph(run('申请人承诺：以上内容真实有效。', { size: 18 }), {
+      align: 'left',
+      spacing: { before: 160, after: 0, line: 260 },
+    }),
+    '<w:sectPr>' +
+      '<w:pgSz w:w="11906" w:h="16838"/>' +
+      '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="851" w:footer="992" w:gutter="0"/>' +
+      '<w:cols w:space="425"/>' +
+      '<w:docGrid w:type="lines" w:linePitch="312"/>' +
+      '</w:sectPr>',
+  ].join('');
+
+  return (
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n` +
+    `<w:document ${W} ${R}><w:body>${body}</w:body></w:document>`
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Static package parts                                                */
+/* ------------------------------------------------------------------ */
+
+const CONTENT_TYPES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+  <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
+  <Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>
+  <Override PartName="/word/fontTable.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml"/>
+  <Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
+  <Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>
+</Types>`;
+
+const ROOT_RELS = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/>
+</Relationships>`;
+
+const DOCUMENT_RELS = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable" Target="fontTable.xml"/>
+</Relationships>`;
+
+const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles ${W}>
+  <w:docDefaults>
+    <w:rPrDefault>
+      <w:rPr>
+        <w:rFonts w:ascii="Times New Roman" w:eastAsia="宋体" w:hAnsi="Times New Roman" w:cs="Times New Roman"/>
+        <w:sz w:val="21"/>
+        <w:szCs w:val="21"/>
+        <w:lang w:val="en-US" w:eastAsia="zh-CN"/>
+      </w:rPr>
+    </w:rPrDefault>
+    <w:pPrDefault>
+      <w:pPr><w:spacing w:after="0" w:line="280" w:lineRule="auto"/></w:pPr>
+    </w:pPrDefault>
+  </w:docDefaults>
+  <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
+    <w:name w:val="Normal"/>
+    <w:qFormat/>
+  </w:style>
+  <w:style w:type="table" w:default="1" w:styleId="TableNormal">
+    <w:name w:val="Normal Table"/>
+    <w:tblPr>
+      <w:tblInd w:w="0" w:type="dxa"/>
+      <w:tblCellMar>
+        <w:top w:w="0" w:type="dxa"/>
+        <w:left w:w="108" w:type="dxa"/>
+        <w:bottom w:w="0" w:type="dxa"/>
+        <w:right w:w="108" w:type="dxa"/>
+      </w:tblCellMar>
+    </w:tblPr>
+  </w:style>
+</w:styles>`;
+
+const SETTINGS = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:settings ${W}>
+  <w:zoom w:percent="100"/>
+  <w:defaultTabStop w:val="420"/>
+  <w:characterSpacingControl w:val="compressPunctuation"/>
+  <w:compat>
+    <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+  </w:compat>
+</w:settings>`;
+
+const FONT_TABLE = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:fonts ${W}>
+  <w:font w:name="宋体">
+    <w:altName w:val="SimSun"/>
+    <w:charset w:val="86"/>
+    <w:family w:val="auto"/>
+    <w:pitch w:val="variable"/>
+  </w:font>
+  <w:font w:name="Times New Roman">
+    <w:charset w:val="00"/>
+    <w:family w:val="roman"/>
+    <w:pitch w:val="variable"/>
+  </w:font>
+  <w:font w:name="仿宋">
+    <w:altName w:val="FangSong"/>
+    <w:charset w:val="86"/>
+    <w:family w:val="auto"/>
+    <w:pitch w:val="variable"/>
+  </w:font>
+  <w:font w:name="黑体">
+    <w:altName w:val="SimHei"/>
+    <w:charset w:val="86"/>
+    <w:family w:val="auto"/>
+    <w:pitch w:val="variable"/>
+  </w:font>
+</w:fonts>`;
+
+function coreProps(title: string): string {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <dc:title>${esc(title)}</dc:title>
+  <dc:creator>UniForm · 格度 演示样表</dc:creator>
+  <cp:lastModifiedBy>UniForm · 格度</cp:lastModifiedBy>
+  <dcterms:created xsi:type="dcterms:W3CDTF">2026-09-01T08:00:00Z</dcterms:created>
+  <dcterms:modified xsi:type="dcterms:W3CDTF">2026-09-01T08:00:00Z</dcterms:modified>
+</cp:coreProperties>`;
+}
+
+const APP_PROPS = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties">
+  <Application>UniForm · 格度</Application>
+  <Company>UniForm Demo Factory</Company>
+</Properties>`;
+
+/* ------------------------------------------------------------------ */
+/* Package assembly                                                    */
+/* ------------------------------------------------------------------ */
+
+export async function buildDemoDocx(spec: DemoSpec): Promise<Uint8Array> {
+  const zip = new JSZip();
+  zip.file('[Content_Types].xml', CONTENT_TYPES);
+  zip.file('_rels/.rels', ROOT_RELS);
+  zip.file('docProps/core.xml', coreProps(spec.title));
+  zip.file('docProps/app.xml', APP_PROPS);
+  zip.file('word/document.xml', buildDocumentXml(spec));
+  zip.file('word/_rels/document.xml.rels', DOCUMENT_RELS);
+  zip.file('word/styles.xml', STYLES);
+  zip.file('word/settings.xml', SETTINGS);
+  zip.file('word/fontTable.xml', FONT_TABLE);
+
+  return zip.generateAsync({
+    type: 'uint8array',
+    compression: 'DEFLATE',
+    compressionOptions: { level: 6 },
+    mimeType: DOCX_MIME,
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* The six demo samples                                                */
+/* ------------------------------------------------------------------ */
+
+const LONG_REASON = [
+  '本人自入学以来始终把专业学习放在首位，连续两学年学业成绩排名专业前 5%，先后通过大学英语六级与全国计算机等级考试三级，并在《管理科学学报》本科生专栏发表论文一篇。',
+  '在班级工作中担任学习委员，协助辅导员完成学业预警与学习帮扶，累计组织期末复习分享会 12 场，覆盖同学 160 余人次，班级平均绩点较上一学年提升 0.21。',
+  '科研方面，作为第二主持人参与校级大学生创新训练项目《县域数字治理的协同机制研究》，已完成 3 个乡镇的实地调研与 420 份问卷回收，项目中期考核获评优秀。',
+];
+
+const LONG_DEEDS = [
+  '2024 年 10 月带队参加全国大学生市场调查与分析大赛，获省级一等奖并晋级全国总决赛，最终取得国家级三等奖。',
+  '2025 年暑期参加“三下乡”社会实践活动，在贵州黔东南开展为期 21 天的乡村教育帮扶，团队事迹被当地媒体报道，获校级优秀实践团队称号。',
+];
+
+const SHORT_REASON = ['学习努力，成绩优良。'];
+
+const COUNSELOR_OPINION =
+  '该生思想积极向上，学习成绩优异，担任学生干部期间工作认真负责，同意推荐其申请国家奖学金。';
+
+function baseValues(overrides: Partial<DemoValues> = {}): DemoValues {
+  return {
+    name: '林清扬',
+    gender: '女',
+    birth: '2005.03',
+    ethnic: '汉族',
+    studentId: '2024010101',
+    political: '共青团员',
+    idCard: makeIdCard('330106', 2005, 3, 15, 42),
+    phone: '13905718842',
+    college: '公共管理学院',
+    reason: LONG_REASON,
+    deeds: LONG_DEEDS,
+    award: '2024—2025 学年校级一等奖学金、优秀学生干部',
+    counselorOpinion: COUNSELOR_OPINION,
+    ...overrides,
+  };
+}
+
+const FORM_TITLE = '××大学 2025—2026 学年国家奖学金申请表';
+
+export const DEMO_SAMPLES: DemoSampleMeta[] = [
+  {
+    id: 'compliant',
+    fileName: '2024010101-林清扬-国家奖学金申请表.docx',
+    label: '标准合规样表',
+    summary: '全部字段与排版均符合规范，可直接报送。',
+    issues: [],
+    spec: {
+      fileName: '2024010101-林清扬-国家奖学金申请表.docx',
+      title: FORM_TITLE,
+      values: baseValues(),
+      splitRuns: true,
+    },
+  },
+  {
+    id: 'naming-ethnic',
+    fileName: '新建 Word 文档.docx',
+    label: '命名 + 民族 + 政治面貌 + 出生年月',
+    summary: '文件名未按规范命名；民族只写“汉”；政治面貌写“团员”；出生年月写成“2005年9月”。',
+    issues: ['文件命名', '民族缺“族”字', '政治面貌简称', '出生年月格式'],
+    spec: {
+      fileName: '新建 Word 文档.docx',
+      title: FORM_TITLE,
+      values: baseValues({
+        name: '陆知行',
+        gender: '男',
+        birth: '2005年9月',
+        ethnic: '汉',
+        studentId: '2024010102',
+        political: '团员',
+        idCard: makeIdCard('110108', 2005, 9, 8, 131),
+        phone: '13711223344',
+        college: '计算机科学与技术学院',
+      }),
+      splitRuns: true,
+    },
+  },
+  {
+    id: 'gender-conflict',
+    fileName: '2024010103-周予安-国家奖学金申请表.docx',
+    label: '身份证性别矛盾 + 手机号缺位',
+    summary: '身份证第 17 位推算为男，与表内“女”矛盾；手机号只有 10 位；出生年月写成“2005-03-12”。',
+    issues: ['性别与身份证矛盾', '手机号缺位', '出生年月格式'],
+    spec: {
+      fileName: '2024010103-周予安-国家奖学金申请表.docx',
+      title: FORM_TITLE,
+      values: baseValues({
+        name: '周予安',
+        gender: '女',
+        birth: '2005-03-12',
+        ethnic: '满族',
+        studentId: '2024010103',
+        political: '中共党员',
+        idCard: makeIdCard('310104', 2005, 3, 15, 217),
+        phone: '1381234567',
+        college: '经济学院',
+      }),
+    },
+  },
+  {
+    id: 'birth-conflict',
+    fileName: '2024010104-陈知夏-评优评先申请表.docx',
+    label: '身份证年月矛盾 + 申请理由过短',
+    summary: '身份证推算年月为 2004.11，与表内“2005.03”矛盾；民族只写“回”；申请理由不足 30 字。',
+    issues: ['出生年月与身份证矛盾', '民族缺“族”字', '申请理由过短'],
+    spec: {
+      fileName: '2024010104-陈知夏-评优评先申请表.docx',
+      title: '××大学 2025—2026 学年评优评先申请表',
+      values: baseValues({
+        name: '陈知夏',
+        gender: '女',
+        birth: '2005.03',
+        ethnic: '回',
+        studentId: '2024010104',
+        political: '群众',
+        idCard: makeIdCard('440106', 2004, 11, 8, 62),
+        phone: '13600112233',
+        college: '外国语学院',
+        reason: SHORT_REASON,
+      }),
+      splitRuns: true,
+    },
+  },
+  {
+    id: 'pagination-font',
+    fileName: '2024010105-沈砚舟-国家奖学金申请表.docx',
+    label: '串页标记 + 异常字体',
+    summary: '申请理由单元格内含分页标记（疑似串页）；姓名单元格使用黑体；政治面貌写“预备党员”。',
+    issues: ['表格跨页串页', '白名单外字体', '政治面貌简称'],
+    spec: {
+      fileName: '2024010105-沈砚舟-国家奖学金申请表.docx',
+      title: FORM_TITLE,
+      values: baseValues({
+        name: '沈砚舟',
+        gender: '男',
+        birth: '2004.12',
+        ethnic: '汉族',
+        studentId: '2024010105',
+        political: '预备党员',
+        idCard: makeIdCard('320102', 2004, 12, 20, 153),
+        phone: '13512345678',
+        college: '电子科学与工程学院',
+      }),
+      offenderFont: '黑体',
+      pageBreak: { kind: 'rendered', target: 'reason' },
+    },
+  },
+  {
+    id: 'manual-break',
+    fileName: '2024010106-许听澜-国家奖学金申请表.docx',
+    label: '表格内手动分页符 + 手机号缺位',
+    summary: '主要事迹单元格内插入手动分页符；手机号缺位；民族只写“维吾尔”；出生年月写成“2005.3”。',
+    issues: ['表格内手动分页符', '手机号缺位', '民族缺“族”字', '出生年月格式'],
+    spec: {
+      fileName: '2024010106-许听澜-国家奖学金申请表.docx',
+      title: FORM_TITLE,
+      values: baseValues({
+        name: '许听澜',
+        gender: '女',
+        birth: '2005.3',
+        ethnic: '维吾尔',
+        studentId: '2024010106',
+        political: '共青团员',
+        idCard: makeIdCard('650102', 2005, 3, 2, 84),
+        phone: '1351234567',
+        college: '新闻与传播学院',
+      }),
+      pageBreak: { kind: 'manual', target: 'deeds' },
+    },
+  },
+];
+
+export interface GeneratedSample {
+  meta: DemoSampleMeta;
+  fileName: string;
+  bytes: Uint8Array;
+}
+
+export async function generateDemoSample(index: number): Promise<GeneratedSample> {
+  const meta = DEMO_SAMPLES[index];
+  if (!meta) throw new Error(`演示样表不存在：#${index}`);
+  const bytes = await buildDemoDocx(meta.spec);
+  return { meta, fileName: meta.fileName, bytes };
+}
+
+export async function generateAllDemoSamples(): Promise<GeneratedSample[]> {
+  return Promise.all(DEMO_SAMPLES.map((_, index) => generateDemoSample(index)));
+}
