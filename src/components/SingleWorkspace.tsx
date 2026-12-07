@@ -7,6 +7,7 @@ import { fixDocument } from '../core/pipeline';
 import { useInspection } from '../hooks/useInspection';
 import type { AppliedFix, Diagnostic, RulePack, SourceFile } from '../types';
 import { DiagnosticsPanel } from './DiagnosticsPanel';
+import { FormatGuardCard } from './FormatGuardCard';
 import { TablePreview } from './TablePreview';
 import { Button, Segmented } from './ui';
 
@@ -19,7 +20,7 @@ interface SingleWorkspaceProps {
 type MobileTab = 'preview' | 'diagnostics';
 
 export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspaceProps) {
-  const { parsed, result, busy, error } = useInspection(source, pack);
+  const { parsed, result, busy, error, formatIssue } = useInspection(source, pack);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [flashNonce, setFlashNonce] = useState(0);
   const [fixing, setFixing] = useState(false);
@@ -76,6 +77,16 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
     downloadBlob(toDocxBlob(source.bytes), result.suggestedFileName);
     setStatus(`已导出 ${result.suggestedFileName}`);
   };
+
+  if (formatIssue) {
+    return (
+      <FormatGuardCard
+        fileName={source.fileName}
+        inspection={formatIssue}
+        onReselect={() => onSourceChange(null)}
+      />
+    );
+  }
 
   if (error) {
     return (

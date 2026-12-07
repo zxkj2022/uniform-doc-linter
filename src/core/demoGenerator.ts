@@ -22,6 +22,8 @@ export interface DemoValues {
   idCard: string;
   phone: string;
   college: string;
+  /** 专业班级 / 行政班 — the class token of the naming template. */
+  className: string;
   /** 入学时间 cell — the second year-month field. */
   enrollment: string;
   /** Paragraphs of the 申请理由 cell. */
@@ -342,9 +344,14 @@ function buildDocumentXml(spec: DemoSpec): string {
     ]),
     row([
       labelCell('所属学院', GRID_MAIN[0], { width: GRID_MAIN[0] }),
-      valueCell(run(v.college, { size: VALUE_SIZE }), sumWidths(1, 8), {
-        width: sumWidths(1, 8),
-        span: 8,
+      valueCell(run(v.college, { size: VALUE_SIZE }), sumWidths(1, 3), {
+        width: sumWidths(1, 3),
+        span: 3,
+      }),
+      labelCell('班级', GRID_MAIN[4], { width: GRID_MAIN[4] }),
+      valueCell(run(v.className, { size: VALUE_SIZE }), sumWidths(5, 4), {
+        width: sumWidths(5, 4),
+        span: 4,
       }),
     ]),
     row(
@@ -613,6 +620,7 @@ function baseValues(overrides: Partial<DemoValues> = {}): DemoValues {
     idCard: makeIdCard('330106', 2005, 3, 15, 42),
     phone: '13905718842',
     college: '公共管理学院',
+    className: '公共管理2401班',
     enrollment: '2024.09',
     reason: LONG_REASON,
     deeds: LONG_DEEDS,
@@ -657,6 +665,7 @@ export const DEMO_SAMPLES: DemoSampleMeta[] = [
         idCard: makeIdCard('110108', 2005, 9, 8, 131),
         phone: '13711223344',
         college: '计算机科学与技术学院',
+        className: '计算机科学与技术2402班',
       }),
       splitRuns: true,
     },
@@ -680,6 +689,7 @@ export const DEMO_SAMPLES: DemoSampleMeta[] = [
         idCard: makeIdCard('310104', 2005, 3, 15, 217),
         phone: '1381234567',
         college: '经济学院',
+        className: '经济学2401班',
       }),
     },
   },
@@ -702,6 +712,7 @@ export const DEMO_SAMPLES: DemoSampleMeta[] = [
         idCard: makeIdCard('440106', 2004, 11, 8, 62),
         phone: '13600112233',
         college: '外国语学院',
+        className: '英语2403班',
         reason: SHORT_REASON,
       }),
       splitRuns: true,
@@ -726,6 +737,7 @@ export const DEMO_SAMPLES: DemoSampleMeta[] = [
         idCard: makeIdCard('320102', 2004, 12, 20, 153),
         phone: '13512345678',
         college: '电子科学与工程学院',
+        className: '电子信息2401班',
       }),
       offenderFont: '微软雅黑',
       pageBreak: { kind: 'rendered', target: 'reason' },
@@ -750,6 +762,7 @@ export const DEMO_SAMPLES: DemoSampleMeta[] = [
         idCard: makeIdCard('650102', 2005, 3, 2, 84),
         phone: '1351234567',
         college: '新闻与传播学院',
+        className: '新闻学2402班',
       }),
       pageBreak: { kind: 'manual', target: 'deeds' },
     },
@@ -774,6 +787,7 @@ export const DEMO_SAMPLES: DemoSampleMeta[] = [
         idCard: makeIdCard('330106', 2005, 3, 15, 131),
         phone: '13712345678',
         college: '数学科学学院',
+        className: '数学与应用数学2401班',
         enrollment: '2024年9月1日',
       }),
       clipRisk: { target: 'reason', exactTwips: 480 },

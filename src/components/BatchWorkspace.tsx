@@ -13,6 +13,7 @@ import {
   buildRejectMessage,
   computeStats,
   downloadBlob,
+  extractNameFromFileName,
   STUDENT_ID_OUTLIER_CODE,
   type BatchItem,
   type RawFile,
@@ -88,7 +89,7 @@ export function BatchWorkspace({
   const handleBatchFix = async (): Promise<void> => {
     setWorking(true);
     try {
-      const { zipBytes, fixedItems } = await batchFixToZip(items);
+      const { zipBytes, fixedItems, skipped } = await batchFixToZip(items);
       const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
       const zipName = `UniForm-班级材料-规范版-${stamp}.zip`;
       downloadBlob(new Blob([zipBytes as unknown as BlobPart], { type: 'application/zip' }), zipName);
@@ -100,7 +101,13 @@ export function BatchWorkspace({
           return fixed ? { name: fixed.fileName, bytes: fixed.bytes } : file;
         }),
       );
-      setStatus(`已修复 ${fixedItems.length} 份并导出 ${zipName}`);
+      const skipNote =
+        skipped.length > 0
+          ? ` · 已跳过 ${skipped.length} 份不可写回文件（${skipped
+              .map((entry) => entry.fileName)
+              .join('、')}）`
+          : '';
+      setStatus(`已修复 ${fixedItems.length} 份并导出 ${zipName}${skipNote}`);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : '批量修复失败');
     } finally {
@@ -259,7 +266,10 @@ export function BatchWorkspace({
           <ul className="thin-scroll min-h-0 flex-1 divide-y divide-line overflow-y-auto">
             {visible.map((item) => {
               const result = item.result;
-              const name = result?.fields.name?.value.trim() || '（未填姓名）';
+              const name =
+                result?.fields.name?.value.trim() ||
+                extractNameFromFileName(item.fileName) ||
+                '（未填姓名）';
               const studentId = result?.fields.studentId?.value.trim() || '—';
               const outlier = result?.diagnostics.find(
                 (d) => d.code === STUDENT_ID_OUTLIER_CODE,
@@ -278,6 +288,14 @@ export function BatchWorkspace({
                     <p className="truncate font-mono text-2xs text-muted">{item.fileName}</p>
                     {outlier && (
                       <p className="mt-1 text-2xs text-warning">{outlier.message}</p>
+                    )}
+                    {item.formatIssue && (
+                      <p className="mt-1 flex flex-wrap items-center gap-1.5 text-2xs text-error">
+                        <span className="rounded-sm border border-error/30 bg-error/5 px-1 py-0.5 font-mono">
+                          {item.formatIssue.code}
+                        </span>
+                        <span className="min-w-0 break-words">{item.formatIssue.title}</span>
+                      </p>
                     )}
                   </div>
 

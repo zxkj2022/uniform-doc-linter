@@ -9,10 +9,12 @@ import {
 import {
   applyDiagnosticFixes,
   cellText,
+  inspectBinaryFormat,
   parseDocx,
   rebuildDocx,
   setCellText,
   verifyPackage,
+  BinaryFormatError,
 } from '../src/core/docxEngine';
 import {
   checkIdCard,
@@ -20,14 +22,17 @@ import {
   parseRulePack,
   parseYearMonth,
   validateDocument,
+  validateRulePack,
 } from '../src/core/ruleEngine';
 import { scholarshipRulePack } from '../src/rules/scholarshipRulePack';
+import { SCENARIO_PRESETS } from '../src/rules/presets';
 import { fixDocument, inspectBytes } from '../src/core/pipeline';
 import {
   batchFixToZip,
   buildRejectMessage,
   computeStats,
   expandZip,
+  extractNameFromFileName,
   inspectBatch,
   STUDENT_ID_OUTLIER_CODE,
 } from '../src/core/batch';
@@ -506,6 +511,7 @@ describe('班委批审', () => {
         parsed,
         result,
         error: null,
+        formatIssue: null,
         fixed: null,
       });
     }
@@ -529,6 +535,7 @@ describe('班委批审', () => {
         parsed,
         result,
         error: null,
+        formatIssue: null,
         fixed: null,
       });
     }
@@ -590,6 +597,7 @@ describe('班委批审', () => {
         parsed,
         result,
         error: null,
+        formatIssue: null,
         fixed: null,
       });
     }
@@ -636,5 +644,183 @@ describe('validateDocument · 规则解耦', () => {
     const result = validateDocument(parsed, relaxed);
     expect(result.warningCount).toBe(0);
     expect(result.diagnostics.some((d) => d.code === 'FONT_NOT_ALLOWED')).toBe(false);
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* v1.2 · 魔数级格式防呆                                                */
+/* ------------------------------------------------------------------ */
+
+/** Word 97–2003 OLE2 compound file header, padded with zeroes. */
+const OLE2_BYTES = new Uint8Array([
+  0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0x00, 0x00, 0x00, 0x00,
+]);
+
+/** A plausible but non-ZIP payload, e.g. a truncated or foreign file. */
+const GARBAGE_BYTES = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37]);
+
+describe('格式防呆 · 魔数级识别', () => {
+  it('OLE2 魔数 + .doc 后缀判定为 LEGACY_DOC_FORMAT', () => {
+    const inspection = inspectBinaryFormat(OLE2_BYTES, '张三-国家奖学金申请表.doc');
+    expect(inspection.code).toBe('LEGACY_DOC_FORMAT');
+    expect(inspection.ok).toBe(false);
+    expect(inspection.magic).toBe('ole2');
+    expect(inspection.extension).toBe('.doc');
+    expect(inspection.title).toContain('旧版 .doc');
+    expect(inspection.steps.join(' ')).toContain('另存为');
+    expect(inspection.steps.join(' ')).toContain('Word 文档 (*.docx)');
+  });
+
+  it('OLE2 魔数 + .docx 后缀判定为 FAKE_DOCX_FORMAT（仅改后缀的伪 .docx）', () => {
+    const inspection = inspectBinaryFormat(OLE2_BYTES, '张三-国家奖学金申请表.docx');
+    expect(inspection.code).toBe('FAKE_DOCX_FORMAT');
+    expect(inspection.ok).toBe(false);
+    expect(inspection.magic).toBe('ole2');
+    expect(inspection.title).toContain('伪 .docx');
+  });
+
+  it('非 ZIP 且非 OLE2 的文件头判定为 INVALID_OOXML_ARCHIVE', () => {
+    const inspection = inspectBinaryFormat(GARBAGE_BYTES, '材料.docx');
+    expect(inspection.code).toBe('INVALID_OOXML_ARCHIVE');
+    expect(inspection.ok).toBe(false);
+    expect(inspection.magic).toBe('unknown');
+  });
+
+  it('真正的 .docx（ZIP 魔数）通过预检', () => {
+    const inspection = inspectBinaryFormat(samples[0].bytes, samples[0].fileName);
+    expect(inspection.code).toBe('OK');
+    expect(inspection.ok).toBe(true);
+    expect(inspection.magic).toBe('zip');
+  });
+
+  it('单人自查：解析前即抛出携带结构化信息的 BinaryFormatError', async () => {
+    await expect(parseDocx(OLE2_BYTES, '张三.doc')).rejects.toBeInstanceOf(BinaryFormatError);
+    await expect(parseDocx(OLE2_BYTES, '张三.docx')).rejects.toBeInstanceOf(BinaryFormatError);
+
+    try {
+      await parseDocx(OLE2_BYTES, '张三.docx');
+      expect.unreachable('应当抛出格式错误');
+    } catch (error) {
+      expect(error).toBeInstanceOf(BinaryFormatError);
+      expect((error as BinaryFormatError).inspection.code).toBe('FAKE_DOCX_FORMAT');
+    }
+  });
+});
+
+describe('格式防呆 · 班委批审退回闭环', () => {
+  const rawFiles = [
+    { name: '2024010102-陆知行-国家奖学金申请表.doc', bytes: OLE2_BYTES },
+    { name: '2024010103-周予安-国家奖学金申请表.docx', bytes: OLE2_BYTES },
+    { name: '2024010104-陈知夏-国家奖学金申请表.docx', bytes: GARBAGE_BYTES },
+  ];
+
+  it('混入 .doc 与伪 .docx 时绝不跳过或阻塞批审', async () => {
+    const items = await inspectBatch(rawFiles, pack);
+    expect(items).toHaveLength(3);
+
+    const codes = items.map((item) => item.formatIssue?.code);
+    expect(codes).toEqual(['LEGACY_DOC_FORMAT', 'FAKE_DOCX_FORMAT', 'INVALID_OOXML_ARCHIVE']);
+
+    for (const item of items) {
+      expect(item.parsed).toBeNull();
+      expect(item.error).toBeNull();
+      expect(item.result).not.toBeNull();
+      expect(item.result!.score).toBe(0);
+      expect(item.result!.passed).toBe(false);
+      expect(item.result!.errorCount).toBe(1);
+      expect(item.result!.autoFixableCount).toBe(0);
+    }
+  });
+
+  it('自动写入班级群退回修改清单，并从文件名兜底提取姓名', async () => {
+    const items = await inspectBatch(rawFiles, pack);
+    const message = buildRejectMessage(items);
+
+    expect(message).toContain('共 3 人');
+    expect(message).toContain('@陆知行：');
+    expect(message).toContain('文件为旧版 .doc 格式，请用 Word/WPS「另存为 .docx」后重新提交');
+    expect(message).toContain('@周予安：');
+    expect(message).toContain('仅修改了后缀的伪 .docx');
+    expect(message).toContain('@陈知夏：');
+    expect(message).toContain('不是合法的 .docx');
+  });
+
+  it('统计大盘把格式问题计入未通过', async () => {
+    const items = await inspectBatch(rawFiles, pack);
+    const stats = computeStats(items);
+    expect(stats.total).toBe(3);
+    expect(stats.passed).toBe(0);
+    expect(stats.rejected).toBe(3);
+    expect(stats.complianceRate).toBe(0);
+  });
+
+  it('批量修复导出 ZIP 时安全跳过不可写回文件并给出跳过数量', async () => {
+    const good = {
+      name: '新建 Word 文档.docx',
+      bytes: samples[1].bytes,
+    };
+    const items = await inspectBatch([...rawFiles, good], pack);
+    const outcome = await batchFixToZip(items);
+
+    expect(outcome.skipped).toHaveLength(3);
+    expect(outcome.skipped.map((entry) => entry.fileName)).toEqual([
+      '2024010102-陆知行-国家奖学金申请表.doc',
+      '2024010103-周予安-国家奖学金申请表.docx',
+      '2024010104-陈知夏-国家奖学金申请表.docx',
+    ]);
+    expect(outcome.fixedItems).toHaveLength(1);
+
+    const zip = await JSZip.loadAsync(outcome.zipBytes);
+    const names = Object.keys(zip.files);
+    expect(names).toEqual(['2024010102-陆知行-国家奖学金申请表.docx']);
+    expect(names.some((name) => name.endsWith('.doc'))).toBe(false);
+  });
+
+  it('.zip 压缩包内的 .doc 不再被静默跳过', async () => {
+    const zip = new JSZip();
+    zip.file('班级材料/2024010101-林清扬-国家奖学金申请表.docx', samples[0].bytes);
+    zip.file('班级材料/2024010102-陆知行-国家奖学金申请表.doc', OLE2_BYTES);
+    zip.file('班级材料/说明.txt', 'ignore me');
+
+    const files = await expandZip(await zip.generateAsync({ type: 'uint8array' }));
+    expect(files).toHaveLength(2);
+    expect(files.map((file) => file.name).sort()).toEqual([
+      '2024010101-林清扬-国家奖学金申请表.docx',
+      '2024010102-陆知行-国家奖学金申请表.doc',
+    ]);
+  });
+
+  it('文件名姓名兜底提取', () => {
+    expect(extractNameFromFileName('2024010102-陆知行-国家奖学金申请表.docx')).toBe('陆知行');
+    expect(extractNameFromFileName('公共管理2401班-2024010102-陆知行-表名.doc')).toBe('陆知行');
+    expect(extractNameFromFileName('张三_申请理由.doc')).toBe('张三');
+    expect(extractNameFromFileName('新建 Word 文档.docx')).toBe('');
+    expect(extractNameFromFileName('2024010102.docx')).toBe('');
+  });
+});
+
+describe('场景预设 · 校验与切换', () => {
+  it('3 套内置预设全部通过 validateRulePack', () => {
+    expect(SCENARIO_PRESETS).toHaveLength(3);
+    for (const preset of SCENARIO_PRESETS) {
+      expect(() => validateRulePack(JSON.parse(JSON.stringify(preset.pack))), preset.id).not.toThrow();
+    }
+  });
+
+  it('切换预设后同一文档立即得到不同判定', async () => {
+    const bytes = samples[4].bytes; // 含表格内分页标记
+    const fileName = samples[4].fileName;
+
+    const scholarship = await inspectBytes(bytes, fileName, SCENARIO_PRESETS[0].pack);
+    const party = await inspectBytes(bytes, fileName, SCENARIO_PRESETS[2].pack);
+
+    expect(
+      scholarship.result.diagnostics.find((d) => d.code === 'PAGE_BREAK_IN_TABLE')?.severity,
+    ).toBe('warning');
+    // 入党推优预设严禁跨页 → 同一处串页升级为 Error
+    expect(
+      party.result.diagnostics.find((d) => d.code === 'PAGE_BREAK_IN_TABLE')?.severity,
+    ).toBe('error');
+    expect(party.result.score).toBeLessThan(scholarship.result.score);
   });
 });

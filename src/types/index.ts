@@ -47,6 +47,16 @@ export interface FieldRule {
   minLengthSeverity?: Severity;
 }
 
+/**
+ * Segments a 文件命名模板 can be assembled from. Every token maps to a field
+ * the engine already extracts, so a template change never needs new plumbing.
+ */
+export type FileNameToken = 'college' | 'className' | 'studentId' | 'name' | 'docTitle';
+
+export type FileNameSeparator = '-' | '_';
+
+export type PageBreakSeverity = 'error' | 'warning';
+
 export type CrossCheckKind = 'idGender' | 'idBirthYearMonth';
 
 export interface CrossRule {
@@ -74,10 +84,25 @@ export interface RulePack {
     /** `{学号}` / `{姓名}` / `{表名}` placeholders. */
     renameTemplate: string;
     defaultFormName: string;
+    /**
+     * Structured naming template. `pattern`, `patternDescription`,
+     * `renameTemplate` and `example` are all derived from these two fields, so
+     * switching a template is a single data change.
+     */
+    templateTokens: FileNameToken[];
+    separator: FileNameSeparator;
   };
   fonts: {
     whitelist: string[];
     severity: RuleSeverity;
+  };
+  /**
+   * Global pagination strictness. `'error'` is the "严禁跨页 / 必须一页内"
+   * mode and upgrades every page-break finding; `'warning'` keeps the granular
+   * severities declared in `pagination`.
+   */
+  layout: {
+    pageBreakSeverity: PageBreakSeverity;
   };
   /** Year-month target style shared by every `yearMonth` field. */
   dates: {
@@ -269,4 +294,66 @@ export interface SourceFile {
   origin: 'upload' | 'demo' | 'batch';
   /** Human label for demo samples. */
   label?: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* Binary format guard (magic bytes)                                   */
+/* ------------------------------------------------------------------ */
+
+export type BinaryFormatCode =
+  | 'OK'
+  | 'LEGACY_DOC_FORMAT'
+  | 'FAKE_DOCX_FORMAT'
+  | 'INVALID_OOXML_ARCHIVE';
+
+export type BinaryMagic = 'zip' | 'ole2' | 'unknown';
+
+export interface BinaryFormatInspection {
+  code: BinaryFormatCode;
+  /** True only for a real OOXML (ZIP) package. */
+  ok: boolean;
+  /** Lower-cased extension including the dot, e.g. `.docx`. */
+  extension: string;
+  magic: BinaryMagic;
+  /** Short headline for the guidance card / batch row. */
+  title: string;
+  /** One sentence explaining what is actually inside the file. */
+  message: string;
+  /** Ordered, concrete steps the student can follow. */
+  steps: string[];
+}
+
+/* ------------------------------------------------------------------ */
+/* Notice → rule pack compilation                                      */
+/* ------------------------------------------------------------------ */
+
+export type RuleChangeDimension =
+  | 'fileNameTemplate'
+  | 'dateFormat'
+  | 'longTextMinLength'
+  | 'pageBreakSeverity'
+  | 'studentIdDigits'
+  | 'fonts';
+
+/** A declarative, serialisable patch — never a closure, so it can be previewed. */
+export type RulePatch =
+  | { kind: 'fileNameTemplate'; tokens: FileNameToken[]; separator: FileNameSeparator }
+  | { kind: 'dateFormat'; targetFormat: DateTargetFormat }
+  | { kind: 'longTextMinLength'; fieldKey: string; label: string; minLength: number }
+  | { kind: 'pageBreakSeverity'; severity: PageBreakSeverity }
+  | { kind: 'studentIdDigits'; digits: number }
+  | { kind: 'fonts'; add: string[]; remove: string[] };
+
+export interface RuleChangeItem {
+  id: string;
+  dimension: RuleChangeDimension;
+  /** 规则维度标签, e.g. `文件命名模板`. */
+  label: string;
+  /** The exact notice fragment this change was derived from. */
+  matchedSnippet: string;
+  beforeValue: string;
+  afterValue: string;
+  /** Individually checkable in the compiler UI. */
+  enabled: boolean;
+  patch: RulePatch;
 }

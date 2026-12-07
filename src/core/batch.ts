@@ -3,8 +3,16 @@
  * the paste-ready reject list, and batch fix + ZIP export.
  */
 import JSZip from 'jszip';
+import { BinaryFormatError, inspectBinaryFormat } from './docxEngine';
 import { fixDocument, inspectBytes } from './pipeline';
-import type { AppliedFix, Diagnostic, ParsedDocx, RulePack, ValidationResult } from '../types';
+import type {
+  AppliedFix,
+  BinaryFormatInspection,
+  Diagnostic,
+  ParsedDocx,
+  RulePack,
+  ValidationResult,
+} from '../types';
 
 export interface BatchItem {
   id: string;
@@ -14,6 +22,8 @@ export interface BatchItem {
   result: ValidationResult | null;
   /** Present when the file could not be parsed at all. */
   error: string | null;
+  /** Set when the magic-byte guard rejected the file before unzipping. */
+  formatIssue: BinaryFormatInspection | null;
   fixed: { bytes: Uint8Array; fileName: string; applied: AppliedFix[] } | null;
 }
 
@@ -133,19 +143,78 @@ export async function inspectBatch(files: RawFile[], pack: RulePack): Promise<Ba
       parsed: null,
       result: null,
       error: null,
+      formatIssue: null,
       fixed: null,
     };
+
+    // Never skip a legacy `.doc` or a renamed fake `.docx` — surface it as a
+    // 0-score rejection so it reaches the class chat.
+    const format = inspectBinaryFormat(file.bytes, file.name);
+    if (!format.ok) {
+      items.push({
+        ...base,
+        formatIssue: format,
+        result: formatFailureResult(file.name, format, pack),
+      });
+      continue;
+    }
+
     try {
       const { parsed, result } = await inspectBytes(file.bytes, file.name, pack);
       items.push({ ...base, parsed, result });
     } catch (error) {
+      if (error instanceof BinaryFormatError) {
+        items.push({
+          ...base,
+          formatIssue: error.inspection,
+          result: formatFailureResult(file.name, error.inspection, pack),
+        });
+        continue;
+      }
       items.push({ ...base, error: (error as Error).message });
     }
   }
   return applyStudentIdOutliers(items, pack);
 }
 
-/** Extract every `.docx` entry from an uploaded archive. */
+/**
+ * A `.doc` / 伪 `.docx` / 损坏文件 becomes a normal 0-score rejection with its
+ * own error code, so stats, filters and the reject list all treat it uniformly.
+ */
+function formatFailureResult(
+  fileName: string,
+  inspection: BinaryFormatInspection,
+  pack: RulePack,
+): ValidationResult {
+  const diagnostic: Diagnostic = {
+    id: `${inspection.code}#0`,
+    code: inspection.code,
+    layer: 'file',
+    severity: 'error',
+    title: inspection.title,
+    coordinate: '',
+    originalValue: fileName,
+    expected: 'Word 文档 (*.docx)',
+    message: `${inspection.message}请用 Word / WPS「另存为 .docx」后重新提交。`,
+    autoFixable: false,
+  };
+  return {
+    fileName,
+    rulePackId: pack.id,
+    diagnostics: [diagnostic],
+    fields: {},
+    score: 0,
+    errorCount: 1,
+    warningCount: 0,
+    passCount: 0,
+    autoFixableCount: 0,
+    passed: false,
+    suggestedFileName: fileName,
+    durationMs: 1,
+  };
+}
+
+/** Extract every `.docx` / `.doc` entry from an uploaded archive. */
 export async function expandZip(bytes: Uint8Array): Promise<RawFile[]> {
   const zip = await JSZip.loadAsync(bytes);
   const out: RawFile[] = [];
@@ -153,11 +222,49 @@ export async function expandZip(bytes: Uint8Array): Promise<RawFile[]> {
   for (const name of names) {
     const entry = zip.files[name];
     if (entry.dir) continue;
-    if (!name.toLowerCase().endsWith('.docx')) continue;
+    const lower = name.toLowerCase();
+    // `.doc` is kept on purpose: it must reach the reject list, not vanish.
+    if (!lower.endsWith('.docx') && !lower.endsWith('.doc')) continue;
     if (name.includes('__MACOSX') || name.split('/').pop()?.startsWith('~$')) continue;
     out.push({ name: name.split('/').pop() ?? name, bytes: await entry.async('uint8array') });
   }
   return out;
+}
+
+/** Words that appear in file names but are never a student's name. */
+const FILE_NAME_STOP_WORDS = new Set([
+  '新建', '文档', '材料', '表格', '提交', '副本', '最终', '班级', '学院', '院系',
+  '专业班级', '学号', '姓名', '表名', '文件名', '申请表', '登记表', '评审表',
+  '推荐表', '考察表', '评审', '汇总', '名单',
+]);
+
+/** Segment tails that mark a form name rather than a person. */
+const FORM_WORD_TAIL = /[表书料明件册录]$/;
+
+/**
+ * Best-effort student name from a file name — the only evidence available when
+ * the file itself cannot be opened. Prefers the segment right after a 学号.
+ */
+export function extractNameFromFileName(fileName: string): string {
+  const base = fileName.replace(/\.[^.]+$/, '');
+  const segments = base
+    .split(/[-_\s·]+/)
+    .map((segment) => segment.trim())
+    .filter((segment) => segment.length > 0);
+
+  const idIndex = segments.findIndex((segment) => /^\d{6,}$/.test(segment));
+  const ordered =
+    idIndex >= 0
+      ? [...segments.slice(idIndex + 1), ...segments.slice(0, idIndex)]
+      : segments;
+
+  for (const segment of ordered) {
+    if (FILE_NAME_STOP_WORDS.has(segment)) continue;
+    if (!/^[\u4e00-\u9fa5]{2,4}$/.test(segment)) continue;
+    if (FORM_WORD_TAIL.test(segment)) continue;
+    return segment;
+  }
+  return '';
 }
 
 /** Findings that must reach the class chat even though they are not errors. */
@@ -198,6 +305,12 @@ export function computeStats(items: BatchItem[]): BatchStats {
 export function describeIssue(diagnostic: Diagnostic): string {
   const where = diagnostic.coordinate ? `${diagnostic.coordinate}，` : '';
   switch (diagnostic.code) {
+    case 'LEGACY_DOC_FORMAT':
+      return '文件为旧版 .doc 格式，请用 Word/WPS「另存为 .docx」后重新提交';
+    case 'FAKE_DOCX_FORMAT':
+      return '文件为仅修改了后缀的伪 .docx（底层仍是旧版 .doc），请用 Word/WPS「另存为 .docx」后重新提交';
+    case 'INVALID_OOXML_ARCHIVE':
+      return '文件不是合法的 .docx（缺少 ZIP 文件头，可能已损坏），请重新导出为 .docx 后提交';
     case 'FILE_NAME_INVALID':
       return diagnostic.autoFixable && diagnostic.fix?.type === 'rename'
         ? `文件命名不符合「${diagnostic.expected}」规范（当前为“${diagnostic.originalValue}”，应改为“${diagnostic.fix.newFileName}”）`
@@ -248,7 +361,11 @@ export function buildRejectMessage(items: BatchItem[]): string {
 
   for (const item of failed) {
     const result = item.result!;
-    const name = result.fields.name?.value.trim() || '未填姓名';
+    // A file that could not be opened has no fields — fall back to the name.
+    const name =
+      result.fields.name?.value.trim() ||
+      extractNameFromFileName(item.fileName) ||
+      '未识别姓名';
     const issues = rejectIssues(result).map((d, index) => `${index + 1}. ${describeIssue(d)}`);
     lines.push(`@${name}：${issues.join('；')}`);
   }
@@ -257,17 +374,29 @@ export function buildRejectMessage(items: BatchItem[]): string {
   return lines.join('\n');
 }
 
-/** Fix every file that has auto-fixable findings and pack the results. */
-export async function batchFixToZip(items: BatchItem[]): Promise<{
+export interface BatchFixOutcome {
   zipBytes: Uint8Array;
   fixedItems: BatchItem[];
-}> {
+  /** Files that cannot be written back and were deliberately left out. */
+  skipped: { fileName: string; reason: string }[];
+}
+
+/** Fix every file that has auto-fixable findings and pack the results. */
+export async function batchFixToZip(items: BatchItem[]): Promise<BatchFixOutcome> {
   const zip = new JSZip();
   const used = new Map<string, number>();
   const fixedItems: BatchItem[] = [];
+  const skipped: { fileName: string; reason: string }[] = [];
 
   for (const item of items) {
-    if (!item.parsed || !item.result) continue;
+    if (item.formatIssue) {
+      skipped.push({ fileName: item.fileName, reason: item.formatIssue.title });
+      continue;
+    }
+    if (!item.parsed || !item.result) {
+      skipped.push({ fileName: item.fileName, reason: item.error ?? '无法解析' });
+      continue;
+    }
     if (item.result.autoFixableCount === 0) continue;
 
     const outcome = await fixDocument(item.parsed, item.result);
@@ -292,7 +421,7 @@ export async function batchFixToZip(items: BatchItem[]): Promise<{
     compression: 'DEFLATE',
     compressionOptions: { level: 6 },
   });
-  return { zipBytes, fixedItems };
+  return { zipBytes, fixedItems, skipped };
 }
 
 export function downloadBlob(blob: Blob, fileName: string): void {

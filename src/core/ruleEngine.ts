@@ -10,11 +10,23 @@
  * a network service, and every finding carries its own evidence.
  */
 import { coordinateLabel, extractFields } from './docxEngine';
+import {
+  describeTemplate,
+  FILE_NAME_SEPARATORS,
+  FILE_NAME_TOKENS,
+  renderFileName,
+  resolveNaming,
+  TOKEN_FIELD_KEY,
+  TOKEN_LABEL,
+  withNamingTemplate,
+} from './fileNaming';
 import type {
   DateTargetFormat,
   Diagnostic,
   FieldExtraction,
   FieldRule,
+  FileNameToken,
+  PageBreakSeverity,
   ParsedDocx,
   RulePack,
   RuleSeverity,
@@ -264,19 +276,49 @@ function detectFormName(paragraphs: string[], fallback: string): string {
   return fallback;
 }
 
+export interface FileNameProposal {
+  /** `null` when the template cannot be filled from the document. */
+  fileName: string | null;
+  /** Template tokens whose field is absent or blank, in template order. */
+  missingFields: { key: string; label: string }[];
+}
+
+/**
+ * Fill the pack's naming template from the extracted fields. Tokens whose field
+ * is missing are reported instead of silently dropped, so the diagnostic can
+ * name the exact field the student has to add.
+ */
+export function proposeFileName(
+  pack: RulePack,
+  fields: Record<string, FieldExtraction>,
+  paragraphs: string[],
+): FileNameProposal {
+  const { tokens, separator } = resolveNaming(pack);
+  const docTitle = detectFormName(paragraphs, pack.fileName.defaultFormName);
+
+  const source: Record<string, string> = { docTitle };
+  const missingFields: { key: string; label: string }[] = [];
+  for (const token of tokens) {
+    const key = TOKEN_FIELD_KEY[token];
+    if (key === null) continue;
+    const value = fields[key]?.value.trim() ?? '';
+    if (!value) {
+      missingFields.push({ key, label: TOKEN_LABEL[token] });
+      continue;
+    }
+    source[key] = value;
+  }
+
+  if (missingFields.length > 0) return { fileName: null, missingFields };
+  return { fileName: renderFileName(tokens, separator, source), missingFields };
+}
+
 export function buildStandardFileName(
   pack: RulePack,
   fields: Record<string, FieldExtraction>,
   paragraphs: string[],
 ): string | null {
-  const studentId = fields.studentId?.value.trim() ?? '';
-  const name = fields.name?.value.trim() ?? '';
-  if (!studentId || !name) return null;
-  const formName = detectFormName(paragraphs, pack.fileName.defaultFormName);
-  return pack.fileName.renameTemplate
-    .replace('{学号}', studentId)
-    .replace('{姓名}', name)
-    .replace('{表名}', formName);
+  return proposeFileName(pack, fields, paragraphs).fileName;
 }
 
 /* ------------------------------------------------------------------ */
@@ -750,23 +792,36 @@ function checkCrossField(
 function describeFileNameMismatch(
   pack: RulePack,
   fields: Record<string, FieldExtraction>,
+  missingFields: { key: string; label: string }[],
 ): string | null {
+  const { tokens, separator } = resolveNaming(pack);
+  if (missingFields.length > 0) {
+    const names = missingFields.map((item) => `「${item.label}」`).join('、');
+    return `表内缺少${names}字段，无法按「${describeTemplate(
+      tokens,
+      separator,
+    )}」模板自动重命名`;
+  }
+
   const studentId = fields.studentId?.value.trim() ?? '';
   const name = fields.name?.value.trim() ?? '';
-  if (!studentId || !name) return '表内缺少学号或姓名，无法自动重命名';
 
-  const { minDigits, maxDigits } = pack.studentId;
-  if (!/^\d+$/.test(studentId)) {
-    return `表内学号格式不符合命名规范（学号“${studentId}”不是纯数字）`;
+  if (tokens.includes('studentId')) {
+    const { minDigits, maxDigits } = pack.studentId;
+    if (!/^\d+$/.test(studentId)) {
+      return `表内学号格式不符合命名规范（学号“${studentId}”不是纯数字）`;
+    }
+    if (studentId.length < minDigits || studentId.length > maxDigits) {
+      return `表内学号格式不符合命名规范（学号“${studentId}”为 ${studentId.length} 位，须为 ${minDigits}–${maxDigits} 位）`;
+    }
   }
-  if (studentId.length < minDigits || studentId.length > maxDigits) {
-    return `表内学号格式不符合命名规范（学号“${studentId}”为 ${studentId.length} 位，须为 ${minDigits}–${maxDigits} 位）`;
-  }
-  if (/[-\s]/.test(name)) {
-    return `表内姓名格式不符合命名规范（姓名“${name}”含有连字符或空格）`;
-  }
-  if (name.length < 2 || name.length > 10) {
-    return `表内姓名格式不符合命名规范（姓名“${name}”长度须为 2–10 个字符）`;
+  if (tokens.includes('name')) {
+    if (/[-\s]/.test(name)) {
+      return `表内姓名格式不符合命名规范（姓名“${name}”含有连字符或空格）`;
+    }
+    if (name.length < 2 || name.length > 10) {
+      return `表内姓名格式不符合命名规范（姓名“${name}”长度须为 2–10 个字符）`;
+    }
   }
   return null;
 }
@@ -777,7 +832,10 @@ function checkFileName(
   fields: Record<string, FieldExtraction>,
   out: DiagnosticCollector,
 ): string {
-  const suggested = buildStandardFileName(pack, fields, parsed.paragraphs) ?? parsed.fileName;
+  const { tokens, separator } = resolveNaming(pack);
+  const proposal = proposeFileName(pack, fields, parsed.paragraphs);
+  const suggested = proposal.fileName ?? parsed.fileName;
+  const patternDescription = describeTemplate(tokens, separator);
   const pattern = new RegExp(pack.fileName.pattern);
 
   if (pattern.test(parsed.fileName)) {
@@ -788,15 +846,15 @@ function checkFileName(
       title: '文件命名',
       coordinate: '',
       originalValue: parsed.fileName,
-      expected: pack.fileName.patternDescription,
+      expected: patternDescription,
       message: '文件名符合命名规范',
       autoFixable: false,
     });
     return suggested;
   }
 
-  const canRename = suggested !== parsed.fileName;
-  const reason = describeFileNameMismatch(pack, fields);
+  const canRename = proposal.fileName !== null && suggested !== parsed.fileName;
+  const reason = describeFileNameMismatch(pack, fields, proposal.missingFields);
   const detail = reason ?? '表内学号与姓名均已提取，可按模板自动重命名';
   out.add({
     code: 'FILE_NAME_INVALID',
@@ -805,8 +863,8 @@ function checkFileName(
     title: '文件命名',
     coordinate: '',
     originalValue: parsed.fileName,
-    expected: pack.fileName.patternDescription,
-    message: `文件命名不符合「${pack.fileName.patternDescription}」规范：${detail}`,
+    expected: patternDescription,
+    message: `文件命名不符合「${patternDescription}」规范：${detail}`,
     autoFixable: canRename,
     fix: canRename ? { type: 'rename', newFileName: suggested } : undefined,
   });
@@ -849,9 +907,14 @@ function checkLayout(pack: RulePack, parsed: ParsedDocx, out: DiagnosticCollecto
   }
 
   // Pagination.
-  const renderedSeverity = severityOf(pack.pagination.renderedPageBreakSeverity);
-  const manualInTableSeverity = severityOf(pack.pagination.manualBreakInTableSeverity);
-  const manualInBodySeverity = severityOf(pack.pagination.manualBreakInBodySeverity);
+  const strict = pack.layout?.pageBreakSeverity === 'error';
+  const renderedSeverity = strict ? 'error' : severityOf(pack.pagination.renderedPageBreakSeverity);
+  const manualInTableSeverity = strict
+    ? 'error'
+    : severityOf(pack.pagination.manualBreakInTableSeverity);
+  const manualInBodySeverity = strict
+    ? 'error'
+    : severityOf(pack.pagination.manualBreakInBodySeverity);
   let flagged = 0;
 
   for (const mark of parsed.pageBreaks) {
@@ -1018,6 +1081,8 @@ const FIELD_KINDS = new Set([
   'longText',
 ]);
 
+const PAGE_BREAK_SEVERITIES: PageBreakSeverity[] = ['error', 'warning'];
+
 function requireString(source: Record<string, unknown>, path: string): string {
   const value = source[path];
   if (typeof value !== 'string' || value.trim() === '') {
@@ -1051,6 +1116,34 @@ export function assertRulePack(raw: unknown): RulePack {
   }
   requireString(fileName, 'patternDescription');
   requireString(fileName, 'renameTemplate');
+
+  if (fileName.templateTokens !== undefined) {
+    const tokens = requireArray(fileName, 'templateTokens');
+    if (tokens.length === 0) throw new Error('fileName.templateTokens 不能为空数组');
+    for (const token of tokens) {
+      if (typeof token !== 'string' || !FILE_NAME_TOKENS.includes(token as FileNameToken)) {
+        throw new Error(`fileName.templateTokens 含不支持的字段：${String(token)}`);
+      }
+    }
+  }
+  if (
+    fileName.separator !== undefined &&
+    !FILE_NAME_SEPARATORS.includes(fileName.separator as '-' | '_')
+  ) {
+    throw new Error('fileName.separator 仅支持 - 或 _');
+  }
+
+  const layout = source.layout as Record<string, unknown> | undefined;
+  if (layout !== undefined) {
+    if (typeof layout !== 'object' || layout === null) throw new Error('规则包 layout 必须为对象');
+    const severity = layout.pageBreakSeverity;
+    if (
+      severity !== undefined &&
+      !PAGE_BREAK_SEVERITIES.includes(severity as PageBreakSeverity)
+    ) {
+      throw new Error(`layout.pageBreakSeverity 必须为 ${PAGE_BREAK_SEVERITIES.join(' / ')} 之一`);
+    }
+  }
 
   const fonts = source.fonts as Record<string, unknown> | undefined;
   if (!fonts || typeof fonts !== 'object') throw new Error('规则包缺少 fonts 配置');
@@ -1122,12 +1215,24 @@ export function assertRulePack(raw: unknown): RulePack {
   }
   requireString(studentId, 'patternDescription');
 
-  return {
+  const pack: RulePack = {
     ...(source as unknown as RulePack),
+    layout: {
+      pageBreakSeverity:
+        (layout?.pageBreakSeverity as PageBreakSeverity | undefined) ?? 'warning',
+    },
     fields: fields as unknown as RulePack['fields'],
     crossChecks: crossChecks as unknown as RulePack['crossChecks'],
   };
+
+  // Re-derive the naming artefacts so an imported pack can never carry a regex
+  // that disagrees with its own template.
+  const naming = resolveNaming(pack);
+  return withNamingTemplate(pack, naming.tokens, naming.separator);
 }
+
+/** Alias kept for callers that read better as "validate". */
+export const validateRulePack = assertRulePack;
 
 export function parseRulePack(json: string): RulePack {
   let raw: unknown;
@@ -1137,4 +1242,14 @@ export function parseRulePack(json: string): RulePack {
     throw new Error('规则包不是合法 JSON');
   }
   return assertRulePack(raw);
+}
+
+/** Ensure a pack declares the structured fields v1.2 relies on. */
+export function withDefaultLayout(pack: RulePack): RulePack {
+  const naming = resolveNaming(pack);
+  const normalized = withNamingTemplate(pack, naming.tokens, naming.separator);
+  return {
+    ...normalized,
+    layout: { pageBreakSeverity: pack.layout?.pageBreakSeverity ?? 'warning' },
+  };
 }

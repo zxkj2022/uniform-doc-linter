@@ -31,7 +31,7 @@ const ETHNIC_GROUPS = [
 export const scholarshipRulePack: RulePack = {
   id: 'cn-uni-scholarship-v1',
   name: '高校国家奖学金 / 评优评先申请表通用规范',
-  version: '1.3.0',
+  version: '1.4.0',
   description:
     '适用于高校国家奖学金、评优评先、三好学生等学工申请表的格式质检：文件命名、排版串页、字体白名单、必填字段与身份证交叉核验。',
   updatedAt: '2026-12-08',
@@ -41,6 +41,11 @@ export const scholarshipRulePack: RulePack = {
     example: '2024010101-林清扬-国家奖学金申请表.docx',
     renameTemplate: '{学号}-{姓名}-{表名}.docx',
     defaultFormName: '国家奖学金申请表',
+    templateTokens: ['studentId', 'name', 'docTitle'],
+    separator: '-',
+  },
+  layout: {
+    pageBreakSeverity: 'warning',
   },
   fonts: {
     whitelist: [
@@ -161,6 +166,20 @@ export const scholarshipRulePack: RulePack = {
       aliases: ['联系电话', '手机号码', '手机号'],
       required: true,
       kind: 'phone',
+    },
+    {
+      key: 'college',
+      label: '学院',
+      aliases: ['学院', '院系', '所在学院', '二级学院', '所属学院'],
+      required: false,
+      kind: 'text',
+    },
+    {
+      key: 'className',
+      label: '班级',
+      aliases: ['班级', '专业班级', '所在班级', '行政班'],
+      required: false,
+      kind: 'text',
     },
     {
       key: 'reason',
