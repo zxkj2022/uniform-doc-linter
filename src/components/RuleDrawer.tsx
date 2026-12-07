@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Download, RotateCcw, Upload, X } from 'lucide-react';
+import { Download, FileCode2, RotateCcw, Upload, X } from 'lucide-react';
 import { downloadBlob } from '../core/batch';
+import { describeTemplate, resolveNaming } from '../core/fileNaming';
 import {
   DATE_TARGET_FORMATS,
   parseRulePack,
@@ -15,6 +16,7 @@ interface RuleDrawerProps {
   pack: RulePack;
   onPackChange: (pack: RulePack) => void;
   onReset: () => void;
+  onOpenCompiler: () => void;
 }
 
 type View = 'visual' | 'json';
@@ -55,7 +57,14 @@ function fieldRuleSummary(field: FieldRule, pack: RulePack): string {
   }
 }
 
-export function RuleDrawer({ open, onClose, pack, onPackChange, onReset }: RuleDrawerProps) {
+export function RuleDrawer({
+  open,
+  onClose,
+  pack,
+  onPackChange,
+  onReset,
+  onOpenCompiler,
+}: RuleDrawerProps) {
   const [view, setView] = useState<View>('visual');
   const [importError, setImportError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -139,6 +148,14 @@ export function RuleDrawer({ open, onClose, pack, onPackChange, onReset }: RuleD
           <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
             <Button
               size="sm"
+              variant="primary"
+              onClick={onOpenCompiler}
+              icon={<FileCode2 className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden />}
+            >
+              从群通知生成规则
+            </Button>
+            <Button
+              size="sm"
               onClick={handleExport}
               icon={<Download className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden />}
             >
@@ -218,7 +235,14 @@ export function RuleDrawer({ open, onClose, pack, onPackChange, onReset }: RuleD
                 </h3>
                 <dl className="mt-2 grid grid-cols-[72px_1fr] gap-x-3 gap-y-1.5 text-xs">
                   <dt className="text-muted">命名规范</dt>
-                  <dd className="text-ink">{pack.fileName.patternDescription}</dd>
+                  <dd className="text-ink">
+                    {describeTemplate(resolveNaming(pack).tokens, resolveNaming(pack).separator)}
+                  </dd>
+                  <dt className="text-muted">模板字段</dt>
+                  <dd className="font-mono text-2xs text-ink">
+                    {resolveNaming(pack).tokens.join(' + ')} · 分隔符{' '}
+                    {resolveNaming(pack).separator}
+                  </dd>
                   <dt className="text-muted">正则</dt>
                   <dd className="break-all font-mono text-2xs text-ink">{pack.fileName.pattern}</dd>
                   <dt className="text-muted">示例</dt>
@@ -248,6 +272,10 @@ export function RuleDrawer({ open, onClose, pack, onPackChange, onReset }: RuleD
                     </span>
                   </div>
                   <div className="grid grid-cols-[1fr_auto] gap-y-1">
+                    <span className="text-muted">跨页严格度（全局）</span>
+                    <span className="font-mono text-2xs text-ink">
+                      {pack.layout?.pageBreakSeverity === 'error' ? 'Error · 严禁跨页' : 'Warning'}
+                    </span>
                     <span className="text-muted">表格内分页标记（疑似串页）</span>
                     <span className="font-mono text-2xs text-ink">
                       {SEVERITY_TEXT[pack.pagination.renderedPageBreakSeverity]}

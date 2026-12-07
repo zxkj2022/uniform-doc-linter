@@ -11,6 +11,11 @@ export interface Inspection {
   result: ValidationResult;
 }
 
+/**
+ * Parse + validate one file. Throws `BinaryFormatError` (carrying a structured
+ * inspection) for `.doc` / 伪 `.docx` / 非 OOXML 文件, so callers can render
+ * guidance instead of a bare error string.
+ */
 export async function inspectBytes(
   bytes: Uint8Array | ArrayBuffer,
   fileName: string,

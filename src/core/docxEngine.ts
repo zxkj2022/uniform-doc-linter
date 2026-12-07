@@ -28,6 +28,9 @@ import {
 } from './dom';
 import type {
   AppliedFix,
+  BinaryFormatCode,
+  BinaryFormatInspection,
+  BinaryMagic,
   BodyBlock,
   CellModel,
   Diagnostic,
@@ -44,6 +47,98 @@ export const DOCX_MIME =
 
 export const DOCUMENT_PART = 'word/document.xml';
 export const DOCUMENT_RELS_PART = 'word/_rels/document.xml.rels';
+
+/* ------------------------------------------------------------------ */
+/* Magic-byte format guard                                             */
+/* ------------------------------------------------------------------ */
+
+/** OLE2 / Compound File Binary Format — what Word 97–2003 `.doc` really is. */
+const OLE2_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
+/** Local file header of every ZIP archive — what a real `.docx` starts with. */
+const ZIP_MAGIC = [0x50, 0x4b];
+
+function startsWith(bytes: Uint8Array, magic: number[]): boolean {
+  if (bytes.length < magic.length) return false;
+  return magic.every((byte, index) => bytes[index] === byte);
+}
+
+function extensionOf(fileName: string): string {
+  const dot = fileName.lastIndexOf('.');
+  return dot === -1 ? '' : fileName.slice(dot).toLowerCase();
+}
+
+const RESAVE_STEPS = [
+  '用 Word 或 WPS 打开该文件',
+  '依次点击 文件 → 另存为',
+  '在「保存类型」中选择 Word 文档 (*.docx)',
+  '保存后重新上传新的 .docx 文件',
+];
+
+function guardResult(
+  code: BinaryFormatCode,
+  extension: string,
+  magic: BinaryMagic,
+  title: string,
+  message: string,
+): BinaryFormatInspection {
+  return { code, ok: code === 'OK', extension, magic, title, message, steps: RESAVE_STEPS };
+}
+
+/**
+ * Inspect a file's leading bytes before anything tries to unzip it.
+ *
+ * A `.doc` renamed to `.docx` still starts with the OLE2 signature, so the
+ * extension alone can never be trusted — this is the only reliable check.
+ */
+export function inspectBinaryFormat(
+  input: ArrayBuffer | Uint8Array,
+  fileName: string,
+): BinaryFormatInspection {
+  const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+  const extension = extensionOf(fileName);
+
+  if (startsWith(bytes, OLE2_MAGIC)) {
+    return extension === '.docx'
+      ? guardResult(
+          'FAKE_DOCX_FORMAT',
+          extension,
+          'ole2',
+          '这是手动改后缀的伪 .docx',
+          '文件后缀写着 .docx，但底层仍是 Word 97–2003 的旧版二进制格式（OLE2），无法解析。',
+        )
+      : guardResult(
+          'LEGACY_DOC_FORMAT',
+          extension,
+          'ole2',
+          '这是旧版 .doc 文件',
+          '文件是 Word 97–2003 的旧版二进制格式（OLE2），本引擎只能读取 .docx。',
+        );
+  }
+
+  if (startsWith(bytes, ZIP_MAGIC)) {
+    return guardResult('OK', extension, 'zip', '合法的 .docx 包', '文件头为 ZIP（OOXML）结构。');
+  }
+
+  return guardResult(
+    'INVALID_OOXML_ARCHIVE',
+    extension,
+    'unknown',
+    '这不是合法的 .docx 文件',
+    '文件头既不是 ZIP（OOXML）也不是旧版 OLE2，可能已损坏或根本不是 Word 文档。',
+  );
+}
+
+/** Thrown instead of a bare `Error` so the UI can render structured guidance. */
+export class BinaryFormatError extends Error {
+  readonly inspection: BinaryFormatInspection;
+
+  constructor(inspection: BinaryFormatInspection) {
+    super(inspection.message);
+    this.name = 'BinaryFormatError';
+    this.inspection = inspection;
+  }
+}
+
 
 /* ------------------------------------------------------------------ */
 /* Text extraction                                                     */
@@ -397,6 +492,12 @@ export async function parseDocx(
   input: ArrayBuffer | Uint8Array | Blob,
   fileName: string,
 ): Promise<ParsedDocx> {
+  // Magic bytes first: never hand an OLE2 `.doc` to the ZIP reader.
+  if (!(input instanceof Blob)) {
+    const inspection = inspectBinaryFormat(input, fileName);
+    if (!inspection.ok) throw new BinaryFormatError(inspection);
+  }
+
   let zip: JSZip;
   try {
     zip = await JSZip.loadAsync(input);

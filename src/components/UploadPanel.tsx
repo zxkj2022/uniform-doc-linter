@@ -1,5 +1,13 @@
 import { useRef, useState } from 'react';
-import { FileCheck2, FileText, FolderArchive, Loader2, ScanSearch, Upload } from 'lucide-react';
+import {
+  FileCheck2,
+  FileCode2,
+  FileText,
+  FolderArchive,
+  Loader2,
+  ScanSearch,
+  Upload,
+} from 'lucide-react';
 import { DEMO_SAMPLES } from '../core/demoGenerator';
 import type { WorkbenchMode } from './TopBar';
 import { Button } from './ui';
@@ -11,6 +19,7 @@ interface UploadPanelProps {
   onFiles: (files: File[]) => void;
   onLoadDemo: () => void;
   onLoadSample: (index: number) => void;
+  onOpenCompiler: () => void;
 }
 
 export function UploadPanel({
@@ -20,11 +29,14 @@ export function UploadPanel({
   onFiles,
   onLoadDemo,
   onLoadSample,
+  onOpenCompiler,
 }: UploadPanelProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
 
-  const accept = mode === 'batch' ? '.docx,.zip' : '.docx';
+  // `.doc` is accepted on purpose so the magic-byte guard can explain it
+  // instead of the browser silently filtering the file out.
+  const accept = mode === 'batch' ? '.docx,.doc,.zip' : '.docx,.doc';
   const multiple = mode === 'batch';
 
   return (
@@ -70,13 +82,13 @@ export function UploadPanel({
               )}
               <span className="text-sm font-medium text-ink">
                 {mode === 'batch'
-                  ? '拖入多份 .docx，或包含多份 .docx 的 .zip 压缩包'
+                  ? '拖入多份 .docx / .doc，或包含材料的 .zip 压缩包'
                   : '拖入 .docx 申请表，或点击选择文件'}
               </span>
               <span className="font-mono text-2xs text-muted">
                 {mode === 'batch'
-                  ? '支持 Word / WPS 导出的 .docx 与 .zip 打包材料'
-                  : '支持 Word / WPS 导出的 .docx，单文件最大 20 MB'}
+                  ? '支持 Word / WPS 导出的 .docx 与 .zip 打包材料；混入的 .doc 会进入退回清单'
+                  : '支持 Word / WPS 导出的 .docx，单文件最大 20 MB；误传 .doc 会给出转换指引'}
               </span>
             </button>
             <input
@@ -111,6 +123,12 @@ export function UploadPanel({
               {mode === 'batch'
                 ? `一键载入全班 ${DEMO_SAMPLES.length} 份演示样表`
                 : '一键载入典型翻车样表'}
+            </Button>
+            <Button
+              onClick={onOpenCompiler}
+              icon={<FileCode2 className="h-4 w-4" strokeWidth={1.5} aria-hidden />}
+            >
+              从群通知生成规则
             </Button>
             <span className="text-2xs text-muted">
               {mode === 'batch'
