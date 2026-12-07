@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import JSZip from 'jszip';
-import { DEMO_SAMPLES, generateAllDemoSamples, makeIdCard } from '../src/core/demoGenerator';
+import {
+  DEMO_SAMPLES,
+  buildDemoDocx,
+  generateAllDemoSamples,
+  makeIdCard,
+} from '../src/core/demoGenerator';
 import {
   applyDiagnosticFixes,
   cellText,
@@ -12,41 +17,67 @@ import {
 import {
   checkIdCard,
   countMeaningfulChars,
-  parseBirthYearMonth,
   parseRulePack,
+  parseYearMonth,
   validateDocument,
 } from '../src/core/ruleEngine';
 import { scholarshipRulePack } from '../src/rules/scholarshipRulePack';
 import { fixDocument, inspectBytes } from '../src/core/pipeline';
-import { batchFixToZip, buildRejectMessage, computeStats, expandZip } from '../src/core/batch';
+import {
+  batchFixToZip,
+  buildRejectMessage,
+  computeStats,
+  expandZip,
+  inspectBatch,
+  STUDENT_ID_OUTLIER_CODE,
+} from '../src/core/batch';
+import type { RulePack } from '../src/types';
 
 const pack = scholarshipRulePack;
 
 /** Expected error codes per demo sample — the contract the engine must meet. */
 const EXPECTED_ERRORS: Record<string, string[]> = {
   compliant: [],
-  'naming-ethnic': ['FILE_NAME_INVALID', 'ETHNIC_MISSING_SUFFIX', 'POLITICAL_ALIAS', 'BIRTH_FORMAT'],
-  'gender-conflict': ['CROSS_GENDER_MISMATCH', 'PHONE_INVALID', 'BIRTH_FORMAT'],
+  'naming-ethnic': ['FILE_NAME_INVALID', 'ETHNIC_MISSING_SUFFIX', 'POLITICAL_ALIAS'],
+  'gender-conflict': ['DATE_IRREGULAR', 'PHONE_INVALID', 'CROSS_GENDER_MISMATCH'],
   'birth-conflict': ['CROSS_BIRTH_MISMATCH', 'ETHNIC_MISSING_SUFFIX'],
   'pagination-font': ['POLITICAL_ALIAS'],
-  'manual-break': ['MANUAL_BREAK_IN_TABLE', 'PHONE_INVALID', 'ETHNIC_MISSING_SUFFIX', 'BIRTH_FORMAT'],
+  'manual-break': ['MANUAL_BREAK_IN_TABLE', 'PHONE_INVALID', 'ETHNIC_MISSING_SUFFIX'],
+  'enrollment-clip': ['DATE_IRREGULAR'],
 };
 
 const EXPECTED_WARNINGS: Record<string, string[]> = {
   compliant: [],
-  'naming-ethnic': [],
+  'naming-ethnic': ['DATE_STYLE_MISMATCH'],
   'gender-conflict': [],
   'birth-conflict': ['LONG_TEXT_TOO_SHORT'],
   'pagination-font': ['PAGE_BREAK_IN_TABLE', 'FONT_NOT_ALLOWED'],
-  'manual-break': [],
+  'manual-break': ['DATE_STYLE_MISMATCH'],
+  'enrollment-clip': ['ROW_HEIGHT_CLIP_RISK'],
 };
 
 const samples = await generateAllDemoSamples();
 
+/** A clean form with the given overrides, for targeted rule tests. */
+async function buildForm(
+  values: Partial<(typeof DEMO_SAMPLES)[number]['spec']['values']> = {},
+  fileName = '2024010101-林清扬-国家奖学金申请表.docx',
+): Promise<Uint8Array> {
+  return buildDemoDocx({
+    ...DEMO_SAMPLES[0].spec,
+    fileName,
+    values: { ...DEMO_SAMPLES[0].spec.values, ...values },
+  });
+}
+
+function withDateFormat(targetFormat: RulePack['dates']['targetFormat']): RulePack {
+  return { ...pack, dates: { targetFormat } };
+}
+
 describe('demoGenerator · 合法 .docx 产出', () => {
-  it('生成 6 份演示样表', () => {
-    expect(samples).toHaveLength(6);
-    expect(DEMO_SAMPLES).toHaveLength(6);
+  it('生成 7 份演示样表', () => {
+    expect(samples).toHaveLength(7);
+    expect(DEMO_SAMPLES).toHaveLength(7);
   });
 
   it('每份样表都通过 OOXML 结构审计（docx-ooxml-engine §6）', async () => {
@@ -89,7 +120,7 @@ describe('docxEngine · 解析与矩阵还原', () => {
 
   it('采集字体与分页标记', async () => {
     const { parsed } = await inspectBytes(samples[4].bytes, samples[4].fileName, pack);
-    expect(parsed.fonts).toContain('黑体');
+    expect(parsed.fonts).toContain('微软雅黑');
     expect(parsed.pageBreaks.some((mark) => mark.kind === 'rendered' && mark.inTable)).toBe(true);
 
     const manual = await inspectBytes(samples[5].bytes, samples[5].fileName, pack);
@@ -138,9 +169,12 @@ describe('ruleEngine · 检出全部预设问题', () => {
     expect(ethnic?.expected).toBe('汉族');
     expect(ethnic?.autoFixable).toBe(true);
 
-    const birth = result.diagnostics.find((d) => d.code === 'BIRTH_FORMAT');
+    const birth = result.diagnostics.find((d) => d.code === 'DATE_STYLE_MISMATCH');
     expect(birth?.coordinate).toBe('Table 1 · R1C6');
+    expect(birth?.severity).toBe('warning');
     expect(birth?.expected).toBe('2005.09');
+    expect(birth?.message).toContain('当前规则包要求 YYYY.MM 格式');
+    expect(birth?.message).toContain('可在右上角「规则包」切换为 YYYY年MM月');
 
     const fileName = result.diagnostics.find((d) => d.code === 'FILE_NAME_INVALID');
     expect(fileName?.fix?.type).toBe('rename');
@@ -177,15 +211,18 @@ describe('ruleEngine · 纯函数校验器', () => {
     expect(checkIdCard(`33010620051315${valid.slice(14)}`, pack).failure).toBe('ID_DATE');
   });
 
-  it('出生年月多写法归一为 YYYY.MM', () => {
-    expect(parseBirthYearMonth('2005年3月').canonical).toBe('2005.03');
-    expect(parseBirthYearMonth('2005/3').canonical).toBe('2005.03');
-    expect(parseBirthYearMonth('2005-03-12').canonical).toBe('2005.03');
-    expect(parseBirthYearMonth('2005.3').canonical).toBe('2005.03');
-    expect(parseBirthYearMonth('200503').canonical).toBe('2005.03');
-    expect(parseBirthYearMonth('2005.03').canonical).toBe('2005.03');
-    expect(parseBirthYearMonth('2005年13月').ok).toBe(false);
-    expect(parseBirthYearMonth('待补充').ok).toBe(false);
+  it('年月多写法归一为目标格式', () => {
+    expect(parseYearMonth('2005年3月', 'YYYY.MM').canonical).toBe('2005.03');
+    expect(parseYearMonth('2005/3', 'YYYY.MM').canonical).toBe('2005.03');
+    expect(parseYearMonth('2005-03-12', 'YYYY.MM').canonical).toBe('2005.03');
+    expect(parseYearMonth('2005.3', 'YYYY.MM').canonical).toBe('2005.03');
+    expect(parseYearMonth('200503', 'YYYY.MM').canonical).toBe('2005.03');
+    expect(parseYearMonth('2005.03', 'YYYY.MM').canonical).toBe('2005.03');
+    expect(parseYearMonth('2005.03', 'YYYY年MM月').canonical).toBe('2005年03月');
+    expect(parseYearMonth('2005.03', 'YYYY-MM').canonical).toBe('2005-03');
+    expect(parseYearMonth('2005年13月', 'YYYY.MM').ok).toBe(false);
+    expect(parseYearMonth('2005年13月', 'YYYY.MM').irregular).toBe('outOfRange');
+    expect(parseYearMonth('待补充', 'YYYY.MM').ok).toBe(false);
   });
 
   it('民族字典覆盖 56 个民族', () => {
@@ -199,8 +236,160 @@ describe('ruleEngine · 纯函数校验器', () => {
     const roundTrip = parseRulePack(json);
     expect(roundTrip.id).toBe(pack.id);
     expect(roundTrip.fields).toHaveLength(pack.fields.length);
+    expect(roundTrip.dates.targetFormat).toBe('YYYY.MM');
     expect(() => parseRulePack('{}')).toThrow();
     expect(() => parseRulePack('not json')).toThrow();
+  });
+});
+
+describe('14 位学号 · 命名校验与重命名闭环', () => {
+  const studentId = '20240101019999';
+
+  it('14 位学号符合文件命名正则并直接通过', async () => {
+    const fileName = `${studentId}-林清扬-国家奖学金申请表.docx`;
+    const { result } = await inspectBytes(await buildForm({ studentId }, fileName), fileName, pack);
+    expect(result.diagnostics.some((d) => d.code === 'FILE_NAME_INVALID')).toBe(false);
+    expect(result.diagnostics.some((d) => d.code === 'STUDENT_ID_INVALID')).toBe(false);
+    expect(result.passed).toBe(true);
+  });
+
+  it('命名违规时一次性重命名到位，不产生死循环', async () => {
+    const { parsed, result } = await inspectBytes(
+      await buildForm({ studentId }, '新建 Word 文档.docx'),
+      '新建 Word 文档.docx',
+      pack,
+    );
+    const invalid = result.diagnostics.find((d) => d.code === 'FILE_NAME_INVALID');
+    expect(invalid?.autoFixable).toBe(true);
+    expect(invalid?.message).toContain('表内学号与姓名均已提取，可按模板自动重命名');
+
+    const outcome = await fixDocument(parsed, result);
+    expect(outcome.fileName).toBe(`${studentId}-林清扬-国家奖学金申请表.docx`);
+
+    const after = await inspectBytes(outcome.bytes, outcome.fileName, pack);
+    expect(after.result.diagnostics.some((d) => d.code === 'FILE_NAME_INVALID')).toBe(false);
+    expect(after.result.passed).toBe(true);
+  });
+
+  it('学号位数越界时给出明确原因而非兜底文案', async () => {
+    const { result } = await inspectBytes(
+      await buildForm({ studentId: '20240101019999123' }, '新建 Word 文档.docx'),
+      '新建 Word 文档.docx',
+      pack,
+    );
+    const invalid = result.diagnostics.find((d) => d.code === 'FILE_NAME_INVALID');
+    expect(invalid?.message).toContain('表内学号格式不符合命名规范');
+    expect(invalid?.message).not.toContain('表内缺少学号或姓名');
+  });
+});
+
+describe('日期格式分级与切换', () => {
+  it('默认 YYYY.MM：工整异风格记 Warning，多写日期与夹杂空格记 Error', async () => {
+    const cases: { raw: string; code: string; severity: string }[] = [
+      { raw: '2005年04月', code: 'DATE_STYLE_MISMATCH', severity: 'warning' },
+      { raw: '2005年4月', code: 'DATE_STYLE_MISMATCH', severity: 'warning' },
+      { raw: '2005-04', code: 'DATE_STYLE_MISMATCH', severity: 'warning' },
+      { raw: '2024年9月1日', code: 'DATE_IRREGULAR', severity: 'error' },
+      { raw: '2005 年 9 月', code: 'DATE_IRREGULAR', severity: 'error' },
+      { raw: '2005/3', code: 'DATE_IRREGULAR', severity: 'error' },
+    ];
+
+    for (const item of cases) {
+      const { result } = await inspectBytes(
+        await buildForm({ enrollment: item.raw }),
+        '2024010101-林清扬-国家奖学金申请表.docx',
+        pack,
+      );
+      const found = result.diagnostics.find(
+        (d) => d.fieldKey === 'enrollmentDate' && d.code !== 'FIELD_OK',
+      );
+      expect(found?.code, item.raw).toBe(item.code);
+      expect(found?.severity, item.raw).toBe(item.severity);
+      expect(found?.autoFixable, item.raw).toBe(true);
+    }
+  });
+
+  it('切换为 YYYY年MM月 后，2005年04月 零告警通过且修复输出为该格式', async () => {
+    const cnPack = withDateFormat('YYYY年MM月');
+    const fileName = '2024010101-林清扬-国家奖学金申请表.docx';
+    const bytes = await buildForm({
+      birth: '2005年04月',
+      idCard: makeIdCard('330106', 2005, 4, 15, 42),
+      enrollment: '2024年9月1日',
+    });
+
+    const { parsed, result } = await inspectBytes(bytes, fileName, cnPack);
+    expect(
+      result.diagnostics.filter((d) => d.fieldKey === 'birthYearMonth' && d.severity !== 'pass'),
+    ).toEqual([]);
+
+    const irregular = result.diagnostics.find((d) => d.code === 'DATE_IRREGULAR');
+    expect(irregular?.severity).toBe('error');
+    expect(irregular?.expected).toBe('2024年09月');
+
+    const outcome = await fixDocument(parsed, result);
+    const after = await inspectBytes(outcome.bytes, outcome.fileName, cnPack);
+    expect(after.result.fields.enrollmentDate.value).toBe('2024年09月');
+    expect(after.result.fields.birthYearMonth.value).toBe('2005年04月');
+    expect(after.result.warningCount).toBe(0);
+    expect(after.result.passed).toBe(true);
+  });
+
+  it('切换为 YYYY-MM 后修复输出为短横线格式', async () => {
+    const dashPack = withDateFormat('YYYY-MM');
+    const fileName = '2024010101-林清扬-国家奖学金申请表.docx';
+    const { parsed, result } = await inspectBytes(
+      await buildForm({ enrollment: '2024年9月1日' }),
+      fileName,
+      dashPack,
+    );
+    const outcome = await fixDocument(parsed, result);
+    const after = await inspectBytes(outcome.bytes, outcome.fileName, dashPack);
+    expect(after.result.fields.enrollmentDate.value).toBe('2024-09');
+  });
+});
+
+describe('公文字体白名单', () => {
+  const fileName = '2024010101-林清扬-国家奖学金申请表.docx';
+
+  it('方正小标宋简体与华文中宋通过白名单校验', async () => {
+    for (const font of ['方正小标宋简体', '华文中宋']) {
+      const bytes = await buildDemoDocx({ ...DEMO_SAMPLES[0].spec, offenderFont: font });
+      const { result } = await inspectBytes(bytes, fileName, pack);
+      expect(result.diagnostics.some((d) => d.code === 'FONT_NOT_ALLOWED'), font).toBe(false);
+    }
+  });
+
+  it('微软雅黑依然被拦截', async () => {
+    const bytes = await buildDemoDocx({ ...DEMO_SAMPLES[0].spec, offenderFont: '微软雅黑' });
+    const { result } = await inspectBytes(bytes, fileName, pack);
+    const offender = result.diagnostics.find((d) => d.code === 'FONT_NOT_ALLOWED');
+    expect(offender?.severity).toBe('warning');
+    expect(offender?.originalValue).toBe('微软雅黑');
+  });
+});
+
+describe('固定行高裁切风险', () => {
+  it('w:trHeight w:hRule="exact" 过小时准确检出', async () => {
+    const { parsed, result } = await inspectBytes(
+      samples[6].bytes,
+      samples[6].fileName,
+      pack,
+    );
+    const risk = result.diagnostics.find((d) => d.code === 'ROW_HEIGHT_CLIP_RISK');
+    expect(risk?.severity).toBe('warning');
+    expect(risk?.coordinate).toBe('Table 1 · R5C2');
+    expect(risk?.message).toContain('w:hRule="exact"');
+    expect(risk?.message).toContain('24.0 pt');
+    expect(parsed.tables[0].rowHeightRisks).toHaveLength(1);
+  });
+
+  it('未锁定固定行高的样表不产生误报', async () => {
+    for (const sample of samples.slice(0, 6)) {
+      const { parsed, result } = await inspectBytes(sample.bytes, sample.fileName, pack);
+      expect(parsed.tables.flatMap((t) => t.rowHeightRisks), sample.fileName).toEqual([]);
+      expect(result.diagnostics.some((d) => d.code === 'ROW_HEIGHT_CLIP_RISK')).toBe(false);
+    }
   });
 });
 
@@ -321,10 +510,10 @@ describe('班委批审', () => {
       });
     }
     const stats = computeStats(items);
-    expect(stats.total).toBe(6);
+    expect(stats.total).toBe(7);
     expect(stats.passed).toBe(1);
-    expect(stats.rejected).toBe(5);
-    expect(stats.complianceRate).toBe(17);
+    expect(stats.rejected).toBe(6);
+    expect(stats.complianceRate).toBe(14);
     expect(stats.topErrors).toHaveLength(3);
     expect(stats.topErrors[0].count).toBeGreaterThanOrEqual(2);
   });
@@ -346,9 +535,48 @@ describe('班委批审', () => {
     const message = buildRejectMessage(items);
     expect(message).toContain('@陆知行：');
     expect(message).toContain('民族缺少“族”字（Table 1 · R1C8，当前为“汉”，应为“汉族”）');
-    expect(message).toContain('出生年月格式不规范（Table 1 · R1C6，当前为“2005年9月”，应为“2005.09”）');
     expect(message).toContain('文件命名不符合「学号-姓名-表名.docx」规范');
+    expect(message).toContain('@顾星野：');
+    expect(message).toContain('「入学时间」书写不规范（Table 1 · R3C5，当前为“2024年9月1日”，应为“2024.09”）');
     expect(message).not.toContain('@林清扬');
+  });
+
+  it('12 位主流中夹杂 1 份 14 位学号时检出众数异常 Warning', async () => {
+    const mainstream = '202401010101';
+    const files = [
+      { name: '林清扬', studentId: mainstream },
+      { name: '陆知行', studentId: mainstream },
+      { name: '周予安', studentId: mainstream },
+      { name: '陈知夏', studentId: `${mainstream}99` },
+    ];
+
+    const raw = [];
+    for (const file of files) {
+      const fileName = `${file.studentId}-${file.name}-国家奖学金申请表.docx`;
+      raw.push({
+        name: fileName,
+        bytes: await buildForm({ name: file.name, studentId: file.studentId }, fileName),
+      });
+    }
+
+    const items = await inspectBatch(raw, pack);
+    const outliers = items.filter((item) =>
+      item.result?.diagnostics.some((d) => d.code === STUDENT_ID_OUTLIER_CODE),
+    );
+    expect(outliers).toHaveLength(1);
+    expect(outliers[0].fileName).toBe(`${mainstream}99-陈知夏-国家奖学金申请表.docx`);
+
+    const warning = outliers[0].result!.diagnostics.find(
+      (d) => d.code === STUDENT_ID_OUTLIER_CODE,
+    );
+    expect(warning?.severity).toBe('warning');
+    expect(warning?.message).toBe('学号为 14 位，与全班主流 12 位不一致，请核对是否误输');
+
+    // 同步体现在退回清单中
+    const message = buildRejectMessage(items);
+    expect(message).toContain('@陈知夏：');
+    expect(message).toContain('学号为 14 位，与全班主流 12 位不一致，请核对是否误输');
+    expect(computeStats(items).rejected).toBe(1);
   });
 
   it('批量修复并导出 ZIP', async () => {
@@ -366,7 +594,7 @@ describe('班委批审', () => {
       });
     }
     const { zipBytes, fixedItems } = await batchFixToZip(items);
-    expect(fixedItems.length).toBe(5); // 5 份存在可自动修复项
+    expect(fixedItems).toHaveLength(6); // 6 份存在可自动修复项
 
     const zip = await JSZip.loadAsync(zipBytes);
     const names = Object.keys(zip.files);

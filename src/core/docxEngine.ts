@@ -35,6 +35,7 @@ import type {
   FieldRule,
   PageBreakMark,
   ParsedDocx,
+  RowHeightRisk,
   TableModel,
 } from '../types';
 
@@ -165,6 +166,120 @@ function cellProperties(tc: Element): Element | null {
   return firstElement(tc, 'tcPr');
 }
 
+/* ------------------------------------------------------------------ */
+/* Fixed row height estimation                                         */
+/* ------------------------------------------------------------------ */
+
+/** Word's default body size (小四 / 10.5 pt) when a run declares no `w:sz`. */
+const DEFAULT_FONT_HALF_POINTS = 21;
+/** Left + right cell padding assumed when a table declares no explicit margin. */
+const CELL_PADDING_TWIPS = 120;
+/** Top + bottom cell padding assumed when a table declares no explicit margin. */
+const CELL_VERTICAL_PADDING_TWIPS = 80;
+/** Only flag a row when the estimate clearly exceeds the locked height. */
+const CLIP_SAFETY_FACTOR = 1.2;
+
+/** Twips per point — the OOXML unit used by every width and height here. */
+const TWIPS_PER_POINT = 20;
+
+/** CJK / full-width glyphs occupy a full em; everything else roughly half. */
+function textWidthTwips(text: string, fontPoints: number): number {
+  let points = 0;
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0;
+    points += code > 0x2e7f ? fontPoints : fontPoints * 0.5;
+  }
+  return points * TWIPS_PER_POINT;
+}
+
+function largestFontHalfPoints(root: Element): number {
+  let largest = 0;
+  for (const sz of descendantElements(root, 'sz')) {
+    largest = Math.max(largest, intAttr(sz, 'val'));
+  }
+  return largest > 0 ? largest : DEFAULT_FONT_HALF_POINTS;
+}
+
+function paragraphHeightTwips(p: Element, usableTwips: number): number {
+  const fontPoints = largestFontHalfPoints(p) / 2;
+  const pPr = firstElement(p, 'pPr');
+  const spacing = pPr ? firstElement(pPr, 'spacing') : null;
+  const lineRule = spacing ? wAttr(spacing, 'lineRule') : null;
+  const lineValue = spacing ? intAttr(spacing, 'line') : 0;
+
+  let lineTwips = Math.round(fontPoints * TWIPS_PER_POINT * 1.3);
+  if (lineValue > 0) {
+    lineTwips =
+      lineRule === 'exact' || lineRule === 'atLeast'
+        ? lineValue
+        : Math.round(fontPoints * TWIPS_PER_POINT * (lineValue / 240));
+  }
+
+  let lines = 0;
+  for (const segment of paragraphText(p).split('\n')) {
+    lines += Math.max(1, Math.ceil(textWidthTwips(segment, fontPoints) / usableTwips));
+  }
+
+  const before = spacing ? intAttr(spacing, 'before') : 0;
+  const after = spacing ? intAttr(spacing, 'after') : 0;
+  return lines * lineTwips + before + after;
+}
+
+/** Minimum height a cell needs so that none of its text is clipped. */
+function cellRequiredTwips(tc: Element, widthTwips: number): number {
+  const usable = Math.max(240, widthTwips - CELL_PADDING_TWIPS);
+  let total = CELL_VERTICAL_PADDING_TWIPS;
+  for (const p of cellParagraphs(tc)) total += paragraphHeightTwips(p, usable);
+  return total;
+}
+
+function cellWidthTwips(tc: Element, colWidths: number[], col: number, span: number): number {
+  const tcPr = cellProperties(tc);
+  const tcW = tcPr ? firstElement(tcPr, 'tcW') : null;
+  if (tcW && (wAttr(tcW, 'type') ?? 'dxa') === 'dxa') {
+    const declared = intAttr(tcW, 'w');
+    if (declared > 0) return declared;
+  }
+  return colWidths.slice(col, col + span).reduce((sum, width) => sum + width, 0);
+}
+
+/**
+ * Detect rows locked to `<w:trHeight w:hRule="exact">` whose content needs more
+ * vertical room than the locked height — the text is silently clipped by Word.
+ */
+function findRowHeightRisks(
+  tr: Element,
+  rowCells: CellModel[],
+  colWidths: number[],
+  row: number,
+): RowHeightRisk[] {
+  const trPr = firstElement(tr, 'trPr');
+  const trHeight = trPr ? firstElement(trPr, 'trHeight') : null;
+  if (!trHeight || wAttr(trHeight, 'hRule') !== 'exact') return [];
+
+  const exactTwips = intAttr(trHeight, 'val');
+  if (exactTwips <= 0) return [];
+
+  let worst: RowHeightRisk | null = null;
+  for (const cell of rowCells) {
+    if (cell.continuation) continue;
+    const width = cellWidthTwips(cell.tc, colWidths, cell.col - 1, cell.colSpan);
+    const required = cellRequiredTwips(cell.tc, width);
+    if (!worst || required > worst.requiredTwips) {
+      worst = {
+        row,
+        col: cell.col,
+        exactTwips,
+        requiredTwips: required,
+        fontHalfPoints: largestFontHalfPoints(cell.tc),
+      };
+    }
+  }
+
+  if (!worst || worst.requiredTwips <= worst.exactTwips * CLIP_SAFETY_FACTOR) return [];
+  return [worst];
+}
+
 function buildTable(tbl: Element, index: number, cellIndex: Map<Element, CellModel>): TableModel {
   const tblGrid = firstElement(tbl, 'tblGrid');
   const gridCols = tblGrid ? childElements(tblGrid, 'gridCol') : [];
@@ -173,6 +288,7 @@ function buildTable(tbl: Element, index: number, cellIndex: Map<Element, CellMod
   const rowElements = childElements(tbl, 'tr');
   const rows: CellModel[][] = [];
   const matrix: (CellModel | null)[][] = [];
+  const rowHeightRisks: RowHeightRisk[] = [];
   let columnCount = gridColCount;
 
   rowElements.forEach((tr, rowOffset) => {
@@ -218,6 +334,7 @@ function buildTable(tbl: Element, index: number, cellIndex: Map<Element, CellMod
 
     const gridAfter = childInt(trPr, 'gridAfter');
     columnCount = Math.max(columnCount, col + gridAfter, rowMatrix.length);
+    rowHeightRisks.push(...findRowHeightRisks(tr, rowCells, colWidths, rowOffset + 1));
     rows.push(rowCells);
     matrix.push(rowMatrix);
   });
@@ -228,7 +345,7 @@ function buildTable(tbl: Element, index: number, cellIndex: Map<Element, CellMod
     }
   }
 
-  return { index, rows, matrix, columnCount, colWidths, tbl };
+  return { index, rows, matrix, columnCount, colWidths, rowHeightRisks, tbl };
 }
 
 /* ------------------------------------------------------------------ */

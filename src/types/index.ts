@@ -13,12 +13,16 @@ export type Severity = 'error' | 'warning' | 'pass';
 /** `off` lets a rule pack disable a dimension without deleting it. */
 export type RuleSeverity = Severity | 'off';
 
+/** Year-month output styles used by 高校申报表 templates. */
+export type DateTargetFormat = 'YYYY.MM' | 'YYYY年MM月' | 'YYYY-MM';
+
 export type FieldKind =
   | 'text'
+  | 'studentId'
   | 'gender'
   | 'ethnic'
   | 'political'
-  | 'birthYearMonth'
+  | 'yearMonth'
   | 'idCard'
   | 'phone'
   | 'longText';
@@ -36,8 +40,8 @@ export interface FieldRule {
   aliasMap?: Record<string, string>;
   /** `ethnic`: suffix that must be present (e.g. `族`). */
   requiredSuffix?: string;
-  /** `birthYearMonth`: canonical output format. */
-  canonicalFormat?: string;
+  /** `yearMonth`: whether a parseable value may be rewritten losslessly. */
+  autoFix?: boolean;
   /** `longText`: minimum length + severity of a shortfall. */
   minLength?: number;
   minLengthSeverity?: Severity;
@@ -74,6 +78,16 @@ export interface RulePack {
   fonts: {
     whitelist: string[];
     severity: RuleSeverity;
+  };
+  /** Year-month target style shared by every `yearMonth` field. */
+  dates: {
+    targetFormat: DateTargetFormat;
+  };
+  /** Legal length of the 学号 field, in digits. */
+  studentId: {
+    minDigits: number;
+    maxDigits: number;
+    patternDescription: string;
   };
   pagination: {
     renderedPageBreakSeverity: RuleSeverity;
@@ -120,6 +134,23 @@ export interface CellModel {
   continuation: boolean;
 }
 
+/**
+ * A table row locked to a fixed height (`<w:trHeight w:hRule="exact">`) whose
+ * content is estimated to need more room than the row allows.
+ */
+export interface RowHeightRisk {
+  /** 1-based logical row. */
+  row: number;
+  /** The cell that drives the requirement (1-based logical column). */
+  col: number;
+  /** Fixed height declared by `w:trHeight`, in twips. */
+  exactTwips: number;
+  /** Estimated minimum height the content needs, in twips. */
+  requiredTwips: number;
+  /** Largest font size found in the row, in half-points. */
+  fontHalfPoints: number;
+}
+
 export interface TableModel {
   /** 1-based table ordinal inside the document. */
   index: number;
@@ -129,6 +160,8 @@ export interface TableModel {
   columnCount: number;
   /** `<w:gridCol w:w>` values in twips, used for a faithful preview. */
   colWidths: number[];
+  /** Rows whose fixed height is likely to clip their text. */
+  rowHeightRisks: RowHeightRisk[];
   tbl: Element;
 }
 

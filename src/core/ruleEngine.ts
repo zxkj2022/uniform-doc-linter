@@ -9,8 +9,9 @@
  * The engine is pure data-in / data-out: it never guesses, never calls out to
  * a network service, and every finding carries its own evidence.
  */
-import { extractFields } from './docxEngine';
+import { coordinateLabel, extractFields } from './docxEngine';
 import type {
+  DateTargetFormat,
   Diagnostic,
   FieldExtraction,
   FieldRule,
@@ -36,6 +37,8 @@ export interface IdCardCheck {
   message?: string;
   /** `YYYY.MM` derived from digits 7–12. */
   birth: string;
+  birthYear: number;
+  birthMonth: number;
   /** Derived from the parity of digit 17. */
   gender: '男' | '女';
 }
@@ -51,7 +54,7 @@ function isRealDate(year: number, month: number, day: number): boolean {
 /** Strict GB 11643-1999 validation of an 18-digit resident ID number. */
 export function checkIdCard(raw: string, pack: RulePack): IdCardCheck {
   const value = raw.replace(/\s/g, '').toUpperCase();
-  const empty: IdCardCheck = { valid: false, birth: '', gender: '男' };
+  const empty: IdCardCheck = { valid: false, birth: '', birthYear: 0, birthMonth: 0, gender: '男' };
 
   if (value.length !== 18) {
     return {
@@ -98,43 +101,155 @@ export function checkIdCard(raw: string, pack: RulePack): IdCardCheck {
   return {
     valid: true,
     birth: `${year}.${String(month).padStart(2, '0')}`,
+    birthYear: year,
+    birthMonth: month,
     gender: genderDigit % 2 === 1 ? '男' : '女',
   };
 }
 
-export interface BirthParse {
-  ok: boolean;
-  canonical: string;
-  year: number;
-  month: number;
+/* ------------------------------------------------------------------ */
+/* Year-month parsing, formatting and grading                          */
+/* ------------------------------------------------------------------ */
+
+/** Every target style the rule pack can require. */
+export const DATE_TARGET_FORMATS: DateTargetFormat[] = ['YYYY.MM', 'YYYY年MM月', 'YYYY-MM'];
+
+const EXAMPLE_YEAR = 2005;
+const EXAMPLE_MONTH = 4;
+
+/** Render a year-month pair in the requested target style. */
+export function formatYearMonth(
+  year: number,
+  month: number,
+  target: DateTargetFormat,
+): string {
+  const padded = String(month).padStart(2, '0');
+  switch (target) {
+    case 'YYYY年MM月':
+      return `${year}年${padded}月`;
+    case 'YYYY-MM':
+      return `${year}-${padded}`;
+    default:
+      return `${year}.${padded}`;
+  }
 }
 
-/** Accepts `2005年3月` / `2005/3` / `2005-03-12` / `2005.3` / `200503`. */
-export function parseBirthYearMonth(raw: string): BirthParse {
-  const value = raw.replace(/[\s\u00a0\u3000]/g, '');
-  const patterns: RegExp[] = [
-    /^(\d{4})年(\d{1,2})月(?:(\d{1,2})日?)?$/,
-    /^(\d{4})年(\d{1,2})$/,
-    /^(\d{4})[./\-](\d{1,2})(?:[./\-](\d{1,2}))?$/,
-    /^(\d{4})(\d{2})$/,
-  ];
+/** A sample value for a target style, used in messages and the rule drawer. */
+export function yearMonthExample(target: DateTargetFormat): string {
+  return formatYearMonth(EXAMPLE_YEAR, EXAMPLE_MONTH, target);
+}
 
-  for (const pattern of patterns) {
-    const match = value.match(pattern);
+/** The other styles a user can switch to from the rule drawer. */
+export function alternativeDateFormats(target: DateTargetFormat): string {
+  return DATE_TARGET_FORMATS.filter((format) => format !== target).join(' / ');
+}
+
+/** Separator style of a parseable year-month value. */
+export type YearMonthStyle = 'cn' | 'dot' | 'dash' | 'slash' | 'compact';
+
+/** Why a parseable value is still considered sloppy writing. */
+export type YearMonthIssue =
+  | 'hasDay'
+  | 'slash'
+  | 'looseSpacing'
+  | 'compact'
+  | 'outOfRange'
+  | 'unparseable';
+
+export interface YearMonthParse {
+  ok: boolean;
+  year: number;
+  month: number;
+  /** Separator style found in the raw input; `null` when unparseable. */
+  style: YearMonthStyle | null;
+  /** `null` for tidy, semantically complete standard styles. */
+  irregular: YearMonthIssue | null;
+  /** Value rendered in the requested target style; empty when not parseable. */
+  canonical: string;
+}
+
+interface YearMonthPattern {
+  re: RegExp;
+  style: YearMonthStyle;
+  hasDay: boolean;
+}
+
+const YEAR_MONTH_PATTERNS: YearMonthPattern[] = [
+  { re: /^(\d{4})年(\d{1,2})月(\d{1,2})日?$/, style: 'cn', hasDay: true },
+  { re: /^(\d{4})年(\d{1,2})月$/, style: 'cn', hasDay: false },
+  { re: /^(\d{4})年(\d{1,2})$/, style: 'cn', hasDay: false },
+  { re: /^(\d{4})\.(\d{1,2})\.(\d{1,2})$/, style: 'dot', hasDay: true },
+  { re: /^(\d{4})\.(\d{1,2})$/, style: 'dot', hasDay: false },
+  { re: /^(\d{4})-(\d{1,2})-(\d{1,2})$/, style: 'dash', hasDay: true },
+  { re: /^(\d{4})-(\d{1,2})$/, style: 'dash', hasDay: false },
+  { re: /^(\d{4})\/(\d{1,2})\/(\d{1,2})$/, style: 'slash', hasDay: true },
+  { re: /^(\d{4})\/(\d{1,2})$/, style: 'slash', hasDay: false },
+  { re: /^(\d{4})(\d{2})$/, style: 'compact', hasDay: false },
+];
+
+const YEAR_MONTH_ISSUE_TEXT: Record<YearMonthIssue, string> = {
+  hasDay: '表格仅要求写到年月，多写了具体日期',
+  slash: '使用了斜杠分隔',
+  looseSpacing: '年月日之间夹杂空格',
+  compact: '缺少分隔符',
+  outOfRange: '年份或月份不合法',
+  unparseable: '无法识别为年月',
+};
+
+/** Human-readable reason behind a year-month finding. */
+export function describeYearMonthIssue(issue: YearMonthIssue): string {
+  return YEAR_MONTH_ISSUE_TEXT[issue];
+}
+
+/**
+ * Parse any of the year-month spellings found on real 申请表 and classify how
+ * tidy the writing is, so the engine can grade style mismatches as Warning and
+ * sloppy writing as Error.
+ */
+export function parseYearMonth(raw: string, target: DateTargetFormat): YearMonthParse {
+  const trimmed = raw.replace(/[\u00a0\u3000]/g, ' ').trim();
+  const hasInnerSpace = /\s/.test(trimmed);
+  const compact = trimmed.replace(/\s/g, '');
+  const failed: YearMonthParse = {
+    ok: false,
+    year: 0,
+    month: 0,
+    style: null,
+    irregular: 'unparseable',
+    canonical: '',
+  };
+
+  for (const pattern of YEAR_MONTH_PATTERNS) {
+    const match = compact.match(pattern.re);
     if (!match) continue;
+
     const year = Number.parseInt(match[1], 10);
     const month = Number.parseInt(match[2], 10);
-    const day = match[3] ? Number.parseInt(match[3], 10) : 1;
-    if (year < 1900 || year > 2100) return { ok: false, canonical: '', year, month };
-    if (!isRealDate(year, month, day)) return { ok: false, canonical: '', year, month };
+    if (year < 1900 || year > 2100 || month < 1 || month > 12) {
+      return { ...failed, year, month, style: pattern.style, irregular: 'outOfRange' };
+    }
+
+    const irregular: YearMonthIssue | null = pattern.hasDay
+      ? 'hasDay'
+      : pattern.style === 'slash'
+        ? 'slash'
+        : hasInnerSpace
+          ? 'looseSpacing'
+          : pattern.style === 'compact'
+            ? 'compact'
+            : null;
+
     return {
       ok: true,
-      canonical: `${year}.${String(month).padStart(2, '0')}`,
       year,
       month,
+      style: pattern.style,
+      irregular,
+      canonical: formatYearMonth(year, month, target),
     };
   }
-  return { ok: false, canonical: '', year: 0, month: 0 };
+
+  return failed;
 }
 
 export function countMeaningfulChars(value: string): number {
@@ -196,6 +311,88 @@ function fieldBase(field: FieldRule, extraction: FieldExtraction) {
   };
 }
 
+/**
+ * Grade a year-month cell:
+ *  - Error for sloppy writing (extra day, slashes, stray spaces, illegal month)
+ *    that still parses, so it stays losslessly fixable;
+ *  - Warning when the value is a tidy standard style that merely differs from
+ *    the rule pack's target format.
+ */
+function checkYearMonthField(
+  pack: RulePack,
+  field: FieldRule,
+  extraction: FieldExtraction,
+  out: DiagnosticCollector,
+): void {
+  const target = pack.dates.targetFormat;
+  const value = extraction.value.trim();
+  const base = fieldBase(field, extraction);
+  const parsed = parseYearMonth(value, target);
+
+  if (!parsed.ok) {
+    const outOfRange = parsed.irregular === 'outOfRange';
+    out.add({
+      ...base,
+      code: outOfRange ? 'DATE_OUT_OF_RANGE' : 'DATE_UNPARSEABLE',
+      layer: 'field',
+      severity: 'error',
+      expected: `${target}（如 ${yearMonthExample(target)}）`,
+      message: outOfRange
+        ? `「${field.label}」中的${describeYearMonthIssue('outOfRange')}（年份须在 1900–2100、月份须为 1–12），请核对`
+        : `无法识别“${value}”，请按 ${target} 格式填写（如 ${yearMonthExample(target)}）`,
+      autoFixable: false,
+    });
+    return;
+  }
+
+  if (parsed.canonical === value) {
+    out.add({
+      ...base,
+      code: 'FIELD_OK',
+      layer: 'field',
+      severity: 'pass',
+      expected: target,
+      message: `「${field.label}」格式规范`,
+      autoFixable: false,
+    });
+    return;
+  }
+
+  const fixable = field.autoFix !== false;
+  const fix = fixable
+    ? { type: 'cellText' as const, fieldKey: field.key, newValue: parsed.canonical }
+    : undefined;
+
+  if (parsed.irregular) {
+    out.add({
+      ...base,
+      code: 'DATE_IRREGULAR',
+      layer: 'field',
+      severity: 'error',
+      expected: parsed.canonical,
+      message: `「${field.label}」书写不规范（${describeYearMonthIssue(
+        parsed.irregular,
+      )}），“${value}”应写为“${parsed.canonical}”`,
+      autoFixable: fixable,
+      fix,
+    });
+    return;
+  }
+
+  out.add({
+    ...base,
+    code: 'DATE_STYLE_MISMATCH',
+    layer: 'field',
+    severity: 'warning',
+    expected: parsed.canonical,
+    message: `当前规则包要求 ${target} 格式（可在右上角「规则包」切换为 ${alternativeDateFormats(
+      target,
+    )}），建议统一为“${parsed.canonical}”`,
+    autoFixable: fixable,
+    fix,
+  });
+}
+
 function checkField(
   pack: RulePack,
   field: FieldRule,
@@ -229,6 +426,37 @@ function checkField(
         severity: 'pass',
         expected: '已填写',
         message: `「${field.label}」已填写`,
+        autoFixable: false,
+      });
+      return;
+    }
+
+    case 'studentId': {
+      const { minDigits, maxDigits, patternDescription } = pack.studentId;
+      const normalized = value.replace(/\s/g, '');
+      const legal =
+        /^\d+$/.test(normalized) &&
+        normalized.length >= minDigits &&
+        normalized.length <= maxDigits;
+      if (legal) {
+        out.add({
+          ...base,
+          code: 'FIELD_OK',
+          layer: 'field',
+          severity: 'pass',
+          expected: patternDescription,
+          message: `「${field.label}」填写规范`,
+          autoFixable: false,
+        });
+        return;
+      }
+      out.add({
+        ...base,
+        code: 'STUDENT_ID_INVALID',
+        layer: 'field',
+        severity: 'error',
+        expected: patternDescription,
+        message: `「${field.label}」当前为“${value}”，应为 ${patternDescription}`,
         autoFixable: false,
       });
       return;
@@ -341,42 +569,8 @@ function checkField(
       return;
     }
 
-    case 'birthYearMonth': {
-      const parsed = parseBirthYearMonth(value);
-      if (!parsed.ok) {
-        out.add({
-          ...base,
-          code: 'BIRTH_UNPARSEABLE',
-          layer: 'field',
-          severity: 'error',
-          expected: field.canonicalFormat ?? 'YYYY.MM',
-          message: `无法识别“${value}”，请按 YYYY.MM 格式填写（如 2005.03）`,
-          autoFixable: false,
-        });
-        return;
-      }
-      if (parsed.canonical === value) {
-        out.add({
-          ...base,
-          code: 'FIELD_OK',
-          layer: 'field',
-          severity: 'pass',
-          expected: field.canonicalFormat ?? 'YYYY.MM',
-          message: `「${field.label}」格式规范`,
-          autoFixable: false,
-        });
-        return;
-      }
-      out.add({
-        ...base,
-        code: 'BIRTH_FORMAT',
-        layer: 'field',
-        severity: 'error',
-        expected: parsed.canonical,
-        message: `出生年月格式不规范，“${value}”应写为“${parsed.canonical}”`,
-        autoFixable: true,
-        fix: { type: 'cellText', fieldKey: field.key, newValue: parsed.canonical },
-      });
+    case 'yearMonth': {
+      checkYearMonthField(pack, field, extraction, out);
       return;
     }
 
@@ -513,9 +707,9 @@ function checkCrossField(
     }
 
     if (rule.kind === 'idBirthYearMonth') {
-      const parsed = parseBirthYearMonth(target.value);
+      const parsed = parseYearMonth(target.value.trim(), pack.dates.targetFormat);
       if (!parsed.ok) continue; // format already reported on the field layer
-      if (parsed.canonical === idCheck.birth) {
+      if (parsed.year === idCheck.birthYear && parsed.month === idCheck.birthMonth) {
         out.add({
           code: 'CROSS_OK',
           layer: 'cross',
@@ -548,6 +742,35 @@ function checkCrossField(
   }
 }
 
+/**
+ * Explain why a file name cannot match the naming pattern, based on what the
+ * form itself contains — never a vague fallback message. Returns `null` when the
+ * form content is fine and only the file name is at fault.
+ */
+function describeFileNameMismatch(
+  pack: RulePack,
+  fields: Record<string, FieldExtraction>,
+): string | null {
+  const studentId = fields.studentId?.value.trim() ?? '';
+  const name = fields.name?.value.trim() ?? '';
+  if (!studentId || !name) return '表内缺少学号或姓名，无法自动重命名';
+
+  const { minDigits, maxDigits } = pack.studentId;
+  if (!/^\d+$/.test(studentId)) {
+    return `表内学号格式不符合命名规范（学号“${studentId}”不是纯数字）`;
+  }
+  if (studentId.length < minDigits || studentId.length > maxDigits) {
+    return `表内学号格式不符合命名规范（学号“${studentId}”为 ${studentId.length} 位，须为 ${minDigits}–${maxDigits} 位）`;
+  }
+  if (/[-\s]/.test(name)) {
+    return `表内姓名格式不符合命名规范（姓名“${name}”含有连字符或空格）`;
+  }
+  if (name.length < 2 || name.length > 10) {
+    return `表内姓名格式不符合命名规范（姓名“${name}”长度须为 2–10 个字符）`;
+  }
+  return null;
+}
+
 function checkFileName(
   pack: RulePack,
   parsed: ParsedDocx,
@@ -573,6 +796,8 @@ function checkFileName(
   }
 
   const canRename = suggested !== parsed.fileName;
+  const reason = describeFileNameMismatch(pack, fields);
+  const detail = reason ?? '表内学号与姓名均已提取，可按模板自动重命名';
   out.add({
     code: 'FILE_NAME_INVALID',
     layer: 'file',
@@ -581,9 +806,7 @@ function checkFileName(
     coordinate: '',
     originalValue: parsed.fileName,
     expected: pack.fileName.patternDescription,
-    message: canRename
-      ? `文件命名不符合「${pack.fileName.patternDescription}」规范`
-      : `文件命名不符合「${pack.fileName.patternDescription}」规范，且表内缺少学号或姓名，无法自动重命名`,
+    message: `文件命名不符合「${pack.fileName.patternDescription}」规范：${detail}`,
     autoFixable: canRename,
     fix: canRename ? { type: 'rename', newFileName: suggested } : undefined,
   });
@@ -695,6 +918,26 @@ function checkLayout(pack: RulePack, parsed: ParsedDocx, out: DiagnosticCollecto
       autoFixable: false,
     });
   }
+
+  // Rows locked to an exact height that cannot fit their own text.
+  for (const table of parsed.tables) {
+    for (const risk of table.rowHeightRisks) {
+      const exactPt = (risk.exactTwips / 20).toFixed(1);
+      const requiredPt = (risk.requiredTwips / 20).toFixed(1);
+      out.add({
+        code: 'ROW_HEIGHT_CLIP_RISK',
+        layer: 'layout',
+        severity: 'warning',
+        title: '固定行高裁切风险',
+        coordinate: coordinateLabel(table.index, risk.row, risk.col),
+        location: { tableIndex: table.index, row: risk.row, col: risk.col },
+        originalValue: `固定行高 ${exactPt} pt`,
+        expected: `不小于 ${requiredPt} pt`,
+        message: `该行被锁定为固定行高（w:hRule="exact"）${exactPt} pt，但单元格内容估算至少需要 ${requiredPt} pt，文字存在被裁切的风险`,
+        autoFixable: false,
+      });
+    }
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -765,10 +1008,11 @@ export function validateDocument(parsed: ParsedDocx, pack: RulePack): Validation
 
 const FIELD_KINDS = new Set([
   'text',
+  'studentId',
   'gender',
   'ethnic',
   'political',
-  'birthYearMonth',
+  'yearMonth',
   'idCard',
   'phone',
   'longText',
@@ -859,6 +1103,24 @@ export function assertRulePack(raw: unknown): RulePack {
   for (const key of ['base', 'errorPenalty', 'warningPenalty']) {
     if (typeof scoring[key] !== 'number') throw new Error(`scoring.${key} 必须为数字`);
   }
+
+  const dates = source.dates as Record<string, unknown> | undefined;
+  const targetFormat = dates?.targetFormat;
+  if (
+    typeof targetFormat !== 'string' ||
+    !DATE_TARGET_FORMATS.includes(targetFormat as DateTargetFormat)
+  ) {
+    throw new Error(
+      `规则包 dates.targetFormat 必须为 ${DATE_TARGET_FORMATS.join(' / ')} 之一`,
+    );
+  }
+
+  const studentId = source.studentId as Record<string, unknown> | undefined;
+  if (!studentId || typeof studentId !== 'object') throw new Error('规则包缺少 studentId 配置');
+  for (const key of ['minDigits', 'maxDigits']) {
+    if (typeof studentId[key] !== 'number') throw new Error(`studentId.${key} 必须为数字`);
+  }
+  requireString(studentId, 'patternDescription');
 
   return {
     ...(source as unknown as RulePack),

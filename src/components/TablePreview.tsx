@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { MoveHorizontal } from 'lucide-react';
 import { cellKey } from '../core/diagnostics';
 import { findLabelCells } from '../core/docxEngine';
 import type { CellModel, Diagnostic, ParsedDocx, RulePack, Severity } from '../types';
@@ -179,25 +180,37 @@ export function TablePreview({
             const total = table.colWidths.reduce((sum, width) => sum + width, 0);
 
             return (
-              <div key={`t-${table.index}`} className="mb-4 overflow-x-auto">
-                <table className="w-full min-w-[520px] table-fixed border-collapse border border-ink">
-                  {total > 0 && (
-                    <colgroup>
-                      {table.colWidths.map((width, colIndex) => (
-                        <col key={colIndex} style={{ width: `${(width / total) * 100}%` }} />
-                      ))}
-                    </colgroup>
-                  )}
-                  <tbody>
-                    {table.rows.map((row, rowIndex) => (
-                      <tr key={`${table.index}-${rowIndex}`}>
-                        {row
-                          .filter((cell) => !cell.continuation)
-                          .map((cell) => renderCell(table.index, cell))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              <div key={`t-${table.index}`} className="mb-4">
+                <p className="mb-1 flex items-center gap-1.5 text-2xs text-muted sm:hidden">
+                  <MoveHorizontal className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden />
+                  表格可左右滑动查看
+                </p>
+                <div className="relative">
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[520px] table-fixed border-collapse border border-ink">
+                      {total > 0 && (
+                        <colgroup>
+                          {table.colWidths.map((width, colIndex) => (
+                            <col key={colIndex} style={{ width: `${(width / total) * 100}%` }} />
+                          ))}
+                        </colgroup>
+                      )}
+                      <tbody>
+                        {table.rows.map((row, rowIndex) => (
+                          <tr key={`${table.index}-${rowIndex}`}>
+                            {row
+                              .filter((cell) => !cell.continuation)
+                              .map((cell) => renderCell(table.index, cell))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div
+                    aria-hidden
+                    className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-canvas to-transparent sm:hidden"
+                  />
+                </div>
                 <p className="mt-1 font-mono text-2xs text-muted">
                   Table {table.index} · {table.rows.length} 行 × {table.columnCount} 列
                 </p>

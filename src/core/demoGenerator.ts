@@ -22,6 +22,8 @@ export interface DemoValues {
   idCard: string;
   phone: string;
   college: string;
+  /** 入学时间 cell — the second year-month field. */
+  enrollment: string;
   /** Paragraphs of the 申请理由 cell. */
   reason: string[];
   /** Paragraphs of the 主要事迹 cell. */
@@ -39,6 +41,8 @@ export interface DemoSpec {
   /** Extra font used by the 姓名 value cell (font-whitelist demo). */
   offenderFont?: string;
   pageBreak?: { kind: 'rendered' | 'manual'; target: 'reason' | 'deeds' | 'body' };
+  /** Lock a long-text row to a fixed height that cannot fit its text. */
+  clipRisk?: { target: 'reason' | 'deeds'; exactTwips: number };
 }
 
 export interface DemoSampleMeta {
@@ -206,8 +210,9 @@ function valueCell(
   return cell([paragraph(runs, { align: options.align ?? 'center' })], { ...options, width });
 }
 
-function row(cells: string[], height = 520): string {
-  return `<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val="${height}"/></w:trPr>${cells.join('')}</w:tr>`;
+function row(cells: string[], height = 520, exact = false): string {
+  const hRule = exact ? ' w:hRule="exact"' : '';
+  return `<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val="${height}"${hRule}/></w:trPr>${cells.join('')}</w:tr>`;
 }
 
 const BORDERS =
@@ -269,6 +274,8 @@ function buildDocumentXml(spec: DemoSpec): string {
 
   const reasonBreak = spec.pageBreak?.target === 'reason' ? spec.pageBreak.kind : undefined;
   const deedsBreak = spec.pageBreak?.target === 'deeds' ? spec.pageBreak.kind : undefined;
+  const clipReason = spec.clipRisk?.target === 'reason';
+  const clipDeeds = spec.clipRisk?.target === 'deeds';
 
   const reasonParagraphs = v.reason.map((text, index) =>
     paragraph(
@@ -326,12 +333,19 @@ function buildDocumentXml(spec: DemoSpec): string {
         width: sumWidths(1, 2),
         span: 2,
       }),
-      labelCell('所属学院', GRID_MAIN[3], { width: GRID_MAIN[3] }),
-      valueCell(run(v.college, { size: VALUE_SIZE }), sumWidths(4, 4), {
+      labelCell('入学时间', GRID_MAIN[3], { width: GRID_MAIN[3] }),
+      valueCell(run(v.enrollment, { split, size: VALUE_SIZE }), sumWidths(4, 4), {
         width: sumWidths(4, 4),
         span: 4,
       }),
       photoCell('continue'),
+    ]),
+    row([
+      labelCell('所属学院', GRID_MAIN[0], { width: GRID_MAIN[0] }),
+      valueCell(run(v.college, { size: VALUE_SIZE }), sumWidths(1, 8), {
+        width: sumWidths(1, 8),
+        span: 8,
+      }),
     ]),
     row(
       [
@@ -343,7 +357,8 @@ function buildDocumentXml(spec: DemoSpec): string {
           align: 'both',
         }),
       ],
-      1500,
+      clipReason ? spec.clipRisk!.exactTwips : 1500,
+      clipReason,
     ),
     row(
       [
@@ -355,7 +370,8 @@ function buildDocumentXml(spec: DemoSpec): string {
           align: 'both',
         }),
       ],
-      1500,
+      clipDeeds ? spec.clipRisk!.exactTwips : 1500,
+      clipDeeds,
     ),
     row([
       labelCell('获奖情况', GRID_MAIN[0], { width: GRID_MAIN[0] }),
@@ -567,7 +583,7 @@ export async function buildDemoDocx(spec: DemoSpec): Promise<Uint8Array> {
 }
 
 /* ------------------------------------------------------------------ */
-/* The six demo samples                                                */
+/* The seven demo samples                                              */
 /* ------------------------------------------------------------------ */
 
 const LONG_REASON = [
@@ -597,6 +613,7 @@ function baseValues(overrides: Partial<DemoValues> = {}): DemoValues {
     idCard: makeIdCard('330106', 2005, 3, 15, 42),
     phone: '13905718842',
     college: '公共管理学院',
+    enrollment: '2024.09',
     reason: LONG_REASON,
     deeds: LONG_DEEDS,
     award: '2024—2025 学年校级一等奖学金、优秀学生干部',
@@ -694,7 +711,7 @@ export const DEMO_SAMPLES: DemoSampleMeta[] = [
     id: 'pagination-font',
     fileName: '2024010105-沈砚舟-国家奖学金申请表.docx',
     label: '串页标记 + 异常字体',
-    summary: '申请理由单元格内含分页标记（疑似串页）；姓名单元格使用黑体；政治面貌写“预备党员”。',
+    summary: '申请理由单元格内含分页标记（疑似串页）；姓名单元格使用微软雅黑；政治面貌写“预备党员”。',
     issues: ['表格跨页串页', '白名单外字体', '政治面貌简称'],
     spec: {
       fileName: '2024010105-沈砚舟-国家奖学金申请表.docx',
@@ -710,7 +727,7 @@ export const DEMO_SAMPLES: DemoSampleMeta[] = [
         phone: '13512345678',
         college: '电子科学与工程学院',
       }),
-      offenderFont: '黑体',
+      offenderFont: '微软雅黑',
       pageBreak: { kind: 'rendered', target: 'reason' },
     },
   },
@@ -735,6 +752,31 @@ export const DEMO_SAMPLES: DemoSampleMeta[] = [
         college: '新闻与传播学院',
       }),
       pageBreak: { kind: 'manual', target: 'deeds' },
+    },
+  },
+  {
+    id: 'enrollment-clip',
+    fileName: '2024010107-顾星野-国家奖学金申请表.docx',
+    label: '入学时间多写日期 + 固定行高裁切',
+    summary:
+      '入学时间写成“2024年9月1日”，表格仅要求年月；申请理由行被锁定为 24 pt 固定行高，长文本会被裁切。',
+    issues: ['入学时间多写日期', '固定行高裁切风险'],
+    spec: {
+      fileName: '2024010107-顾星野-国家奖学金申请表.docx',
+      title: FORM_TITLE,
+      values: baseValues({
+        name: '顾星野',
+        gender: '男',
+        birth: '2005.03',
+        ethnic: '汉族',
+        studentId: '2024010107',
+        political: '共青团员',
+        idCard: makeIdCard('330106', 2005, 3, 15, 131),
+        phone: '13712345678',
+        college: '数学科学学院',
+        enrollment: '2024年9月1日',
+      }),
+      clipRisk: { target: 'reason', exactTwips: 480 },
     },
   },
 ];
