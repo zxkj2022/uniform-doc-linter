@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { FileText, FolderArchive, Loader2, Sparkles, Upload } from 'lucide-react';
+import { FileCheck2, FileText, FolderArchive, Loader2, ScanSearch, Upload } from 'lucide-react';
 import { DEMO_SAMPLES } from '../core/demoGenerator';
 import type { WorkbenchMode } from './TopBar';
 import { Button } from './ui';
@@ -31,13 +31,15 @@ export function UploadPanel({
     <div className="mx-auto w-full max-w-[1120px] px-4 py-8 sm:px-6 sm:py-12">
       <div className="grid gap-8 lg:grid-cols-12">
         <section className="lg:col-span-7">
-          <p className="font-mono text-2xs tracking-wide text-muted">One Standard. Zero Rework.</p>
+          <p className="font-mono text-2xs tracking-wide text-muted">
+            One Standard. Zero Rework. · 高校评优评先本地离线文档质检台
+          </p>
           <h1 className="mt-2 text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
-            一次填对，零返工
+            奖学金与评优申请表，一次填对、零返工
           </h1>
           <p className="mt-3 max-w-xl text-sm leading-relaxed text-muted">
-            上传高校评优评先 / 奖学金申请表，逐项定位文件命名、串页排版与字段逻辑问题，并一键无损修复。
-            所有解析与写回都在浏览器内存中完成，文件不会离开这台设备。
+            学生提交前 1 秒查出命名、串页与身份证逻辑矛盾并一键无损修复；班委拖入全班压缩包，自动生成退回修改清单与规范
+            ZIP。纯浏览器内存运行，文件不出本机。
           </p>
 
           <div
@@ -99,12 +101,16 @@ export function UploadPanel({
               icon={
                 busy ? (
                   <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.5} aria-hidden />
+                ) : mode === 'batch' ? (
+                  <ScanSearch className="h-4 w-4" strokeWidth={1.5} aria-hidden />
                 ) : (
-                  <Sparkles className="h-4 w-4" strokeWidth={1.5} aria-hidden />
+                  <FileCheck2 className="h-4 w-4" strokeWidth={1.5} aria-hidden />
                 )
               }
             >
-              {mode === 'batch' ? '一键载入全班 6 份演示样表' : '一键载入典型翻车样表'}
+              {mode === 'batch'
+                ? `一键载入全班 ${DEMO_SAMPLES.length} 份演示样表`
+                : '一键载入典型翻车样表'}
             </Button>
             <span className="text-2xs text-muted">
               {mode === 'batch'
@@ -122,7 +128,7 @@ export function UploadPanel({
 
         <aside className="lg:col-span-5">
           <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
-            内置演示样表 · 6 份
+            内置演示样表 · {DEMO_SAMPLES.length} 份
           </h2>
           <ul className="mt-3 divide-y divide-line border-y border-line">
             {DEMO_SAMPLES.map((sample, index) => {

@@ -19,7 +19,7 @@ export function TopBar({
   rulePackVersion,
 }: TopBarProps) {
   return (
-    <header className="sticky top-0 z-30 border-b border-line bg-canvas/95 backdrop-blur">
+    <header className="border-b border-line bg-canvas/95 backdrop-blur md:sticky md:top-0 md:z-30">
       <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5 sm:px-6">
         <div className="flex items-center gap-2">
           <Grid3x3 className="h-5 w-5 text-ink" strokeWidth={1.5} aria-hidden />

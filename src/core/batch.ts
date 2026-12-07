@@ -34,6 +34,94 @@ function createId(name: string, index: number): string {
   return `${index}-${name}`;
 }
 
+/** Minimum batch size before a "class-wide mainstream length" is meaningful. */
+const OUTLIER_MIN_FILES = 3;
+/** Share the mainstream length must reach to be treated as the class norm. */
+const OUTLIER_MODE_SHARE = 0.6;
+
+export const STUDENT_ID_OUTLIER_CODE = 'STUDENT_ID_LENGTH_OUTLIER';
+
+function rescore(
+  result: ValidationResult,
+  diagnostics: Diagnostic[],
+  pack: RulePack,
+): ValidationResult {
+  const errorCount = diagnostics.filter((d) => d.severity === 'error').length;
+  const warningCount = diagnostics.filter((d) => d.severity === 'warning').length;
+  const raw =
+    pack.scoring.base -
+    errorCount * pack.scoring.errorPenalty -
+    warningCount * pack.scoring.warningPenalty;
+  return {
+    ...result,
+    diagnostics,
+    errorCount,
+    warningCount,
+    passCount: diagnostics.filter((d) => d.severity === 'pass').length,
+    autoFixableCount: diagnostics.filter((d) => d.autoFixable && d.fix).length,
+    score: Math.max(0, Math.min(pack.scoring.base, raw)),
+    passed: errorCount === 0,
+  };
+}
+
+function withOutlierWarning(item: BatchItem, modeLength: number, pack: RulePack): BatchItem {
+  const result = item.result!;
+  const field = result.fields.studentId;
+  const value = field?.value.trim() ?? '';
+  const diagnostic: Diagnostic = {
+    id: `${STUDENT_ID_OUTLIER_CODE}#${result.diagnostics.length}`,
+    code: STUDENT_ID_OUTLIER_CODE,
+    layer: 'field',
+    severity: 'warning',
+    title: '学号位数异常',
+    fieldKey: 'studentId',
+    coordinate: field?.coordinate ?? '',
+    location: field
+      ? { tableIndex: field.tableIndex, row: field.row, col: field.col }
+      : undefined,
+    originalValue: value,
+    expected: `${modeLength} 位（全班主流）`,
+    message: `学号为 ${value.length} 位，与全班主流 ${modeLength} 位不一致，请核对是否误输`,
+    autoFixable: false,
+  };
+  return {
+    ...item,
+    result: rescore(result, [...result.diagnostics, diagnostic], pack),
+  };
+}
+
+/**
+ * Flag files whose 学号 length deviates from a clear class-wide mainstream
+ * length — the classic "one student typed an extra digit" case.
+ */
+function applyStudentIdOutliers(items: BatchItem[], pack: RulePack): BatchItem[] {
+  const lengths = new Map<number, number>();
+  for (const item of items) {
+    const value = item.result?.fields.studentId?.value.trim();
+    if (!value) continue;
+    lengths.set(value.length, (lengths.get(value.length) ?? 0) + 1);
+  }
+
+  const total = [...lengths.values()].reduce((sum, count) => sum + count, 0);
+  if (items.length < OUTLIER_MIN_FILES || total === 0) return items;
+
+  let modeLength = 0;
+  let modeCount = 0;
+  for (const [length, count] of lengths) {
+    if (count > modeCount) {
+      modeLength = length;
+      modeCount = count;
+    }
+  }
+  if (modeCount / total < OUTLIER_MODE_SHARE) return items;
+
+  return items.map((item) => {
+    const value = item.result?.fields.studentId?.value.trim();
+    if (!value || value.length === modeLength) return item;
+    return withOutlierWarning(item, modeLength, pack);
+  });
+}
+
 export async function inspectBatch(files: RawFile[], pack: RulePack): Promise<BatchItem[]> {
   const items: BatchItem[] = [];
   for (let i = 0; i < files.length; i += 1) {
@@ -54,7 +142,7 @@ export async function inspectBatch(files: RawFile[], pack: RulePack): Promise<Ba
       items.push({ ...base, error: (error as Error).message });
     }
   }
-  return items;
+  return applyStudentIdOutliers(items, pack);
 }
 
 /** Extract every `.docx` entry from an uploaded archive. */
@@ -72,9 +160,18 @@ export async function expandZip(bytes: Uint8Array): Promise<RawFile[]> {
   return out;
 }
 
+/** Findings that must reach the class chat even though they are not errors. */
+const REJECT_EXTRA_CODES = new Set([STUDENT_ID_OUTLIER_CODE]);
+
+function rejectIssues(result: ValidationResult): Diagnostic[] {
+  return result.diagnostics.filter(
+    (d) => d.severity === 'error' || REJECT_EXTRA_CODES.has(d.code),
+  );
+}
+
 export function computeStats(items: BatchItem[]): BatchStats {
   const inspected = items.filter((item) => item.result);
-  const passed = inspected.filter((item) => item.result?.passed).length;
+  const passed = inspected.filter((item) => rejectIssues(item.result!).length === 0).length;
   const total = inspected.length;
   const counts = new Map<string, { code: string; title: string; count: number }>();
 
@@ -107,8 +204,10 @@ export function describeIssue(diagnostic: Diagnostic): string {
         : `文件命名不符合「${diagnostic.expected}」规范`;
     case 'ETHNIC_MISSING_SUFFIX':
       return `民族缺少“族”字（${where}当前为“${diagnostic.originalValue}”，应为“${diagnostic.expected}”）`;
-    case 'BIRTH_FORMAT':
-      return `出生年月格式不规范（${where}当前为“${diagnostic.originalValue}”，应为“${diagnostic.expected}”）`;
+    case 'DATE_IRREGULAR':
+      return `「${diagnostic.title}」书写不规范（${where}当前为“${diagnostic.originalValue}”，应为“${diagnostic.expected}”）`;
+    case 'DATE_STYLE_MISMATCH':
+      return `「${diagnostic.title}」与规则包格式不一致（${where}当前为“${diagnostic.originalValue}”，建议统一为“${diagnostic.expected}”）`;
     case 'POLITICAL_ALIAS':
       return `政治面貌应使用标准全称（${where}当前为“${diagnostic.originalValue}”，应为“${diagnostic.expected}”）`;
     case 'CROSS_GENDER_MISMATCH':
@@ -117,12 +216,18 @@ export function describeIssue(diagnostic: Diagnostic): string {
       return `出生年月与身份证号矛盾（${where}当前为“${diagnostic.originalValue}”，身份证推算为“${diagnostic.expected}”）`;
     case 'PHONE_INVALID':
       return `联系电话格式不正确（${where}当前为“${diagnostic.originalValue}”，应为${diagnostic.expected}）`;
+    case 'STUDENT_ID_INVALID':
+      return `学号格式不正确（${where}当前为“${diagnostic.originalValue}”，应为 ${diagnostic.expected}）`;
+    case STUDENT_ID_OUTLIER_CODE:
+      return diagnostic.message;
     case 'FIELD_REQUIRED':
       return `「${diagnostic.title}」未填写（${diagnostic.coordinate}）`;
     case 'PAGE_BREAK_IN_TABLE':
       return `表格疑似跨页串页（${diagnostic.coordinate}）`;
     case 'MANUAL_BREAK_IN_TABLE':
       return `表格内存在手动分页符（${diagnostic.coordinate}）`;
+    case 'ROW_HEIGHT_CLIP_RISK':
+      return `表格固定行高过小，文字可能被裁切（${diagnostic.coordinate}）`;
     case 'FONT_NOT_ALLOWED':
       return `使用了白名单以外的字体“${diagnostic.originalValue}”`;
     default:
@@ -132,7 +237,7 @@ export function describeIssue(diagnostic: Diagnostic): string {
 
 /** Plain-text reject list, ready to paste into a QQ / WeChat group. */
 export function buildRejectMessage(items: BatchItem[]): string {
-  const failed = items.filter((item) => item.result && !item.result.passed);
+  const failed = items.filter((item) => item.result && rejectIssues(item.result).length > 0);
   if (failed.length === 0) return '本次提交的材料全部通过格式质检，无需退回修改。';
 
   const lines: string[] = [
@@ -144,9 +249,7 @@ export function buildRejectMessage(items: BatchItem[]): string {
   for (const item of failed) {
     const result = item.result!;
     const name = result.fields.name?.value.trim() || '未填姓名';
-    const issues = result.diagnostics
-      .filter((d) => d.severity === 'error')
-      .map((d, index) => `${index + 1}. ${describeIssue(d)}`);
+    const issues = rejectIssues(result).map((d, index) => `${index + 1}. ${describeIssue(d)}`);
     lines.push(`@${name}：${issues.join('；')}`);
   }
 

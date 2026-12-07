@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download, RotateCcw, Upload, X } from 'lucide-react';
 import { downloadBlob } from '../core/batch';
-import { parseRulePack } from '../core/ruleEngine';
-import type { FieldRule, RulePack, RuleSeverity } from '../types';
-import { Button, SeverityChip } from './ui';
+import {
+  DATE_TARGET_FORMATS,
+  parseRulePack,
+  yearMonthExample,
+} from '../core/ruleEngine';
+import type { DateTargetFormat, FieldRule, RulePack, RuleSeverity } from '../types';
+import { Button, Segmented, SeverityChip } from './ui';
 
 interface RuleDrawerProps {
   open: boolean;
@@ -22,7 +26,7 @@ const SEVERITY_TEXT: Record<RuleSeverity, string> = {
   off: '已关闭',
 };
 
-function fieldRuleSummary(field: FieldRule): string {
+function fieldRuleSummary(field: FieldRule, pack: RulePack): string {
   switch (field.kind) {
     case 'gender':
       return `取值：${(field.allowedValues ?? []).join(' / ')}`;
@@ -32,8 +36,12 @@ function fieldRuleSummary(field: FieldRule): string {
       ).join('、')}`;
     case 'ethnic':
       return `须为 56 个民族全称，缺少“${field.requiredSuffix ?? '族'}”字可自动补全`;
-    case 'birthYearMonth':
-      return `统一规范为 ${field.canonicalFormat ?? 'YYYY.MM'}`;
+    case 'studentId':
+      return `须为 ${pack.studentId.patternDescription}，且与文件命名中的学号一致`;
+    case 'yearMonth':
+      return `统一规范为 ${pack.dates.targetFormat}（如 ${yearMonthExample(
+        pack.dates.targetFormat,
+      )}）；书写工整但风格不同记 Warning，多写日期或夹杂空格斜杠记 Error`;
     case 'idCard':
       return 'GB 11643-1999：长度 + 地区码 + 出生日期 + 第 18 位加权校验码';
     case 'phone':
@@ -174,6 +182,29 @@ export function RuleDrawer({ open, onClose, pack, onPackChange, onReset }: RuleD
           </p>
         )}
 
+        <div className="border-b border-line bg-surface/60 px-4 py-3 sm:px-6">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <h3 className="text-xs font-semibold text-ink">日期规范格式</h3>
+            <span className="text-2xs text-muted">
+              切换后立即对已载入的文档重新校验，无需重新上传
+            </span>
+          </div>
+          <div className="mt-2">
+            <Segmented<DateTargetFormat>
+              size="sm"
+              ariaLabel="日期规范格式"
+              value={pack.dates.targetFormat}
+              onChange={(targetFormat) =>
+                onPackChange({ ...pack, dates: { ...pack.dates, targetFormat } })
+              }
+              options={DATE_TARGET_FORMATS.map((format) => ({
+                value: format,
+                label: `${format}（${yearMonthExample(format)}）`,
+              }))}
+            />
+          </div>
+        </div>
+
         <div className="thin-scroll min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
           {view === 'json' ? (
             <pre className="overflow-x-auto rounded border border-line bg-surface p-3 font-mono text-2xs leading-relaxed text-ink">
@@ -250,7 +281,7 @@ export function RuleDrawer({ open, onClose, pack, onPackChange, onReset }: RuleD
                         )}
                       </div>
                       <p className="mt-1 text-2xs leading-relaxed text-muted">
-                        {fieldRuleSummary(field)}
+                        {fieldRuleSummary(field, pack)}
                       </p>
                       <p className="mt-0.5 font-mono text-2xs text-muted">
                         表头匹配：{field.aliases.join(' / ')}

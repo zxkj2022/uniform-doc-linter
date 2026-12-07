@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Download, FilePlus2, Loader2, Wrench } from 'lucide-react';
+import { Check, Download, FilePlus2, Loader2, Wrench } from 'lucide-react';
 import { downloadBlob } from '../core/batch';
 import { numberIssues } from '../core/diagnostics';
 import { toDocxBlob } from '../core/docxEngine';
@@ -24,6 +24,7 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
   const [flashNonce, setFlashNonce] = useState(0);
   const [fixing, setFixing] = useState(false);
   const [applied, setApplied] = useState<AppliedFix[]>([]);
+  const [scoreBefore, setScoreBefore] = useState<number | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [mobileTab, setMobileTab] = useState<MobileTab>('preview');
 
@@ -31,6 +32,10 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
     () => (result ? numberIssues(result.diagnostics) : new Map<string, number>()),
     [result],
   );
+
+  const fixableCount = result?.autoFixableCount ?? 0;
+  /** Discovery → fix → export is closed: hand the primary CTA to the download. */
+  const fixCompleted = applied.length > 0 && fixableCount === 0;
 
   const handleSelect = (diagnostic: Diagnostic): void => {
     setActiveId(diagnostic.id);
@@ -43,6 +48,7 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
     setFixing(true);
     try {
       const outcome = await fixDocument(parsed, result);
+      setScoreBefore(result.score);
       setApplied(outcome.applied);
       onSourceChange({
         fileName: outcome.fileName,
@@ -50,9 +56,7 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
         origin: source.origin,
         label: source.label,
       });
-      setStatus(
-        `已无损修复 ${outcome.applied.length} 项 · 输出 ${outcome.fileName}`,
-      );
+      setStatus(`已无损修复 ${outcome.applied.length} 项 · 输出 ${outcome.fileName}`);
       return { blob: outcome.blob, fileName: outcome.fileName };
     } catch (fixError) {
       setStatus(fixError instanceof Error ? fixError.message : '修复失败');
@@ -102,23 +106,29 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
 
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <Button
-            variant="primary"
+            variant={fixCompleted ? 'ghost' : 'primary'}
             onClick={() => void runFix()}
-            disabled={fixing || busy || !result || result.autoFixableCount === 0}
+            disabled={fixing || busy || !result || fixableCount === 0}
             icon={
               fixing ? (
                 <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.5} aria-hidden />
+              ) : fixCompleted ? (
+                <Check className="h-4 w-4 text-pass" strokeWidth={1.5} aria-hidden />
               ) : (
                 <Wrench className="h-4 w-4" strokeWidth={1.5} aria-hidden />
               )
             }
           >
-            一键无损修复
-            <span className="tabular font-mono text-2xs opacity-80">
-              （{result?.autoFixableCount ?? 0} 项可自动修复）
+            <span className="hidden sm:inline">
+              {fixCompleted ? '已全部修复' : '一键无损修复'}
+            </span>
+            <span className="sm:hidden">{fixCompleted ? '已修复' : `一键修复 (${fixableCount})`}</span>
+            <span className="tabular hidden font-mono text-2xs opacity-80 sm:inline">
+              （{fixableCount} 项可自动修复）
             </span>
           </Button>
           <Button
+            variant={fixCompleted ? 'primary' : 'secondary'}
             onClick={() => void handleDownload()}
             disabled={fixing || busy || !result}
             icon={<Download className="h-4 w-4" strokeWidth={1.5} aria-hidden />}
@@ -135,20 +145,38 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
         </div>
       </div>
 
-      {(status || applied.length > 0) && (
+      {applied.length > 0 && (
+        <div className="border-b border-pass/30 bg-pass/5 px-4 py-3 sm:px-6">
+          <p className="text-sm font-semibold text-pass sm:text-base">
+            合规评分{' '}
+            <span className="tabular">
+              {scoreBefore ?? result?.score ?? 0} → {result?.score ?? 0} 分
+            </span>
+            <span className="text-ink"> · 已无损修复 {applied.length} 项</span>
+          </p>
+          <ul className="mt-2 flex flex-wrap gap-1.5">
+            {applied.map((item, index) => (
+              <li
+                key={`${item.code}-${index}`}
+                className="inline-flex items-center gap-1.5 rounded-sm border border-line bg-canvas px-2 py-1 text-xs"
+              >
+                <span className="text-muted">{item.title}</span>
+                {item.coordinate && (
+                  <span className="font-mono text-2xs text-muted">{item.coordinate}</span>
+                )}
+                <span className="font-mono text-ink">{item.before || '（空）'}</span>
+                <span className="text-muted">→</span>
+                <span className="font-mono font-medium text-pass">{item.after}</span>
+              </li>
+            ))}
+          </ul>
+          {status && <p className="mt-2 font-mono text-2xs text-muted">{status}</p>}
+        </div>
+      )}
+
+      {applied.length === 0 && status && (
         <div className="border-b border-line bg-surface px-4 py-2 sm:px-6">
-          {status && <p className="font-mono text-2xs text-ink">{status}</p>}
-          {applied.length > 0 && (
-            <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
-              {applied.map((item, index) => (
-                <li key={`${item.code}-${index}`} className="font-mono text-2xs text-muted">
-                  {item.title}
-                  {item.coordinate ? ` ${item.coordinate}` : ''}：{item.before || '（空）'} →{' '}
-                  <span className="text-pass">{item.after}</span>
-                </li>
-              ))}
-            </ul>
-          )}
+          <p className="font-mono text-2xs text-ink">{status}</p>
         </div>
       )}
 

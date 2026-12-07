@@ -1,10 +1,19 @@
 import { useMemo, useState } from 'react';
-import { Archive, Check, Copy, Loader2, RotateCcw, UserSearch } from 'lucide-react';
+import {
+  Archive,
+  Check,
+  ChevronDown,
+  Copy,
+  Loader2,
+  RotateCcw,
+  UserSearch,
+} from 'lucide-react';
 import {
   batchFixToZip,
   buildRejectMessage,
   computeStats,
   downloadBlob,
+  STUDENT_ID_OUTLIER_CODE,
   type BatchItem,
   type RawFile,
 } from '../core/batch';
@@ -51,8 +60,10 @@ export function BatchWorkspace({
   const [filter, setFilter] = useState<Filter>('all');
   const [status, setStatus] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(true);
 
   const stats = useMemo(() => computeStats(items), [items]);
+  const rejectMessage = useMemo(() => buildRejectMessage(items), [items]);
   const visible = useMemo(
     () =>
       filter === 'all'
@@ -66,11 +77,10 @@ export function BatchWorkspace({
   );
 
   const handleCopy = async (): Promise<void> => {
-    const message = buildRejectMessage(items);
-    const ok = await copyText(message);
+    const ok = await copyText(rejectMessage);
     setStatus(
       ok
-        ? `已复制退回修改清单 · ${stats.rejected} 人 · ${message.length} 字`
+        ? `已复制退回修改清单 · ${stats.rejected} 人 · ${rejectMessage.length} 字`
         : '复制失败，请检查浏览器剪贴板权限',
     );
   };
@@ -149,14 +159,6 @@ export function BatchWorkspace({
 
         <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-2.5">
           <Button
-            variant="primary"
-            onClick={() => void handleCopy()}
-            disabled={busy || items.length === 0}
-            icon={<Copy className="h-4 w-4" strokeWidth={1.5} aria-hidden />}
-          >
-            一键复制班级群退回修改清单
-          </Button>
-          <Button
             onClick={() => void handleBatchFix()}
             disabled={busy || working || fixableCount === 0}
             icon={
@@ -179,6 +181,46 @@ export function BatchWorkspace({
           </Button>
           {status && <span className="font-mono text-2xs text-muted">{status}</span>}
         </div>
+      </section>
+
+      <section aria-label="班级群退回修改清单预览" className="mt-4 border border-line">
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2">
+          <button
+            type="button"
+            onClick={() => setPreviewOpen((open) => !open)}
+            aria-expanded={previewOpen}
+            aria-controls="reject-preview-body"
+            className="inline-flex items-center gap-1.5 rounded border border-transparent px-1 py-0.5 text-left transition-colors duration-150 hover:text-ink"
+          >
+            <ChevronDown
+              className={`h-4 w-4 text-muted transition-transform duration-150 ${
+                previewOpen ? '' : '-rotate-90'
+              }`}
+              strokeWidth={1.5}
+              aria-hidden
+            />
+            <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
+              班级群退回修改清单预览
+            </h2>
+          </button>
+          <Button
+            size="sm"
+            variant="primary"
+            className="ml-auto"
+            onClick={() => void handleCopy()}
+            disabled={busy || items.length === 0}
+            icon={<Copy className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden />}
+          >
+            一键复制清单
+          </Button>
+        </div>
+        {previewOpen && (
+          <div id="reject-preview-body" className="bg-surface/60 px-4 py-3">
+            <pre className="thin-scroll max-h-[320px] overflow-auto whitespace-pre-wrap break-words font-sans text-xs leading-relaxed text-ink">
+              {rejectMessage}
+            </pre>
+          </div>
+        )}
       </section>
 
       <section aria-label="全班成员核验明细" className="mt-4 flex min-h-0 flex-1 flex-col border border-line">
@@ -219,6 +261,9 @@ export function BatchWorkspace({
               const result = item.result;
               const name = result?.fields.name?.value.trim() || '（未填姓名）';
               const studentId = result?.fields.studentId?.value.trim() || '—';
+              const outlier = result?.diagnostics.find(
+                (d) => d.code === STUDENT_ID_OUTLIER_CODE,
+              );
 
               return (
                 <li
@@ -231,6 +276,9 @@ export function BatchWorkspace({
                       <span className="font-mono text-2xs text-muted">{studentId}</span>
                     </p>
                     <p className="truncate font-mono text-2xs text-muted">{item.fileName}</p>
+                    {outlier && (
+                      <p className="mt-1 text-2xs text-warning">{outlier.message}</p>
+                    )}
                   </div>
 
                   {item.error ? (
