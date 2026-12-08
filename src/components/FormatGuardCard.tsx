@@ -13,6 +13,7 @@ const CODE_TAG: Record<BinaryFormatInspection['code'], string> = {
   LEGACY_DOC_FORMAT: 'LEGACY_DOC_FORMAT',
   FAKE_DOCX_FORMAT: 'FAKE_DOCX_FORMAT',
   INVALID_OOXML_ARCHIVE: 'INVALID_OOXML_ARCHIVE',
+  PDF_FORMAT: 'PDF_FORMAT',
 };
 
 /**
@@ -49,7 +50,9 @@ export function FormatGuardCard({ fileName, inspection, onReselect }: FormatGuar
                 ? 'OLE2（旧版 Word 二进制）'
                 : inspection.magic === 'zip'
                   ? 'ZIP（OOXML）'
-                  : '未知（非 ZIP / 非 OLE2）'}
+                  : inspection.magic === 'pdf'
+                    ? '%PDF-（PDF 终稿）'
+                    : '未知（非 ZIP / 非 OLE2 / 非 PDF）'}
             </dd>
             <dt className="text-muted">引擎可读</dt>
             <dd className="text-ink">仅支持真正的 .docx（ZIP / OOXML 包）</dd>

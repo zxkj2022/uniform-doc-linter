@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { MoveHorizontal } from 'lucide-react';
 import { cellKey } from '../core/diagnostics';
-import { findLabelCells } from '../core/docxEngine';
+import { extractFields, findLabelCells } from '../core/docxEngine';
+import { maskFieldValue } from '../core/privacyMask';
+import { usePrivacyMask } from '../hooks/usePrivacyMask';
 import type { CellModel, Diagnostic, ParsedDocx, RulePack, Severity } from '../types';
 
 interface TablePreviewProps {
@@ -32,12 +34,27 @@ export function TablePreview({
 }: TablePreviewProps) {
   const cellRefs = useRef(new Map<string, HTMLTableCellElement>());
   const [flashCell, setFlashCell] = useState<string | null>(null);
+  const { masked } = usePrivacyMask();
 
   const labelCells = useMemo(() => {
     const set = new Set<Element>();
     for (const hit of findLabelCells(parsed.tables, pack.fields)) set.add(hit.cell.tc);
     return set;
   }, [parsed, pack]);
+
+  /**
+   * 展示层脱敏：只把渲染出来的字符串换成星号，`parsed` 里的原始单元格文本
+   * 一字不改，因此无损写回与导出不受任何影响。
+   */
+  const fieldByCell = useMemo(() => {
+    const map = new Map<string, string>();
+    if (!masked) return map;
+    for (const field of Object.values(extractFields(parsed, pack.fields))) {
+      if (!field.tc) continue;
+      map.set(cellKey(field.tableIndex, field.row, field.col), field.key);
+    }
+    return map;
+  }, [parsed, pack, masked]);
 
   const issuesByCell = useMemo(() => {
     const map = new Map<string, CellIssue>();
@@ -97,6 +114,9 @@ export function TablePreview({
     const center = isLabel || cell.text.length <= 12;
 
     const tone = issue?.severity === 'error' ? 'error' : issue?.severity === 'warning' ? 'warning' : null;
+    const displayText = masked
+      ? maskFieldValue(fieldByCell.get(key), cell.text)
+      : cell.text;
 
     return (
       <td
@@ -122,7 +142,7 @@ export function TablePreview({
           .filter(Boolean)
           .join(' ')}
       >
-        {cell.text || <span className="text-muted/50">—</span>}
+        {displayText || <span className="text-muted/50">—</span>}
         {issue && (
           <span
             className={`absolute right-0 top-0 rounded-bl px-1 font-mono text-[10px] font-medium leading-4 text-white ${

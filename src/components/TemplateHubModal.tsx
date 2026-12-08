@@ -1,0 +1,299 @@
+import { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  Download,
+  FileText,
+  ListChecks,
+  Loader2,
+  PenLine,
+  X,
+} from 'lucide-react';
+import { downloadBlob } from '../core/batch';
+import {
+  BLANK_TEMPLATES,
+  generateBlankTemplate,
+  type TemplateScenarioId,
+} from '../core/templateGenerator';
+import { getScenarioGuide, skeletonToText, type WritingSkeleton } from '../data/scenarioGuides';
+import { toDocxBlob } from '../core/docxEngine';
+import { Button } from './ui';
+
+interface TemplateHubModalProps {
+  open: boolean;
+  onClose: () => void;
+  /** 打开时默认选中的场景。 */
+  initialScenario?: TemplateScenarioId;
+  /** 切换到该场景的规则预设并直达学生自查。 */
+  onStartWithScenario: (presetId: string) => void;
+}
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', 'true');
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand('copy');
+    area.remove();
+    return ok;
+  }
+}
+
+export function TemplateHubModal({
+  open,
+  onClose,
+  initialScenario,
+  onStartWithScenario,
+}: TemplateHubModalProps) {
+  const [scenarioId, setScenarioId] = useState<TemplateScenarioId>(
+    initialScenario ?? BLANK_TEMPLATES[0].id,
+  );
+  const [downloading, setDownloading] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const meta = useMemo(
+    () => BLANK_TEMPLATES.find((item) => item.id === scenarioId) ?? BLANK_TEMPLATES[0],
+    [scenarioId],
+  );
+  const guide = useMemo(() => getScenarioGuide(meta.id), [meta.id]);
+
+  if (!open) return null;
+
+  const handleDownload = async (): Promise<void> => {
+    setDownloading(true);
+    setStatus(null);
+    try {
+      const template = await generateBlankTemplate(meta.id);
+      downloadBlob(toDocxBlob(template.bytes), template.fileName);
+      setStatus(`已下载 ${template.fileName}，填完拖回本工具即可自动识别`);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : '空表生成失败');
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const handleCopySkeleton = async (skeleton: WritingSkeleton): Promise<void> => {
+    const ok = await copyText(skeletonToText(guide, skeleton));
+    setCopiedId(ok ? skeleton.id : null);
+    setStatus(ok ? `已复制「${skeleton.name}」写作骨架` : '复制失败，请手动选中复制');
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="标准空表与避坑指南"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-ink/40 p-0 sm:items-center sm:p-4"
+    >
+      <div className="card-surface flex max-h-[92dvh] w-full max-w-[1040px] flex-col overflow-hidden">
+        <header className="flex items-center gap-2 border-b border-line px-4 py-3">
+          <FileText className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.75} aria-hidden />
+          <h2 className="min-w-0 truncate text-sm font-semibold text-ink">
+            标准空表与避坑指南
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="关闭标准空表与避坑指南"
+            className="ml-auto rounded-full p-1 text-muted transition-colors duration-150 hover:text-ink"
+          >
+            <X className="h-4 w-4" strokeWidth={1.75} aria-hidden />
+          </button>
+        </header>
+
+        {/* 6 大场景切换 */}
+        <nav
+          aria-label="6 大场景"
+          className="flex flex-wrap gap-1.5 border-b border-line px-4 py-2.5"
+        >
+          {BLANK_TEMPLATES.map((item) => {
+            const active = item.id === meta.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => {
+                  setScenarioId(item.id);
+                  setStatus(null);
+                  setCopiedId(null);
+                }}
+                className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors duration-150 ${
+                  active
+                    ? 'border-accent bg-accent text-white shadow-panel'
+                    : 'border-line bg-canvas text-muted hover:border-accent/40 hover:text-ink'
+                }`}
+              >
+                {item.scenario}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="thin-scroll min-h-0 flex-1 overflow-y-auto px-4 py-4">
+          {/* 场景头 + 下载 */}
+          <section aria-label="标准空表" className="rounded-2xl border border-line bg-canvas p-4">
+            <p className="text-2xs uppercase tracking-wide text-muted">标准干净空表</p>
+            <h3 className="mt-1 text-base font-semibold text-ink">{meta.scenario}</h3>
+            <p className="mt-1.5 text-xs leading-relaxed text-muted">{guide.headline}</p>
+            <ul className="mt-3 flex flex-wrap gap-1.5 text-2xs text-muted">
+              <li className="rounded-full border border-line bg-surface px-2 py-0.5">
+                公文字体：宋体 / 仿宋
+              </li>
+              <li className="rounded-full border border-line bg-surface px-2 py-0.5">
+                自动行高，不裁切
+              </li>
+              <li className="rounded-full border border-line bg-surface px-2 py-0.5">
+                填完拖回可 100% 识别
+              </li>
+            </ul>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => void handleDownload()}
+                disabled={downloading}
+                icon={
+                  downloading ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.75} aria-hidden />
+                  ) : (
+                    <Download className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
+                  )
+                }
+              >
+                一键下载标准 .docx 空表
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => {
+                  onStartWithScenario(meta.presetId);
+                  onClose();
+                }}
+              >
+                用此场景开始质检
+              </Button>
+            </div>
+            {status && <p className="mt-2 font-mono text-2xs text-muted">{status}</p>}
+          </section>
+
+          {/* 最易被退回的 5 个坑 */}
+          <section aria-label="最易被退回的 5 个坑" className="mt-4">
+            <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted">
+              <AlertTriangle className="h-3.5 w-3.5 text-warning" strokeWidth={1.75} aria-hidden />
+              最易被退回的 5 个坑
+            </h3>
+            <ol className="mt-2 space-y-2">
+              {guide.pitfalls.map((pitfall, index) => (
+                <li
+                  key={pitfall.title}
+                  className="rounded-2xl border border-line bg-surface px-3.5 py-3"
+                >
+                  <div className="flex items-start gap-2">
+                    <span className="tabular mt-0.5 inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full bg-warning px-1 font-mono text-2xs font-medium text-white">
+                      {index + 1}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium leading-snug text-ink">{pitfall.title}</p>
+                      <p className="mt-1 text-xs leading-relaxed text-muted">{pitfall.detail}</p>
+                      <p className="mt-1.5 text-2xs leading-relaxed text-warning">
+                        常见退回意见：{pitfall.consequence}
+                      </p>
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </section>
+
+          {/* 非套话写作骨架 */}
+          <section aria-label="非套话写作骨架" className="mt-5">
+            <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted">
+              <PenLine className="h-3.5 w-3.5 text-accent" strokeWidth={1.75} aria-hidden />
+              非套话写作骨架（只给结构，不编经历）
+            </h3>
+            <div className="mt-2 grid gap-3 lg:grid-cols-2">
+              {guide.skeletons.map((skeleton) => (
+                <article
+                  key={skeleton.id}
+                  className="flex flex-col rounded-2xl border border-line bg-surface p-3.5"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h4 className="text-sm font-semibold text-ink">{skeleton.name}</h4>
+                    <span className="tabular rounded-full border border-line bg-canvas px-2 py-0.5 font-mono text-2xs text-muted">
+                      约 {skeleton.totalWords} 字
+                    </span>
+                  </div>
+                  <p className="mt-1 text-2xs leading-relaxed text-muted">
+                    适用：{skeleton.fitFor}
+                  </p>
+
+                  <ol className="mt-2.5 space-y-2">
+                    {skeleton.paragraphs.map((paragraph, index) => (
+                      <li
+                        key={paragraph.heading}
+                        className="rounded-xl border border-line bg-canvas px-2.5 py-2"
+                      >
+                        <p className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-ink">
+                          <ListChecks
+                            className="h-3.5 w-3.5 shrink-0 text-accent"
+                            strokeWidth={1.75}
+                            aria-hidden
+                          />
+                          第 {index + 1} 段 · {paragraph.heading}
+                          <span className="tabular ml-auto font-mono text-2xs text-muted">
+                            约 {paragraph.words} 字
+                          </span>
+                        </p>
+                        <ul className="mt-1 space-y-0.5">
+                          {paragraph.points.map((point) => (
+                            <li key={point} className="text-2xs leading-relaxed text-muted">
+                              · {point}
+                            </li>
+                          ))}
+                        </ul>
+                      </li>
+                    ))}
+                  </ol>
+
+                  <Button
+                    size="sm"
+                    className="mt-3 self-start"
+                    onClick={() => void handleCopySkeleton(skeleton)}
+                    icon={
+                      copiedId === skeleton.id ? (
+                        <Check className="h-3.5 w-3.5 text-pass" strokeWidth={1.75} aria-hidden />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
+                      )
+                    }
+                  >
+                    {copiedId === skeleton.id ? '已复制骨架' : '一键复制骨架'}
+                  </Button>
+                </article>
+              ))}
+            </div>
+          </section>
+        </div>
+
+        <footer className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-3">
+          <span className="text-2xs text-muted">
+            空表由浏览器本地生成，不上传任何服务器；骨架只提供结构，请填入自己的真实经历。
+          </span>
+          <Button variant="ghost" size="sm" className="ml-auto" onClick={onClose}>
+            关闭
+          </Button>
+        </footer>
+      </div>
+    </div>
+  );
+}

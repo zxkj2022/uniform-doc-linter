@@ -13,7 +13,9 @@ import { numberIssues } from '../core/diagnostics';
 import { applyCellEditsLosslessDetailed, toDocxBlob } from '../core/docxEngine';
 import { humanizeCoordinate } from '../core/humanize';
 import { fixDocument } from '../core/pipeline';
+import { maskFreeText, maskName, maskValidationResult } from '../core/privacyMask';
 import { useInspection } from '../hooks/useInspection';
+import { usePrivacyMask } from '../hooks/usePrivacyMask';
 import type {
   AppliedFix,
   CellEditPatch,
@@ -54,6 +56,7 @@ function diffsOf(applied: AppliedFix[]): EditDiffEntry[] {
 
 export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspaceProps) {
   const { parsed, result, busy, error, formatIssue } = useInspection(source, pack);
+  const { masked } = usePrivacyMask();
   const [activeId, setActiveId] = useState<string | null>(null);
   const [flashNonce, setFlashNonce] = useState(0);
   const [fixing, setFixing] = useState(false);
@@ -69,6 +72,23 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
     () => (result ? numberIssues(result.diagnostics) : new Map<string, number>()),
     [result],
   );
+
+  /**
+   * 展示层脱敏副本：`result` 本身（诊断定位、修复补丁、导出文件名）保持原样，
+   * 只有渲染用的 `displayResult` 被打了码，所以无损写回与下载不受影响。
+   */
+  const displayResult = useMemo(
+    () => (masked && result ? maskValidationResult(result) : result),
+    [masked, result],
+  );
+
+  const realName = result?.fields.name?.value ?? '';
+  const displayText = (value: string): string => {
+    if (!masked) return value;
+    let out = maskFreeText(value);
+    if (realName !== '') out = out.split(realName).join(maskName(realName));
+    return out;
+  };
 
   const fixableCount = result?.autoFixableCount ?? 0;
   /** Discovery → fix → export is closed: hand the primary CTA to the download. */
@@ -180,7 +200,7 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-surface/70 px-4 py-2.5 sm:px-6">
         <div className="min-w-0">
-          <p className="truncate font-mono text-sm text-ink">{source.fileName}</p>
+          <p className="truncate font-mono text-sm text-ink">{displayText(source.fileName)}</p>
           <p className="truncate text-2xs text-muted">
             {source.origin === 'demo'
               ? `演示样表 · ${source.label ?? ''}`
@@ -282,12 +302,12 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
                       {humanizeCoordinate(item.coordinate, item.field)}
                     </span>
                   )}
-                  <span className="font-mono text-ink">{item.before || '（空）'}</span>
+                  <span className="font-mono text-ink">{displayText(item.before) || '（空）'}</span>
                   <span className="text-muted" aria-hidden>
                     →
                   </span>
                   <span className="break-all font-mono font-medium text-pass">
-                    {item.after || '（空）'}
+                    {displayText(item.after) || '（空）'}
                   </span>
                 </li>
               ))}
@@ -335,11 +355,11 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
           aria-label="文档表格预览"
           className={`min-h-0 ${mobileTab === 'preview' ? 'block' : 'hidden'} lg:block`}
         >
-          {parsed && result ? (
+          {parsed && displayResult ? (
             <TablePreview
               parsed={parsed}
               pack={pack}
-              diagnostics={result.diagnostics}
+              diagnostics={displayResult.diagnostics}
               numbers={numbers}
               activeId={activeId}
               flashNonce={flashNonce}
@@ -359,9 +379,9 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
             mobileTab === 'diagnostics' ? 'block' : 'hidden'
           } lg:block`}
         >
-          {result ? (
+          {displayResult ? (
             <DiagnosticsPanel
-              result={result}
+              result={displayResult}
               pack={pack}
               numbers={numbers}
               activeId={activeId}

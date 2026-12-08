@@ -1,12 +1,14 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   Check,
   Copy,
+  Download,
   FileCode2,
   FileSpreadsheet,
   Link2,
   Loader2,
+  QrCode,
   RotateCcw,
   ShieldCheck,
   Upload,
@@ -17,15 +19,20 @@ import {
   downloadBlob,
   expandZip,
   extractNameFromFileName,
+  type BatchItem,
   type RawFile,
 } from '../core/batch';
 import { downloadAuditCsv } from '../core/csvExport';
 import { describeTemplate, resolveNaming } from '../core/fileNaming';
 import { humanizeDiagnostic } from '../core/humanize';
+import { exportNoticeCard } from '../core/noticeCardExport';
 import { applyRuleChanges, compileNoticeLocally } from '../core/noticeCompiler';
+import { maskFileName, maskValidationResult } from '../core/privacyMask';
+import { generateQrSvg } from '../core/qrCode';
 import { buildRuleOverrides, buildRuleShareUrl } from '../core/ruleShare';
 import { yearMonthExample } from '../core/ruleEngine';
 import { useBatch } from '../hooks/useBatch';
+import { usePrivacyMask } from '../hooks/usePrivacyMask';
 import { DEMO_NOTICES } from '../rules/demoNotices';
 import { getPresetById } from '../rules/presets';
 import type { RuleChangeItem, RulePack, SourceFile } from '../types';
@@ -34,6 +41,7 @@ import { RosterExportPanel } from './RosterExportPanel';
 
 const DOCX_PATTERN = /\.docx$/i;
 const DOC_PATTERN = /\.doc$/i;
+const PDF_PATTERN = /\.pdf$/i;
 const ZIP_PATTERN = /\.zip$/i;
 
 interface AffairsWorkspaceProps {
@@ -104,6 +112,7 @@ export function AffairsWorkspace({
   onInspect,
   onLoadDemoFiles,
 }: AffairsWorkspaceProps) {
+  const { masked } = usePrivacyMask();
   /* ---------------- 模块 A：发布标准 & 专属链接 ---------------- */
   const [noticeText, setNoticeText] = useState('');
   /** 被取消勾选的规则（按 patch 内容记忆，通知或规则包变化后依然准确）。 */
@@ -112,6 +121,10 @@ export function AffairsWorkspace({
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [shareStatus, setShareStatus] = useState<string | null>(null);
   const [applyStatus, setApplyStatus] = useState<string | null>(null);
+  const [qrSvg, setQrSvg] = useState<string | null>(null);
+  const [qrError, setQrError] = useState<string | null>(null);
+  const [cardBusy, setCardBusy] = useState(false);
+  const [cardStatus, setCardStatus] = useState<string | null>(null);
 
   const compiled = useMemo(() => compileNoticeLocally(noticeText, pack), [noticeText, pack]);
 
@@ -173,8 +186,40 @@ export function AffairsWorkspace({
   const handleCopyLink = async (): Promise<void> => {
     if (!shareUrl) return;
     const ok = await copyText(shareUrl);
-    setShareStatus(ok ? '链接已复制到剪贴板' : '复制失败，请手动选中复制');
+    setShareStatus(ok ? '专属链接已复制到剪贴板' : '复制失败，请手动选中复制');
   };
+
+  /* ---------------- 真实可扫二维码（按需生成，零外链） ---------------- */
+
+  useEffect(() => {
+    if (!shareUrl) {
+      setQrSvg(null);
+      setQrError(null);
+      return;
+    }
+    let cancelled = false;
+    generateQrSvg(shareUrl, { margin: 2 })
+      .then((svg) => {
+        if (!cancelled) {
+          setQrSvg(svg);
+          setQrError(null);
+        }
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setQrSvg(null);
+          setQrError(error instanceof Error ? error.message : '二维码生成失败');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [shareUrl]);
+
+  const qrDataUrl = useMemo(
+    () => (qrSvg ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(qrSvg)}` : null),
+    [qrSvg],
+  );
 
   const basePreset = getPresetById(basePresetId);
   const overrides = useMemo(
@@ -183,6 +228,28 @@ export function AffairsWorkspace({
   );
   const overrideCount = Object.keys(overrides).length;
   const summary = useMemo(() => standardSummary(pack), [pack]);
+
+  const handleDownloadCard = async (): Promise<void> => {
+    if (!shareUrl) return;
+    setCardBusy(true);
+    setCardStatus(null);
+    try {
+      const rules = summary.slice(0, 4).map((row) => `${row.label}：${row.value}`);
+      const scenario = basePreset?.scenario ?? pack.name;
+      const card = await exportNoticeCard({
+        title: `${collegeLabel.trim() || '本院学工办'} · 提交前自查规范`,
+        scenario,
+        rules,
+        url: shareUrl,
+      });
+      downloadBlob(card.blob, card.fileName);
+      setCardStatus(`已保存 ${card.fileName}（${card.width}×${card.height} · 2x 高清）`);
+    } catch (error) {
+      setCardStatus(error instanceof Error ? error.message : '通知卡片生成失败');
+    } finally {
+      setCardBusy(false);
+    }
+  };
 
   /* ---------------- 模块 B：院级批量终审 & 导出台账 ---------------- */
   const [files, setFiles] = useState<RawFile[]>([]);
@@ -194,6 +261,20 @@ export function AffairsWorkspace({
 
   const { items, busy } = useBatch(files, pack);
   const stats = useMemo(() => computeStats(items), [items]);
+
+  /** 展示层脱敏副本：仅用于终审明细列表；导出与修复始终走真实 `items`。 */
+  const displayItems = useMemo<BatchItem[]>(() => {
+    if (!masked) return items;
+    return items.map((item) => {
+      const realName =
+        item.result?.fields.name?.value?.trim() || extractNameFromFileName(item.fileName);
+      return {
+        ...item,
+        fileName: maskFileName(item.fileName, realName),
+        result: item.result ? maskValidationResult(item.result) : null,
+      };
+    });
+  }, [items, masked]);
 
   const bars: BarDatum[] = useMemo(() => {
     const counts = new Map<string, { count: number; headline: string }>();
@@ -225,7 +306,11 @@ export function AffairsWorkspace({
     try {
       const collected: RawFile[] = [];
       for (const file of picked) {
-        if (DOCX_PATTERN.test(file.name) || DOC_PATTERN.test(file.name)) {
+        if (
+          DOCX_PATTERN.test(file.name) ||
+          DOC_PATTERN.test(file.name) ||
+          PDF_PATTERN.test(file.name)
+        ) {
           collected.push({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) });
           continue;
         }
@@ -234,7 +319,7 @@ export function AffairsWorkspace({
         }
       }
       if (collected.length === 0) {
-        setUploadError('未找到材料，请拖入 .docx / .doc 文件或包含材料的 .zip 压缩包');
+        setUploadError('未找到材料，请拖入 .docx / .doc / .pdf 文件或包含材料的 .zip 压缩包');
         return;
       }
       setFiles(collected);
@@ -432,7 +517,22 @@ export function AffairsWorkspace({
                 onClick={() => void handleCopyLink()}
                 icon={<Copy className="h-4 w-4" strokeWidth={1.75} aria-hidden />}
               >
-                复制链接
+                复制专属链接
+              </Button>
+            )}
+            {shareUrl && (
+              <Button
+                onClick={() => void handleDownloadCard()}
+                disabled={cardBusy}
+                icon={
+                  cardBusy ? (
+                    <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} aria-hidden />
+                  ) : (
+                    <Download className="h-4 w-4" strokeWidth={1.75} aria-hidden />
+                  )
+                }
+              >
+                下载通知卡片 (.png)
               </Button>
             )}
           </div>
@@ -461,7 +561,34 @@ export function AffairsWorkspace({
             </div>
           )}
 
+          {/* 真实可扫二维码实时预览：可直接投影到班会 PPT */}
+          {shareUrl && (
+            <div className="mt-3 rounded-2xl border border-line bg-canvas p-3">
+              <p className="flex items-center gap-1.5 text-2xs font-medium text-ink">
+                <QrCode className="h-3.5 w-3.5 text-[#EA580C]" strokeWidth={1.75} aria-hidden />
+                真实可扫二维码（可直接投影到班会 PPT）
+              </p>
+              {qrDataUrl ? (
+                <img
+                  src={qrDataUrl}
+                  alt="本院专属自查链接二维码"
+                  width={168}
+                  height={168}
+                  className="mx-auto mt-2 block h-[168px] w-[168px] rounded-xl bg-white p-1"
+                />
+              ) : (
+                <p className="mt-2 text-2xs text-muted">
+                  {qrError ?? '正在本地生成二维码…'}
+                </p>
+              )}
+              <p className="mt-2 text-center text-2xs leading-relaxed text-muted">
+                手机扫码即进入学生自查 · 纯浏览器本地运行，文件不出本机
+              </p>
+            </div>
+          )}
+
           {shareStatus && <p className="mt-3 text-2xs text-muted">{shareStatus}</p>}
+          {cardStatus && <p className="mt-2 text-2xs text-pass">{cardStatus}</p>}
         </div>
       </section>
 
@@ -524,7 +651,7 @@ export function AffairsWorkspace({
           <input
             ref={inputRef}
             type="file"
-            accept=".docx,.doc,.zip"
+            accept=".docx,.doc,.pdf,.zip"
             multiple
             className="hidden"
             onChange={(event) => {
@@ -548,7 +675,7 @@ export function AffairsWorkspace({
             把全院材料或整个年级的 .zip 压缩包拖到这里
           </p>
           <p className="mt-1 text-2xs text-muted">
-            支持 .docx / .doc / .zip；混入的老版 .doc 会进入退回清单，不会被悄悄跳过
+            支持 .docx / .doc / .pdf / .zip；混入的老版 .doc 会进入退回清单，.pdf 终稿只做只读复核
           </p>
         </div>
 
@@ -613,7 +740,7 @@ export function AffairsWorkspace({
             <div className="mt-5">
               <h3 className="text-xs font-semibold text-ink">终审明细</h3>
               <ul className="mt-2 divide-y divide-line rounded-2xl border border-line">
-                {items.map((item) => {
+                {displayItems.map((item) => {
                   const result = item.result;
                   const name =
                     result?.fields.name?.value.trim() ||

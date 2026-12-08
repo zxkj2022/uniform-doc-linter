@@ -5,6 +5,7 @@ import {
   CircleAlert,
   ClipboardCheck,
   FileCheck2,
+  FileText,
   Grid3x3,
   Play,
   ShieldCheck,
@@ -89,6 +90,8 @@ interface LandingViewProps {
   onEnterAffairs: () => void;
   /** 切换规则预设并直接进入学生自查。 */
   onPickPreset: (presetId: string) => void;
+  /** 打开「标准空表与避坑指南」。 */
+  onOpenTemplateHub: () => void;
   busy: boolean;
 }
 
@@ -98,6 +101,7 @@ export function LandingView({
   onEnterMonitor,
   onEnterAffairs,
   onPickPreset,
+  onOpenTemplateHub,
   busy,
 }: LandingViewProps) {
   const [stage, setStage] = useState<'before' | 'after'>('before');
@@ -164,6 +168,28 @@ export function LandingView({
               <ShieldCheck className="h-4 w-4" strokeWidth={1.75} aria-hidden />
               纯本地运行 · 身份证等隐私绝不上传
             </p>
+
+            {/* Hero 辅助入口：手里没带文件也能即刻受益 */}
+            <button
+              type="button"
+              onClick={onOpenTemplateHub}
+              className="mt-4 flex w-full max-w-xl items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-3 text-left shadow-panel transition-colors duration-150 hover:border-accent/40 hover:bg-accent/[0.04]"
+            >
+              <FileText className="h-5 w-5 shrink-0 text-accent" strokeWidth={1.75} aria-hidden />
+              <span className="min-w-0">
+                <span className="block text-sm font-semibold text-ink">
+                  标准空表与避坑指南
+                </span>
+                <span className="mt-0.5 block text-xs leading-relaxed text-muted">
+                  手里暂时没带文件？直接带走 6 大场景的标准 .docx 空表 + 5 个高频退回坑 + 写作骨架。
+                </span>
+              </span>
+              <ArrowRight
+                className="ml-auto h-4 w-4 shrink-0 text-accent"
+                strokeWidth={2}
+                aria-hidden
+              />
+            </button>
           </div>
 
           {/* 微型可视化演示窗 */}
@@ -393,10 +419,20 @@ export function LandingView({
               点哪张就自动切换到对应的检查标准，直接进入体检，不用再找下拉菜单。
             </p>
           </div>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-2xs text-muted">
-            <Grid3x3 className="h-3.5 w-3.5 text-accent" strokeWidth={1.75} aria-hidden />
-            6 套规则预设 · 实时切换
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-2xs text-muted">
+              <Grid3x3 className="h-3.5 w-3.5 text-accent" strokeWidth={1.75} aria-hidden />
+              6 套规则预设 · 实时切换
+            </span>
+            <button
+              type="button"
+              onClick={onOpenTemplateHub}
+              className="inline-flex items-center gap-1.5 rounded-full border border-accent bg-accent px-3 py-1.5 text-2xs font-semibold text-white shadow-panel transition-colors duration-150 hover:bg-accent/90"
+            >
+              <FileText className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
+              标准空表与避坑指南
+            </button>
+          </div>
         </div>
 
         <ul className="mt-7 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

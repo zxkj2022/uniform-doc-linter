@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ShieldCheck, SlidersHorizontal, TriangleAlert, X } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { EyeOff, ShieldCheck, SlidersHorizontal, TriangleAlert, X } from 'lucide-react';
 import { AffairsWorkspace } from './components/AffairsWorkspace';
 import { BatchWorkspace } from './components/BatchWorkspace';
 import { LandingView } from './components/LandingView';
 import { NoticeCompilerModal } from './components/NoticeCompilerModal';
+import { PdfWorkspaceView } from './components/PdfWorkspaceView';
 import { RuleDrawer } from './components/RuleDrawer';
 import { SingleWorkspace } from './components/SingleWorkspace';
 import { TopBar, type NavKey } from './components/TopBar';
@@ -15,12 +16,20 @@ import {
   generateDemoSample,
   generateV14DemoSample,
 } from './core/demoGenerator';
+import { isPdfDocument } from './core/pdfInspector';
 import { parseRuleShareHash } from './core/ruleShare';
+import { PrivacyMaskProvider, usePrivacyMask } from './hooks/usePrivacyMask';
 import { DEFAULT_PRESET_ID, getDefaultPreset, getPresetById } from './rules/presets';
 import type { RulePack, SourceFile } from './types';
 
+/** 标准空表与避坑指南只在用户点开时才加载，不占首屏体积。 */
+const TemplateHubModal = lazy(() =>
+  import('./components/TemplateHubModal').then((module) => ({ default: module.TemplateHubModal })),
+);
+
 const DOCX_PATTERN = /\.docx$/i;
 const DOC_PATTERN = /\.doc$/i;
+const PDF_PATTERN = /\.pdf$/i;
 const ZIP_PATTERN = /\.zip$/i;
 
 interface SharedNotice {
@@ -33,6 +42,15 @@ function clearRuleHash(): void {
 }
 
 export function App() {
+  return (
+    <PrivacyMaskProvider>
+      <AppShell />
+    </PrivacyMaskProvider>
+  );
+}
+
+function AppShell() {
+  const { masked, toggle } = usePrivacyMask();
   const [nav, setNav] = useState<NavKey>('home');
   const [pack, setPack] = useState<RulePack>(() => getDefaultPreset().pack);
   const [activePresetId, setActivePresetId] = useState<string | null>(DEFAULT_PRESET_ID);
@@ -40,6 +58,7 @@ export function App() {
   const [basePresetId, setBasePresetId] = useState<string>(DEFAULT_PRESET_ID);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [compilerOpen, setCompilerOpen] = useState(false);
+  const [templateHubOpen, setTemplateHubOpen] = useState(false);
 
   const [singleSource, setSingleSource] = useState<SourceFile | null>(null);
   const [batchFiles, setBatchFiles] = useState<RawFile[]>([]);
@@ -174,11 +193,13 @@ export function App() {
         if (nav !== 'monitor') {
           // `.doc` is deliberately accepted so the magic-byte guard can guide
           // the student instead of the picker silently dropping the file.
+          // `.pdf` 终稿走只读复核，同样不会被悄悄丢弃。
           const docx = files.find((file) => DOCX_PATTERN.test(file.name));
           const doc = files.find((file) => DOC_PATTERN.test(file.name));
-          const picked = docx ?? doc;
+          const pdf = files.find((file) => PDF_PATTERN.test(file.name));
+          const picked = docx ?? doc ?? pdf;
           if (!picked) {
-            setError('请选择 .docx 文件（Word 或 WPS 导出的申请表）');
+            setError('请选择 .docx 文件（Word 或 WPS 导出的申请表），或 .pdf 终稿做只读复核');
             return;
           }
           setSingleSource({
@@ -191,7 +212,11 @@ export function App() {
 
         const collected: RawFile[] = [];
         for (const file of files) {
-          if (DOCX_PATTERN.test(file.name) || DOC_PATTERN.test(file.name)) {
+          if (
+            DOCX_PATTERN.test(file.name) ||
+            DOC_PATTERN.test(file.name) ||
+            PDF_PATTERN.test(file.name)
+          ) {
             collected.push({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) });
             continue;
           }
@@ -200,7 +225,7 @@ export function App() {
           }
         }
         if (collected.length === 0) {
-          setError('未找到材料，请拖入 .docx / .doc 文件或包含材料的 .zip 压缩包');
+          setError('未找到材料，请拖入 .docx / .doc / .pdf 文件或包含材料的 .zip 压缩包');
           return;
         }
         setBatchFiles(collected);
@@ -250,6 +275,14 @@ export function App() {
     [handlePresetChange],
   );
 
+  /** 标准空表与避坑指南 → 用此场景开始质检。 */
+  const handleStartWithScenario = useCallback(
+    (presetId: string): void => {
+      handlePickPreset(presetId);
+    },
+    [handlePickPreset],
+  );
+
   const handleWatchDemo = useCallback((): void => {
     setNav('student');
     const index = DEMO_SAMPLES.findIndex((sample) => sample.id === 'naming-ethnic');
@@ -275,7 +308,27 @@ export function App() {
         rulePackVersion={pack.version}
         activePresetId={activePresetId}
         onPresetChange={handlePresetChange}
+        privacyMasked={masked}
+        onTogglePrivacyMask={toggle}
       />
+
+      {masked && (
+        <div role="status" className="border-b border-accent/20 bg-accent/[0.06] px-4 py-1.5 sm:px-6">
+          <div className="mx-auto flex max-w-[1440px] items-center gap-2">
+            <EyeOff className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.75} aria-hidden />
+            <p className="min-w-0 flex-1 text-2xs text-ink">
+              演示打码已开启（仅隐藏界面敏感信息，不影响实际导出修复）
+            </p>
+            <button
+              type="button"
+              onClick={toggle}
+              className="shrink-0 rounded-full px-2 py-0.5 text-2xs font-medium text-accent underline-offset-2 hover:underline"
+            >
+              关闭打码
+            </button>
+          </div>
+        </div>
+      )}
 
       {sharedNotice && (
         <div className="border-b border-accent/20 bg-accent/[0.06] px-4 py-2 sm:px-6">
@@ -329,6 +382,7 @@ export function App() {
             onEnterMonitor={() => handleNavChange('monitor')}
             onEnterAffairs={() => handleNavChange('affairs')}
             onPickPreset={handlePickPreset}
+            onOpenTemplateHub={() => setTemplateHubOpen(true)}
           />
         ) : nav === 'affairs' ? (
           <AffairsWorkspace
@@ -369,14 +423,19 @@ export function App() {
               onLoadSample={handleLoadSample}
               onLoadV14Sample={(index) => void loadV14Sample(index)}
               onPickPreset={handlePresetChange}
+              onOpenTemplateHub={() => setTemplateHubOpen(true)}
             />
           )
         ) : singleSource ? (
-          <SingleWorkspace
-            source={singleSource}
-            pack={pack}
-            onSourceChange={setSingleSource}
-          />
+          isPdfDocument(singleSource.bytes, singleSource.fileName) ? (
+            <PdfWorkspaceView
+              source={singleSource}
+              pack={pack}
+              onReselect={() => setSingleSource(null)}
+            />
+          ) : (
+            <SingleWorkspace source={singleSource} pack={pack} onSourceChange={setSingleSource} />
+          )
         ) : (
           <UploadPanel
             mode="single"
@@ -388,6 +447,7 @@ export function App() {
             onLoadSample={handleLoadSample}
             onLoadV14Sample={(index) => void loadV14Sample(index)}
             onPickPreset={handlePresetChange}
+            onOpenTemplateHub={() => setTemplateHubOpen(true)}
           />
         )}
       </main>
@@ -413,6 +473,16 @@ export function App() {
         onResetToPreset={handleResetToPreset}
         onSwitchPreset={handlePresetChange}
       />
+
+      {templateHubOpen && (
+        <Suspense fallback={null}>
+          <TemplateHubModal
+            open={templateHubOpen}
+            onClose={() => setTemplateHubOpen(false)}
+            onStartWithScenario={handleStartWithScenario}
+          />
+        </Suspense>
+      )}
 
       <span className="sr-only" aria-live="polite">
         当前场景预设：{presetLabel}
