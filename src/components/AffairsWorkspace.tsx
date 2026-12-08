@@ -1,0 +1,673 @@
+import { useMemo, useRef, useState } from 'react';
+import {
+  BarChart3,
+  Check,
+  Copy,
+  FileCode2,
+  FileSpreadsheet,
+  Link2,
+  Loader2,
+  RotateCcw,
+  ShieldCheck,
+  Upload,
+  Users,
+} from 'lucide-react';
+import {
+  computeStats,
+  downloadBlob,
+  expandZip,
+  extractNameFromFileName,
+  type RawFile,
+} from '../core/batch';
+import { downloadAuditCsv } from '../core/csvExport';
+import { describeTemplate, resolveNaming } from '../core/fileNaming';
+import { humanizeDiagnostic } from '../core/humanize';
+import { applyRuleChanges, compileNoticeLocally } from '../core/noticeCompiler';
+import { buildRuleOverrides, buildRuleShareUrl } from '../core/ruleShare';
+import { yearMonthExample } from '../core/ruleEngine';
+import { useBatch } from '../hooks/useBatch';
+import { DEMO_NOTICES } from '../rules/demoNotices';
+import { getPresetById } from '../rules/presets';
+import type { RuleChangeItem, RulePack, SourceFile } from '../types';
+import { Button } from './ui';
+
+const DOCX_PATTERN = /\.docx$/i;
+const DOC_PATTERN = /\.doc$/i;
+const ZIP_PATTERN = /\.zip$/i;
+
+interface AffairsWorkspaceProps {
+  pack: RulePack;
+  /** 差异所相对的预设 ID（自定义编译后仍保留）。 */
+  basePresetId: string;
+  onApplyPack: (pack: RulePack) => void;
+  onResetToPreset: () => void;
+  onPresetChange: (presetId: string) => void;
+  /** 从终审列表点进单人自查。 */
+  onInspect: (source: SourceFile) => void;
+  /** 一键载入演示数据。 */
+  onLoadDemoFiles: () => Promise<RawFile[]>;
+}
+
+interface BarDatum {
+  code: string;
+  headline: string;
+  count: number;
+}
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', 'true');
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand('copy');
+    area.remove();
+    return ok;
+  }
+}
+
+function standardSummary(pack: RulePack): { label: string; value: string }[] {
+  const naming = resolveNaming(pack);
+  const longText = pack.fields
+    .filter((field) => field.kind === 'longText')
+    .map((field) => `「${field.label}」不少于 ${field.minLength ?? 0} 字`)
+    .join('、');
+  return [
+    { label: '文件命名', value: describeTemplate(naming.tokens, naming.separator) },
+    {
+      label: '日期写法',
+      value: `${pack.dates.targetFormat}（如 ${yearMonthExample(pack.dates.targetFormat)}）`,
+    },
+    { label: '字数要求', value: longText || '本表未设字数下限' },
+    {
+      label: '跨页',
+      value: pack.layout.pageBreakSeverity === 'error' ? '严禁跨页（串页即报错）' : '跨页只提醒',
+    },
+    { label: '学号位数', value: pack.studentId.patternDescription },
+    { label: '字体', value: `允许 ${pack.fonts.whitelist.length} 种公文字体` },
+  ];
+}
+
+export function AffairsWorkspace({
+  pack,
+  basePresetId,
+  onApplyPack,
+  onResetToPreset,
+  onPresetChange,
+  onInspect,
+  onLoadDemoFiles,
+}: AffairsWorkspaceProps) {
+  /* ---------------- 模块 A：发布标准 & 专属链接 ---------------- */
+  const [noticeText, setNoticeText] = useState('');
+  /** 被取消勾选的规则（按 patch 内容记忆，通知或规则包变化后依然准确）。 */
+  const [disabledKeys, setDisabledKeys] = useState<string[]>([]);
+  const [collegeLabel, setCollegeLabel] = useState('');
+  const [shareUrl, setShareUrl] = useState<string | null>(null);
+  const [shareStatus, setShareStatus] = useState<string | null>(null);
+  const [applyStatus, setApplyStatus] = useState<string | null>(null);
+
+  const compiled = useMemo(() => compileNoticeLocally(noticeText, pack), [noticeText, pack]);
+
+  const changes: RuleChangeItem[] = useMemo(
+    () =>
+      compiled.changes.map((change) => ({
+        ...change,
+        enabled: !disabledKeys.includes(JSON.stringify(change.patch)),
+      })),
+    [compiled, disabledKeys],
+  );
+
+  const handleNotice = (value: string): void => {
+    setNoticeText(value);
+    setApplyStatus(null);
+  };
+
+  const handleToggle = (id: string): void => {
+    const target = changes.find((change) => change.id === id);
+    if (!target) return;
+    const key = JSON.stringify(target.patch);
+    setDisabledKeys((prev) => (prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key]));
+  };
+
+  const enabledCount = changes.filter((change) => change.enabled).length;
+
+  const compiledPack = useMemo(() => {
+    if (changes.length === 0) return { pack: null, error: null };
+    try {
+      return { pack: applyRuleChanges(pack, changes), error: null };
+    } catch (error) {
+      return {
+        pack: null,
+        error: error instanceof Error ? error.message : '编译结果不是合法规则包',
+      };
+    }
+  }, [changes, pack]);
+
+  const handleApply = (): void => {
+    if (!compiledPack.pack || enabledCount === 0) return;
+    onApplyPack(compiledPack.pack);
+    setApplyStatus(`已把 ${enabledCount} 条要求写进本院标准，正在生效`);
+  };
+
+  const handleGenerateLink = (): void => {
+    try {
+      const url = buildRuleShareUrl(
+        { pack, presetId: basePresetId, label: collegeLabel },
+        window.location.href,
+      );
+      setShareUrl(url);
+      setShareStatus('专属自查链接已生成，发到班级群即可全院统一尺子');
+    } catch (error) {
+      setShareUrl(null);
+      setShareStatus(error instanceof Error ? error.message : '链接生成失败');
+    }
+  };
+
+  const handleCopyLink = async (): Promise<void> => {
+    if (!shareUrl) return;
+    const ok = await copyText(shareUrl);
+    setShareStatus(ok ? '链接已复制到剪贴板' : '复制失败，请手动选中复制');
+  };
+
+  const basePreset = getPresetById(basePresetId);
+  const overrides = useMemo(
+    () => (basePreset ? buildRuleOverrides(basePreset.pack, pack) : {}),
+    [basePreset, pack],
+  );
+  const overrideCount = Object.keys(overrides).length;
+  const summary = useMemo(() => standardSummary(pack), [pack]);
+
+  /* ---------------- 模块 B：院级批量终审 & 导出台账 ---------------- */
+  const [files, setFiles] = useState<RawFile[]>([]);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [loadingDemo, setLoadingDemo] = useState(false);
+  const [exportStatus, setExportStatus] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const { items, busy } = useBatch(files, pack);
+  const stats = useMemo(() => computeStats(items), [items]);
+
+  const bars: BarDatum[] = useMemo(() => {
+    const counts = new Map<string, { count: number; headline: string }>();
+    for (const item of items) {
+      for (const diagnostic of item.result?.diagnostics ?? []) {
+        if (diagnostic.severity !== 'error') continue;
+        const existing = counts.get(diagnostic.code);
+        if (existing) {
+          existing.count += 1;
+          continue;
+        }
+        counts.set(diagnostic.code, {
+          count: 1,
+          headline: humanizeDiagnostic(diagnostic, pack).headline,
+        });
+      }
+    }
+    return [...counts.entries()]
+      .map(([code, value]) => ({ code, headline: value.headline, count: value.count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 6);
+  }, [items, pack]);
+
+  const maxBar = bars.length > 0 ? bars[0].count : 1;
+
+  const handleFiles = async (picked: File[]): Promise<void> => {
+    setUploadError(null);
+    setExportStatus(null);
+    try {
+      const collected: RawFile[] = [];
+      for (const file of picked) {
+        if (DOCX_PATTERN.test(file.name) || DOC_PATTERN.test(file.name)) {
+          collected.push({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) });
+          continue;
+        }
+        if (ZIP_PATTERN.test(file.name)) {
+          collected.push(...(await expandZip(new Uint8Array(await file.arrayBuffer()))));
+        }
+      }
+      if (collected.length === 0) {
+        setUploadError('未找到材料，请拖入 .docx / .doc 文件或包含材料的 .zip 压缩包');
+        return;
+      }
+      setFiles(collected);
+    } catch (error) {
+      setUploadError(error instanceof Error ? error.message : '文件读取失败');
+    }
+  };
+
+  const handleLoadDemo = async (): Promise<void> => {
+    setLoadingDemo(true);
+    setUploadError(null);
+    setExportStatus(null);
+    try {
+      setFiles(await onLoadDemoFiles());
+    } catch (error) {
+      setUploadError(error instanceof Error ? error.message : '演示数据生成失败');
+    } finally {
+      setLoadingDemo(false);
+    }
+  };
+
+  const handleExportCsv = (): void => {
+    if (items.length === 0) return;
+    const name = downloadAuditCsv(items, pack);
+    setExportStatus(`已导出 ${name}（${items.length} 条记录）`);
+  };
+
+  return (
+    <div className="mx-auto w-full max-w-[1200px] px-4 py-6 sm:px-6 sm:py-8">
+      <header className="flex flex-wrap items-start gap-3">
+        <span className="mt-1 h-1.5 w-10 rounded-full bg-[#EA580C]" aria-hidden />
+        <div className="min-w-0">
+          <h1 className="text-xl font-semibold tracking-tight text-ink sm:text-2xl">
+            学工部 / 辅导员工作台
+          </h1>
+          <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-muted">
+            定规矩 → 发全院 → 终审归档，一站式走完。粘贴群通知就能生成本院标准，发一个链接让全院学生用同一把尺子自查。
+          </p>
+        </div>
+        <span className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-pass/25 bg-pass/[0.08] px-3 py-1.5 text-2xs font-medium text-[#047857]">
+          <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
+          学生文档不出本机
+        </span>
+      </header>
+
+      {/* ================= 模块 A ================= */}
+      <section aria-label="发布本院检查标准" className="mt-6 grid gap-4 lg:grid-cols-12">
+        <div className="card-surface p-5 lg:col-span-7">
+          <div className="flex flex-wrap items-center gap-2">
+            <FileCode2 className="h-4 w-4 text-[#EA580C]" strokeWidth={1.75} aria-hidden />
+            <h2 className="text-sm font-semibold text-ink">第一步 · 粘贴群通知，生成本院标准</h2>
+            <div className="ml-auto flex flex-wrap gap-1.5">
+              {DEMO_NOTICES.map((notice) => (
+                <Button key={notice.id} size="sm" onClick={() => handleNotice(notice.text)}>
+                  {notice.buttonLabel}
+                </Button>
+              ))}
+            </div>
+          </div>
+
+          <label htmlFor="affairs-notice" className="mt-3 block text-2xs text-muted">
+            把辅导员群里的通知原文粘进来，系统会在本地把它翻译成一条条可勾选的检查要求
+          </label>
+          <textarea
+            id="affairs-notice"
+            value={noticeText}
+            onChange={(event) => handleNotice(event.target.value)}
+            placeholder="例如：电子版统一命名为 班级-学号-姓名-表名；出生年月统一用 2005年04月；申请理由不少于 200 字；表格严禁跨页。"
+            spellCheck={false}
+            className="thin-scroll mt-2 min-h-[150px] w-full resize-y rounded-2xl border border-line bg-canvas p-3 text-xs leading-relaxed text-ink placeholder:text-muted focus:border-accent focus:bg-surface"
+          />
+
+          {changes.length === 0 ? (
+            <p className="mt-3 text-2xs leading-relaxed text-muted">
+              {noticeText.trim() === ''
+                ? '粘贴通知或点右上角演示按钮，识别出的要求会实时出现在下方。'
+                : '没识别出可确定的格式要求，可换个说法试试（命名、日期、字数、跨页、学号位数、字体）。'}
+            </p>
+          ) : (
+            <ul className="mt-3 space-y-2">
+              {changes.map((change) => (
+                <li key={change.id} className="rounded-2xl border border-line bg-canvas px-3 py-2.5">
+                  <label className="flex cursor-pointer items-start gap-2.5">
+                    <input
+                      type="checkbox"
+                      checked={change.enabled}
+                      onChange={() => handleToggle(change.id)}
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-[#EA580C]"
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-medium text-ink">{change.label}</span>
+                      </span>
+                      <span className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-2xs">
+                        <span className="break-all text-muted">{change.beforeValue}</span>
+                        <span className="text-muted" aria-hidden>
+                          →
+                        </span>
+                        <span className="break-all font-medium text-pass">{change.afterValue}</span>
+                      </span>
+                      <span className="mt-1 block border-l-2 border-line pl-2 text-2xs leading-relaxed text-muted">
+                        命中原文：{change.matchedSnippet}
+                      </span>
+                    </span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <Button
+              variant="primary"
+              onClick={handleApply}
+              disabled={enabledCount === 0 || !compiledPack.pack}
+              icon={<Check className="h-4 w-4" strokeWidth={1.75} aria-hidden />}
+            >
+              写入本院标准（已选 {enabledCount} 条）
+            </Button>
+            <Button
+              onClick={onResetToPreset}
+              icon={<RotateCcw className="h-4 w-4" strokeWidth={1.75} aria-hidden />}
+            >
+              恢复预设默认
+            </Button>
+            {applyStatus && <span className="text-2xs text-pass">{applyStatus}</span>}
+            {compiledPack.error && (
+              <span role="alert" className="text-2xs text-error">
+                {compiledPack.error}
+              </span>
+            )}
+          </div>
+          {compiled.notes.length > 0 && (
+            <p className="mt-3 text-2xs leading-relaxed text-muted">
+              未映射片段：{compiled.notes.join('；')}
+            </p>
+          )}
+        </div>
+
+        <div className="card-surface flex flex-col p-5 lg:col-span-5">
+          <div className="flex items-center gap-2">
+            <Link2 className="h-4 w-4 text-[#EA580C]" strokeWidth={1.75} aria-hidden />
+            <h2 className="text-sm font-semibold text-ink">第二步 · 生成本院专属自查链接</h2>
+          </div>
+
+          <p className="mt-2 text-2xs leading-relaxed text-muted">
+            链接把「本院标准」直接编码在网址里，不需要服务器。学生打开就自动切到学生自查，并套用你的标准。
+          </p>
+
+          <dl className="mt-3 grid grid-cols-[76px_1fr] gap-x-3 gap-y-1.5 rounded-2xl border border-line bg-canvas px-3 py-3 text-2xs">
+            {summary.map((row) => (
+              <div key={row.label} className="contents">
+                <dt className="text-muted">{row.label}</dt>
+                <dd className="break-words text-ink">{row.value}</dd>
+              </div>
+            ))}
+          </dl>
+
+          <p className="mt-2 text-2xs text-muted">
+            相对「{basePreset?.scenario ?? basePresetId}」预设已定制 {overrideCount} 项
+            {basePreset && (
+              <button
+                type="button"
+                onClick={() => onPresetChange(basePreset.id)}
+                className="ml-1 font-medium text-accent underline-offset-2 hover:underline"
+              >
+                换一套预设打底
+              </button>
+            )}
+          </p>
+
+          <label htmlFor="affairs-college" className="mt-3 block text-2xs text-muted">
+            学院 / 学工办名称（可选，会显示在学生端顶部提示条）
+          </label>
+          <input
+            id="affairs-college"
+            type="text"
+            value={collegeLabel}
+            maxLength={40}
+            onChange={(event) => setCollegeLabel(event.target.value)}
+            placeholder="例如：机电学院学工办"
+            className="mt-1 w-full rounded-2xl border border-line bg-canvas px-3 py-2 text-xs text-ink placeholder:text-muted focus:border-accent focus:bg-surface"
+          />
+
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Button
+              variant="primary"
+              onClick={handleGenerateLink}
+              icon={<Link2 className="h-4 w-4" strokeWidth={1.75} aria-hidden />}
+            >
+              生成本院专属自查链接
+            </Button>
+            {shareUrl && (
+              <Button
+                onClick={() => void handleCopyLink()}
+                icon={<Copy className="h-4 w-4" strokeWidth={1.75} aria-hidden />}
+              >
+                复制链接
+              </Button>
+            )}
+          </div>
+
+          {shareUrl && (
+            <div className="mt-3">
+              <label htmlFor="affairs-share-url" className="block text-2xs text-muted">
+                专属链接（可发到班级群 / 公众号）
+              </label>
+              <input
+                id="affairs-share-url"
+                type="text"
+                readOnly
+                value={shareUrl}
+                onFocus={(event) => event.currentTarget.select()}
+                className="mt-1 w-full rounded-2xl border border-line bg-canvas px-3 py-2 font-mono text-2xs text-ink"
+              />
+              <a
+                href={shareUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-2 inline-block text-2xs font-medium text-accent underline-offset-2 hover:underline"
+              >
+                在新标签页验证学生端效果
+              </a>
+            </div>
+          )}
+
+          {shareStatus && <p className="mt-3 text-2xs text-muted">{shareStatus}</p>}
+        </div>
+      </section>
+
+      {/* ================= 模块 B ================= */}
+      <section aria-label="院级批量终审" className="card-surface mt-6 p-5">
+        <div className="flex flex-wrap items-center gap-2">
+          <Users className="h-4 w-4 text-[#EA580C]" strokeWidth={1.75} aria-hidden />
+          <h2 className="text-sm font-semibold text-ink">第三步 · 院级批量终审与导出审核台账</h2>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              onClick={() => inputRef.current?.click()}
+              icon={<Upload className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />}
+            >
+              选择材料 / .zip
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => void handleLoadDemo()}
+              disabled={loadingDemo || busy}
+              icon={
+                loadingDemo ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.75} aria-hidden />
+                ) : undefined
+              }
+            >
+              一键载入演示数据
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={handleExportCsv}
+              disabled={busy || items.length === 0}
+              icon={<FileSpreadsheet className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />}
+            >
+              导出审核台账 .csv
+            </Button>
+            {files.length > 0 && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setFiles([]);
+                  setExportStatus(null);
+                }}
+              >
+                清空
+              </Button>
+            )}
+          </div>
+          <input
+            ref={inputRef}
+            type="file"
+            accept=".docx,.doc,.zip"
+            multiple
+            className="hidden"
+            onChange={(event) => {
+              const picked = Array.from(event.target.files ?? []);
+              if (picked.length > 0) void handleFiles(picked);
+              event.target.value = '';
+            }}
+          />
+        </div>
+
+        <div
+          onDragOver={(event) => event.preventDefault()}
+          onDrop={(event) => {
+            event.preventDefault();
+            const dropped = Array.from(event.dataTransfer.files);
+            if (dropped.length > 0) void handleFiles(dropped);
+          }}
+          className="mt-3 rounded-2xl border border-dashed border-line bg-canvas px-4 py-6 text-center"
+        >
+          <p className="text-sm font-medium text-ink">
+            把全院材料或整个年级的 .zip 压缩包拖到这里
+          </p>
+          <p className="mt-1 text-2xs text-muted">
+            支持 .docx / .doc / .zip；混入的老版 .doc 会进入退回清单，不会被悄悄跳过
+          </p>
+        </div>
+
+        {uploadError && (
+          <p role="alert" className="mt-3 rounded-2xl border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">
+            {uploadError}
+          </p>
+        )}
+        {exportStatus && <p className="mt-3 text-2xs text-pass">{exportStatus}</p>}
+
+        {items.length > 0 && (
+          <>
+            <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="rounded-2xl border border-line bg-canvas px-4 py-3">
+                <span className="text-2xs text-muted">终审份数</span>
+                <p className="tabular mt-1 text-2xl font-semibold text-ink">{stats.total}</p>
+              </div>
+              <div className="rounded-2xl border border-line bg-canvas px-4 py-3">
+                <span className="text-2xs text-muted">一次通过</span>
+                <p className="tabular mt-1 text-2xl font-semibold text-pass">{stats.passed}</p>
+              </div>
+              <div className="rounded-2xl border border-line bg-canvas px-4 py-3">
+                <span className="text-2xs text-muted">需退回修改</span>
+                <p className="tabular mt-1 text-2xl font-semibold text-error">{stats.rejected}</p>
+              </div>
+              <div className="rounded-2xl border border-line bg-canvas px-4 py-3">
+                <span className="text-2xs text-muted">全院合规率</span>
+                <p className="tabular mt-1 text-2xl font-semibold text-ink">
+                  {stats.complianceRate}%
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-5">
+              <div className="flex items-center gap-2">
+                <BarChart3 className="h-4 w-4 text-[#EA580C]" strokeWidth={1.75} aria-hidden />
+                <h3 className="text-xs font-semibold text-ink">高频卡点分布</h3>
+                <span className="text-2xs text-muted">按出现次数排序</span>
+              </div>
+              {bars.length === 0 ? (
+                <p className="mt-2 text-2xs text-muted">本批材料没有报错项。</p>
+              ) : (
+                <ul className="mt-3 space-y-2">
+                  {bars.map((bar) => (
+                    <li key={bar.code} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
+                      <div className="min-w-0">
+                        <p className="truncate text-xs text-ink">{bar.headline}</p>
+                        <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-canvas">
+                          <div
+                            className="h-full rounded-full bg-[#EA580C]"
+                            style={{ width: `${Math.max(8, Math.round((bar.count / maxBar) * 100))}%` }}
+                          />
+                        </div>
+                      </div>
+                      <span className="tabular font-mono text-2xs text-muted">×{bar.count}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="mt-5">
+              <h3 className="text-xs font-semibold text-ink">终审明细</h3>
+              <ul className="mt-2 divide-y divide-line rounded-2xl border border-line">
+                {items.map((item) => {
+                  const result = item.result;
+                  const name =
+                    result?.fields.name?.value.trim() ||
+                    extractNameFromFileName(item.fileName) ||
+                    '（未填姓名）';
+                  return (
+                    <li
+                      key={item.id}
+                      className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5"
+                    >
+                      <span className="text-sm font-medium text-ink">{name}</span>
+                      <span className="truncate font-mono text-2xs text-muted">{item.fileName}</span>
+                      <span className="tabular ml-auto font-mono text-2xs text-ink">
+                        {result ? `${result.score} 分` : '—'}
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-2xs font-medium ${
+                          result?.passed
+                            ? 'bg-pass/10 text-[#047857]'
+                            : 'bg-error/10 text-[#C62828]'
+                        }`}
+                      >
+                        {result ? (result.passed ? '通过' : '需退回修改') : '无法解析'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onInspect({ fileName: item.fileName, bytes: item.bytes, origin: 'batch' })
+                        }
+                        className="rounded-full border border-line px-2.5 py-1 text-2xs font-medium text-ink transition-colors duration-150 hover:border-accent/40 hover:bg-accent/[0.04]"
+                      >
+                        查看
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          </>
+        )}
+
+        {busy && (
+          <p className="mt-4 flex items-center gap-2 text-2xs text-muted">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.75} aria-hidden />
+            正在本地终审 {files.length} 份材料…
+          </p>
+        )}
+
+        <p className="mt-4 text-2xs leading-relaxed text-muted">
+          导出的 .csv 带 UTF-8 BOM，微软 Excel / WPS 双击打开中文不乱码；列包含文件名、姓名、学号、班级、合规评分、审核结论、需修改项数与核心问题摘要。
+        </p>
+      </section>
+
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <Button
+          size="sm"
+          onClick={() => {
+            const json = JSON.stringify(pack, null, 2);
+            downloadBlob(new Blob([json], { type: 'application/json' }), `${pack.id}.rulepack.json`);
+          }}
+        >
+          导出本院标准 .json
+        </Button>
+        <span className="text-2xs text-muted">需要技术核验时，可在右上角「规则包」里展开原始 JSON。</span>
+      </div>
+    </div>
+  );
+}

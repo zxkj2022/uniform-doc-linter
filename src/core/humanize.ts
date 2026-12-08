@@ -1,0 +1,367 @@
+/**
+ * humanize.ts — 把引擎的技术语言翻译成大学生能一眼看懂的人话.
+ *
+ * 前台只呈现「哪一格 · 错在哪 · 怎么改」三件事；原始坐标（`Table 1 · R2C4`）
+ * 与错误码（`DATE_STYLE_MISMATCH`）折叠进「技术详情」，留给技术评委验货。
+ *
+ * 纯函数、零依赖：不改动任何诊断数据，只做展示层翻译。
+ */
+import { yearMonthExample } from './ruleEngine';
+import type { Diagnostic, RulePack } from '../types';
+
+/** 人话化之后的一条诊断：前台卡片直接消费这个结构。 */
+export interface HumanizedDiagnostic {
+  /** 定位词，如 `第 2 行 ·「民族」格`；文件级问题为 `整个文件`。 */
+  location: string;
+  /** 一句话人话标题，替代生硬的技术标题。 */
+  headline: string;
+  /** 通俗说明：到底错在哪。 */
+  explanation: string;
+  /** 明确怎么改。 */
+  howToFix: string;
+  /** 原始坐标 + 错误码，供「技术详情」展开。 */
+  tech: string;
+}
+
+const COORDINATE_CELL = /Table\s*(\d+)\s*·\s*R(\d+)C(\d+)/;
+const COORDINATE_TABLE = /^Table\s*(\d+)$/;
+
+/** 错误码 → 是否有专属人话映射（测试用它校验覆盖完整性）。 */
+export const HUMANIZED_CODES: readonly string[] = [
+  'FILE_NAME_INVALID',
+  'FILE_NAME_OK',
+  'FONT_NOT_ALLOWED',
+  'FONT_OK',
+  'PAGE_BREAK_IN_TABLE',
+  'MANUAL_BREAK_IN_TABLE',
+  'MANUAL_BREAK_IN_BODY',
+  'PAGINATION_OK',
+  'ROW_HEIGHT_CLIP_RISK',
+  'FIELD_NOT_FOUND',
+  'FIELD_REQUIRED',
+  'FIELD_OK',
+  'STUDENT_ID_INVALID',
+  'STUDENT_ID_LENGTH_OUTLIER',
+  'GENDER_INVALID',
+  'ETHNIC_MISSING_SUFFIX',
+  'ETHNIC_UNKNOWN',
+  'POLITICAL_ALIAS',
+  'POLITICAL_INVALID',
+  'DATE_STYLE_MISMATCH',
+  'DATE_IRREGULAR',
+  'DATE_UNPARSEABLE',
+  'DATE_OUT_OF_RANGE',
+  'ID_LENGTH',
+  'ID_FORMAT',
+  'ID_REGION',
+  'ID_DATE',
+  'ID_CHECKSUM',
+  'ID_INVALID',
+  'PHONE_INVALID',
+  'LONG_TEXT_TOO_SHORT',
+  'CROSS_GENDER_MISMATCH',
+  'CROSS_BIRTH_MISMATCH',
+  'CROSS_OK',
+  'LEGACY_DOC_FORMAT',
+  'FAKE_DOCX_FORMAT',
+  'INVALID_OOXML_ARCHIVE',
+];
+
+/**
+ * `Table 1 · R2C4` → `第 2 行 ·「民族」格`.
+ *
+ * 传入 `cellLabel` 时用字段名代替列号，学生不需要数第几列。
+ */
+export function humanizeCoordinate(coordinate: string, cellLabel?: string | null): string {
+  const cell = coordinate.match(COORDINATE_CELL);
+  if (cell) {
+    const row = Number.parseInt(cell[2], 10);
+    const col = Number.parseInt(cell[3], 10);
+    return cellLabel ? `第 ${row} 行 ·「${cellLabel}」格` : `第 ${row} 行 · 第 ${col} 列`;
+  }
+  const table = coordinate.match(COORDINATE_TABLE);
+  if (table) return `第 ${table[1]} 个表格`;
+  return '整个文件';
+}
+
+/** 交叉核验的标题形如 `性别 · 身份证交叉核验`，取前半段才是字段名。 */
+function cellLabelOf(diagnostic: Diagnostic): string | null {
+  if (!diagnostic.fieldKey) return null;
+  const head = diagnostic.title.split('·')[0]?.trim() ?? '';
+  return head === '' ? null : head;
+}
+
+function quoted(value: string): string {
+  return value.trim() === '' ? '（空）' : `「${value}」`;
+}
+
+/** 身份证类错误码共用的「怎么改」。 */
+const ID_HOW_TO_FIX = '回表里逐位核对身份证号；如果是复制粘贴带进了空格或换行，删掉即可';
+
+/**
+ * 把一条诊断翻译成人话。
+ *
+ * @param pack 当前规则包——日期写法示例等文案需要跟随规则实时变化。
+ */
+export function humanizeDiagnostic(diagnostic: Diagnostic, pack: RulePack): HumanizedDiagnostic {
+  const location = humanizeCoordinate(diagnostic.coordinate, cellLabelOf(diagnostic));
+  const tech = diagnostic.coordinate
+    ? `${diagnostic.coordinate} · ${diagnostic.code}`
+    : diagnostic.code;
+
+  const build = (
+    headline: string,
+    explanation: string,
+    howToFix: string,
+  ): HumanizedDiagnostic => ({ location, headline, explanation, howToFix, tech });
+
+  switch (diagnostic.code) {
+    /* ---------------- 文件层 ---------------- */
+    case 'FILE_NAME_INVALID': {
+      const rename = diagnostic.fix?.type === 'rename' ? diagnostic.fix.newFileName : null;
+      return build(
+        '文件名没按学院要求起',
+        `学院要求文件名长这样：${diagnostic.expected}；你现在交的是${quoted(diagnostic.originalValue)}`,
+        rename
+          ? `点一下「一键修复」，系统会按表里的学号姓名自动改成「${rename}」`
+          : `先把表里的学号、姓名补全，再把文件名改成 ${diagnostic.expected} 的样子`,
+      );
+    }
+
+    /* ---------------- 排版层 ---------------- */
+    case 'FONT_NOT_ALLOWED':
+      return build(
+        '用了学院没允许的字体',
+        `${quoted(diagnostic.originalValue)}不在允许清单里，换台电脑或打印时可能被悄悄换成别的字形`,
+        `回到 Word 里把这一处字体改成：${diagnostic.expected}`,
+      );
+
+    case 'PAGE_BREAK_IN_TABLE':
+      return build(
+        '表格被拆到两页了（串页）',
+        '这一格中间出现了分页，整张表被 Word 拆成两页，打印出来会断成两截',
+        '删掉表格里的手动分页符，或压缩表格前后的空行，让整张表回到同一页',
+      );
+
+    case 'MANUAL_BREAK_IN_TABLE':
+      return build(
+        '表格里被插了手动分页符',
+        '分页符直接插在表格中间，会把表格版式撕裂',
+        '在 Word 里打开「显示/隐藏编辑标记」，把表格里的「分页符」删掉',
+      );
+
+    case 'MANUAL_BREAK_IN_BODY':
+      return build(
+        '正文里有手动分页符',
+        '正文被强制分页，如果不是有意分页，会多出半页空白',
+        '确认是不是有意分页；不需要就删掉它',
+      );
+
+    case 'ROW_HEIGHT_CLIP_RISK':
+      return build(
+        '这格行高被锁死了',
+        '这格行高被锁死了，字可能被切掉半截，打印会缺字',
+        '在 Word 里选中这一行 → 表格属性 → 行 → 把「固定值」改成「最小值」',
+      );
+
+    /* ---------------- 字段层 ---------------- */
+    case 'FIELD_NOT_FOUND':
+      return build(
+        `表里找不到「${diagnostic.title}」这一栏`,
+        '你用的可能不是学院发的标准模板，或者这一栏的表头文字被改过',
+        `换用学院最新模板，或把表头文字改回「${diagnostic.title}」`,
+      );
+
+    case 'FIELD_REQUIRED':
+      return build(
+        `「${diagnostic.title}」还没填`,
+        '这一栏是必填的，空着交上去会被直接退回',
+        `在${location}里把「${diagnostic.title}」补上`,
+      );
+
+    case 'STUDENT_ID_INVALID':
+      return build(
+        '学号位数不对',
+        `学号应该是 ${diagnostic.expected}，你现在填的是${quoted(diagnostic.originalValue)}`,
+        '回表里核对学号，删掉多敲的数字或补齐漏掉的数字',
+      );
+
+    case 'STUDENT_ID_LENGTH_OUTLIER':
+      return build(
+        '学号位数和全班不一样',
+        '这个学号位数和班里大多数同学不一样，快核对一下是不是多敲/漏敲了数字',
+        '找学委核对花名册上的学号，确认是全班都这样写，还是你多敲/漏敲了',
+      );
+
+    case 'GENDER_INVALID':
+      return build(
+        '性别填的不是「男」或「女」',
+        `这一栏只允许填 男 / 女，你现在填的是${quoted(diagnostic.originalValue)}`,
+        '把它改成「男」或「女」',
+      );
+
+    case 'ETHNIC_MISSING_SUFFIX':
+      return build(
+        '民族少写了一个「族」字',
+        `你写的是${quoted(diagnostic.originalValue)}，学院要求写全称「${diagnostic.expected}」`,
+        '点一下「一键修复」自动补全，或手动改成全称',
+      );
+
+    case 'ETHNIC_UNKNOWN':
+      return build(
+        '民族不在 56 个民族名单里',
+        `${quoted(diagnostic.originalValue)}不是规范写法`,
+        '改成规范全称，例如 汉族、回族、维吾尔族',
+      );
+
+    case 'POLITICAL_ALIAS':
+      return build(
+        '政治面貌写的是简称',
+        `${quoted(diagnostic.originalValue)}是简称，学院要求写标准全称「${diagnostic.expected}」`,
+        '点一下「一键修复」自动换成全称',
+      );
+
+    case 'POLITICAL_INVALID':
+      return build(
+        '政治面貌不在允许范围内',
+        `${quoted(diagnostic.originalValue)}不是规范的政治面貌`,
+        `改成下列之一：${diagnostic.expected}`,
+      );
+
+    case 'DATE_STYLE_MISMATCH':
+      return build(
+        '日期写法和其他人不一样',
+        `格式和学院要求不统一（当前要求如 ${yearMonthExample(
+          pack.dates.targetFormat,
+        )}），点一键修复即可统一`,
+        `点一下「一键修复」，会统一成「${diagnostic.expected}」`,
+      );
+
+    case 'DATE_IRREGULAR':
+      return build(
+        '日期写得不规范',
+        `你写的是${quoted(diagnostic.originalValue)}，这一栏只要求写到年月，而且不能夹空格或用斜杠`,
+        `点一下「一键修复」，会改成「${diagnostic.expected}」`,
+      );
+
+    case 'DATE_UNPARSEABLE':
+      return build(
+        '这一格写的不是日期',
+        `${quoted(diagnostic.originalValue)}认不出是哪年哪月`,
+        `改成 ${diagnostic.expected}`,
+      );
+
+    case 'DATE_OUT_OF_RANGE':
+      return build(
+        '日期里的年份或月份不合法',
+        `${quoted(diagnostic.originalValue)}里的年份或月份超出了正常范围`,
+        `核对后改成 ${diagnostic.expected}`,
+      );
+
+    case 'ID_LENGTH':
+      return build(
+        '身份证号位数不对',
+        '身份证号应该是 18 位，你填的位数不对',
+        ID_HOW_TO_FIX,
+      );
+
+    case 'ID_FORMAT':
+      return build(
+        '身份证号里有不该出现的字符',
+        '身份证号前 17 位必须是数字，最后一位是数字或 X',
+        ID_HOW_TO_FIX,
+      );
+
+    case 'ID_REGION':
+      return build(
+        '身份证号开头的地区码不对',
+        '开头两位不属于真实的省级行政区',
+        ID_HOW_TO_FIX,
+      );
+
+    case 'ID_DATE':
+      return build(
+        '身份证号里的出生日期不存在',
+        '身份证号中间那段不是真实存在的日期',
+        ID_HOW_TO_FIX,
+      );
+
+    case 'ID_CHECKSUM':
+    case 'ID_INVALID':
+      return build(
+        '身份证号校验不通过',
+        '按国家标准算下来，最后一位校验码和前面 17 位对不上',
+        ID_HOW_TO_FIX,
+      );
+
+    case 'PHONE_INVALID':
+      return build(
+        '手机号格式不对',
+        `${quoted(diagnostic.originalValue)}不是 11 位手机号`,
+        `改成 ${diagnostic.expected}`,
+      );
+
+    case 'LONG_TEXT_TOO_SHORT':
+      return build(
+        `「${diagnostic.title}」字数不够`,
+        `学院要求「${diagnostic.title}」${diagnostic.expected}，你现在写得还不够长`,
+        '回到这一格把内容写足；别套模板，写自己的真实经历更容易过',
+      );
+
+    /* ---------------- 交叉核验 ---------------- */
+    case 'CROSS_GENDER_MISMATCH':
+      return build(
+        '性别和身份证号对不上',
+        `按身份证号推算，性别应该是「${diagnostic.expected}」，但表里写的是${quoted(
+          diagnostic.originalValue,
+        )}`,
+        '先确认身份证号有没有输错；都没错的话，把性别改成正确值',
+      );
+
+    case 'CROSS_BIRTH_MISMATCH':
+      return build(
+        '出生年月和身份证号对不上',
+        `按身份证号推算，出生年月应该是「${diagnostic.expected}」，但表里写的是${quoted(
+          diagnostic.originalValue,
+        )}`,
+        '先确认身份证号有没有输错；都没错的话，把出生年月改成正确值',
+      );
+
+    /* ---------------- 格式防呆 ---------------- */
+    case 'LEGACY_DOC_FORMAT':
+    case 'FAKE_DOCX_FORMAT':
+      return build(
+        '这个文件不是真正的 .docx',
+        '这是老版 .doc（或硬改后缀的伪 .docx），请在 WPS/Word 里点“另存为 .docx”再交',
+        '用 Word 或 WPS 打开 → 文件 → 另存为 → 选「Word 文档 (*.docx)」→ 重新上传',
+      );
+
+    case 'INVALID_OOXML_ARCHIVE':
+      return build(
+        '这个文件打不开',
+        '它既不是 .docx 也不是旧版 .doc，可能是下载中断或被别的软件改坏了',
+        '回原来那台电脑重新导出一次 .docx，再上传',
+      );
+
+    /* ---------------- 通过项 ---------------- */
+    case 'FILE_NAME_OK':
+    case 'FIELD_OK':
+    case 'FONT_OK':
+    case 'PAGINATION_OK':
+    case 'CROSS_OK':
+      return build('这一项没问题', diagnostic.message, '不用改');
+
+    default:
+      return build(
+        diagnostic.title,
+        diagnostic.message,
+        diagnostic.expected ? `规范要求：${diagnostic.expected}` : '请按学院要求修改',
+      );
+  }
+}
+
+/** 一句话汇总，供班级群清单与台账摘要使用。 */
+export function humanizeSummary(diagnostic: Diagnostic, pack: RulePack): string {
+  const human = humanizeDiagnostic(diagnostic, pack);
+  return `${human.headline}（${human.location}）`;
+}

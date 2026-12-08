@@ -1,14 +1,7 @@
 import { useRef, useState } from 'react';
-import {
-  FileCheck2,
-  FileCode2,
-  FileText,
-  FolderArchive,
-  Loader2,
-  ScanSearch,
-  Upload,
-} from 'lucide-react';
+import { FileCheck2, FileText, FolderArchive, Loader2, ScanSearch, Upload } from 'lucide-react';
 import { DEMO_SAMPLES } from '../core/demoGenerator';
+import { SCENARIO_MATRIX } from '../rules/presets';
 import type { WorkbenchMode } from './TopBar';
 import { Button } from './ui';
 
@@ -16,42 +9,76 @@ interface UploadPanelProps {
   mode: WorkbenchMode;
   busy: boolean;
   error: string | null;
+  activePresetId: string | null;
   onFiles: (files: File[]) => void;
   onLoadDemo: () => void;
   onLoadSample: (index: number) => void;
-  onOpenCompiler: () => void;
+  onPickPreset: (presetId: string) => void;
 }
+
+const STEPS = [
+  { n: '1', title: '选你要交的表', hint: '点下方卡片，自动切到对应检查标准' },
+  { n: '2', title: '拖进 Word 文件', hint: '支持 .docx，误传 .doc 会给出转换指引' },
+  { n: '3', title: '点一下自动修好下载', hint: '改完直接下载就能交' },
+];
 
 export function UploadPanel({
   mode,
   busy,
   error,
+  activePresetId,
   onFiles,
   onLoadDemo,
   onLoadSample,
-  onOpenCompiler,
+  onPickPreset,
 }: UploadPanelProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
+  const isBatch = mode === 'batch';
 
   // `.doc` is accepted on purpose so the magic-byte guard can explain it
   // instead of the browser silently filtering the file out.
-  const accept = mode === 'batch' ? '.docx,.doc,.zip' : '.docx,.doc';
-  const multiple = mode === 'batch';
+  const accept = isBatch ? '.docx,.doc,.zip' : '.docx,.doc';
 
   return (
-    <div className="mx-auto w-full max-w-[1120px] px-4 py-8 sm:px-6 sm:py-12">
-      <div className="grid gap-8 lg:grid-cols-12">
+    <div className="mx-auto w-full max-w-[1120px] px-4 py-8 sm:px-6 sm:py-10">
+      {!isBatch && (
+        <ol
+          aria-label="三步完成自查"
+          className="grid gap-2 sm:grid-cols-3"
+        >
+          {STEPS.map((step) => (
+            <li
+              key={step.n}
+              className="card-surface flex items-start gap-3 px-4 py-3"
+            >
+              <span className="tabular mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent font-mono text-xs font-semibold text-white">
+                {step.n}
+              </span>
+              <span className="min-w-0">
+                <span className="block text-sm font-semibold text-ink">{step.title}</span>
+                <span className="mt-0.5 block text-2xs leading-relaxed text-muted">
+                  {step.hint}
+                </span>
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
+
+      <div className="mt-6 grid gap-6 lg:grid-cols-12">
         <section className="lg:col-span-7">
-          <p className="font-mono text-2xs tracking-wide text-muted">
-            One Standard. Zero Rework. · 高校评优评先本地离线文档质检台
-          </p>
-          <h1 className="mt-2 text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
-            奖学金与评优申请表，一次填对、零返工
+          <span
+            className={`mb-3 block h-1.5 w-10 rounded-full ${isBatch ? 'bg-[#4F46E5]' : 'bg-[#2563EB]'}`}
+            aria-hidden
+          />
+          <h1 className="text-xl font-semibold tracking-tight text-ink sm:text-2xl">
+            {isBatch ? '把全班材料拖进来，秒出催改清单' : '把要交的 Word 表格拖进来体检'}
           </h1>
-          <p className="mt-3 max-w-xl text-sm leading-relaxed text-muted">
-            学生提交前 1 秒查出命名、串页与身份证逻辑矛盾并一键无损修复；班委拖入全班压缩包，自动生成退回修改清单与规范
-            ZIP。纯浏览器内存运行，文件不出本机。
+          <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted">
+            {isBatch
+              ? '支持多份 .docx / .doc 或整个 .zip 压缩包；假 .docx 与错学号会被立刻揪出来。'
+              : '哪一格写错了、为什么错、怎么改，全部用大白话标出来；点一下自动修好，下载就能交。'}
           </p>
 
           <div
@@ -66,8 +93,10 @@ export function UploadPanel({
               const files = Array.from(event.dataTransfer.files);
               if (files.length > 0) onFiles(files);
             }}
-            className={`mt-6 rounded border border-dashed transition-colors duration-150 ${
-              dragging ? 'border-accent bg-accent/5' : 'border-line bg-surface/60'
+            className={`mt-5 rounded-2xl border border-dashed transition-colors duration-150 ${
+              dragging
+                ? 'border-accent bg-accent/[0.06]'
+                : 'border-line bg-surface/70 hover:border-accent/40'
             }`}
           >
             <button
@@ -75,27 +104,27 @@ export function UploadPanel({
               onClick={() => inputRef.current?.click()}
               className="flex w-full flex-col items-center gap-2 px-6 py-10 text-center"
             >
-              {mode === 'batch' ? (
-                <FolderArchive className="h-6 w-6 text-ink" strokeWidth={1.5} aria-hidden />
+              {isBatch ? (
+                <FolderArchive className="h-6 w-6 text-[#4F46E5]" strokeWidth={1.5} aria-hidden />
               ) : (
-                <Upload className="h-6 w-6 text-ink" strokeWidth={1.5} aria-hidden />
+                <Upload className="h-6 w-6 text-accent" strokeWidth={1.5} aria-hidden />
               )}
-              <span className="text-sm font-medium text-ink">
-                {mode === 'batch'
+              <span className="text-sm font-semibold text-ink">
+                {isBatch
                   ? '拖入多份 .docx / .doc，或包含材料的 .zip 压缩包'
                   : '拖入 .docx 申请表，或点击选择文件'}
               </span>
-              <span className="font-mono text-2xs text-muted">
-                {mode === 'batch'
-                  ? '支持 Word / WPS 导出的 .docx 与 .zip 打包材料；混入的 .doc 会进入退回清单'
-                  : '支持 Word / WPS 导出的 .docx，单文件最大 20 MB；误传 .doc 会给出转换指引'}
+              <span className="text-2xs text-muted">
+                {isBatch
+                  ? '混入的旧版 .doc 会进入退回清单，不会被悄悄跳过'
+                  : '文件只在你自己的浏览器里处理，不会上传'}
               </span>
             </button>
             <input
               ref={inputRef}
               type="file"
               accept={accept}
-              multiple={multiple}
+              multiple={isBatch}
               className="hidden"
               onChange={(event) => {
                 const files = Array.from(event.target.files ?? []);
@@ -113,42 +142,75 @@ export function UploadPanel({
               icon={
                 busy ? (
                   <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.5} aria-hidden />
-                ) : mode === 'batch' ? (
+                ) : isBatch ? (
                   <ScanSearch className="h-4 w-4" strokeWidth={1.5} aria-hidden />
                 ) : (
                   <FileCheck2 className="h-4 w-4" strokeWidth={1.5} aria-hidden />
                 )
               }
             >
-              {mode === 'batch'
+              {isBatch
                 ? `一键载入全班 ${DEMO_SAMPLES.length} 份演示样表`
                 : '一键载入典型翻车样表'}
             </Button>
-            <Button
-              onClick={onOpenCompiler}
-              icon={<FileCode2 className="h-4 w-4" strokeWidth={1.5} aria-hidden />}
-            >
-              从群通知生成规则
-            </Button>
             <span className="text-2xs text-muted">
-              {mode === 'batch'
-                ? '无需准备本地文件，直接体验批量退回清单与 ZIP 导出'
-                : '无需准备本地文件，直接体验定位、修复与下载'}
+              {isBatch ? '不用准备文件，直接体验催改清单与 ZIP 导出' : '不用准备文件，直接体验定位、修复与下载'}
             </span>
           </div>
 
           {error && (
-            <p role="alert" className="mt-4 rounded border border-error/30 bg-error/5 px-3 py-2 text-sm text-error">
+            <p
+              role="alert"
+              className="mt-4 rounded-2xl border border-error/30 bg-error/5 px-3 py-2 text-sm text-error"
+            >
               {error}
             </p>
+          )}
+
+          {!isBatch && (
+            <div className="mt-7">
+              <h2 className="text-sm font-semibold text-ink">选你要交的表</h2>
+              <p className="mt-1 text-2xs text-muted">
+                点一下就切换检查标准，不需要找下拉菜单
+              </p>
+              <ul className="mt-3 grid gap-2.5 sm:grid-cols-2">
+                {SCENARIO_MATRIX.map((entry) => {
+                  const active = entry.presetId === activePresetId;
+                  return (
+                    <li key={entry.presetId}>
+                      <button
+                        type="button"
+                        onClick={() => onPickPreset(entry.presetId)}
+                        aria-pressed={active}
+                        className={`flex h-full w-full flex-col gap-1.5 rounded-2xl border px-3.5 py-3 text-left transition-colors duration-150 ${
+                          active
+                            ? 'border-accent bg-accent/[0.06] shadow-panel'
+                            : 'border-line bg-surface hover:border-accent/40'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <span className="text-xs font-semibold text-ink">{entry.title}</span>
+                          <span className="ml-auto rounded-full border border-line bg-canvas px-2 py-0.5 text-2xs text-muted">
+                            {entry.grade}
+                          </span>
+                        </span>
+                        <span className="text-2xs leading-relaxed text-muted">
+                          最易踩坑：{entry.pitfall}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
           )}
         </section>
 
         <aside className="lg:col-span-5">
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
-            内置演示样表 · {DEMO_SAMPLES.length} 份
+          <h2 className="text-sm font-semibold text-ink">
+            没有现成文件？用内置演示样表试试
           </h2>
-          <ul className="mt-3 divide-y divide-line border-y border-line">
+          <ul className="mt-3 space-y-2">
             {DEMO_SAMPLES.map((sample, index) => {
               const compliant = sample.issues.length === 0;
               return (
@@ -157,7 +219,7 @@ export function UploadPanel({
                     type="button"
                     onClick={() => onLoadSample(index)}
                     disabled={busy}
-                    className="flex w-full items-start gap-3 px-1 py-3 text-left transition-colors duration-150 hover:bg-surface disabled:cursor-not-allowed disabled:opacity-60"
+                    className="flex w-full items-start gap-3 rounded-2xl border border-line bg-surface px-3.5 py-3 text-left transition-colors duration-150 hover:border-accent/40 hover:bg-accent/[0.03] disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     <FileText
                       className={`mt-0.5 h-4 w-4 shrink-0 ${compliant ? 'text-pass' : 'text-warning'}`}
@@ -165,12 +227,12 @@ export function UploadPanel({
                       aria-hidden
                     />
                     <span className="min-w-0 flex-1">
-                      <span className="flex items-center gap-2">
+                      <span className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-medium text-ink">{sample.label}</span>
                         <span
-                          className={`rounded-sm border px-1 py-0.5 text-2xs ${
+                          className={`rounded-full border px-2 py-0.5 text-2xs ${
                             compliant
-                              ? 'border-pass/30 bg-pass/5 text-pass'
+                              ? 'border-pass/30 bg-pass/5 text-[#047857]'
                               : 'border-warning/30 bg-warning/5 text-warning'
                           }`}
                         >
@@ -179,9 +241,6 @@ export function UploadPanel({
                       </span>
                       <span className="mt-1 block truncate font-mono text-2xs text-muted">
                         {sample.fileName}
-                      </span>
-                      <span className="mt-1 block text-2xs leading-relaxed text-muted">
-                        {sample.summary}
                       </span>
                     </span>
                   </button>

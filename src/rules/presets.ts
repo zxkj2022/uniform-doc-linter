@@ -1,5 +1,5 @@
 /**
- * presets.ts — 内置场景预设规则包.
+ * presets.ts — 内置场景预设规则包（大一到大四 · 6 大高校高频表格）.
  *
  * Every preset is plain data validated by `validateRulePack`. Switching a preset
  * is a pure data swap: the same document is immediately re-judged by another
@@ -104,6 +104,14 @@ const IDENTITY_FIELDS: FieldRule[] = [
   },
 ];
 
+const CLASS_FIELD: FieldRule = {
+  key: 'className',
+  label: '班级',
+  aliases: ['班级', '专业班级', '所在班级', '行政班'],
+  required: true,
+  kind: 'text',
+};
+
 const CROSS_CHECKS: RulePack['crossChecks'] = [
   { id: 'id-gender', kind: 'idGender', from: 'idCard', to: 'gender', severity: 'error', enabled: true },
   {
@@ -115,6 +123,18 @@ const CROSS_CHECKS: RulePack['crossChecks'] = [
     enabled: true,
   },
 ];
+
+const STUDENT_ID_BOUNDS: RulePack['studentId'] = {
+  minDigits: 8,
+  maxDigits: 16,
+  patternDescription: '8–16 位纯数字',
+};
+
+const ID_CARD_BOUNDS: RulePack['idCard'] = {
+  provinceCodes: PROVINCE_CODES,
+  minYear: 1900,
+  maxYear: 2026,
+};
 
 /** 预设 1：国奖 / 国家助学金申请表 — the v1.1 tuned configuration, unchanged. */
 const scholarshipPreset: RulePack = scholarshipRulePack;
@@ -134,17 +154,9 @@ const meritPack: RulePack = withNamingTemplate(
       defaultFormName: '三好学生评优表',
     },
     dates: { targetFormat: 'YYYY.MM' },
-    studentId: {
-      minDigits: 8,
-      maxDigits: 16,
-      patternDescription: '8–16 位纯数字',
-    },
+    studentId: STUDENT_ID_BOUNDS,
     layout: { pageBreakSeverity: 'warning' },
-    idCard: {
-      provinceCodes: PROVINCE_CODES,
-      minYear: 1900,
-      maxYear: 2026,
-    },
+    idCard: ID_CARD_BOUNDS,
     ethnicGroups: ETHNIC_GROUPS,
     fields: [
       ...IDENTITY_FIELDS,
@@ -186,17 +198,9 @@ const partyPack: RulePack = withNamingTemplate(
       defaultFormName: '入党推优考察表',
     },
     dates: { targetFormat: 'YYYY年MM月' },
-    studentId: {
-      minDigits: 8,
-      maxDigits: 16,
-      patternDescription: '8–16 位纯数字',
-    },
+    studentId: STUDENT_ID_BOUNDS,
     layout: { pageBreakSeverity: 'error' },
-    idCard: {
-      provinceCodes: PROVINCE_CODES,
-      minYear: 1900,
-      maxYear: 2026,
-    },
+    idCard: ID_CARD_BOUNDS,
     ethnicGroups: ETHNIC_GROUPS,
     fields: [
       ...IDENTITY_FIELDS,
@@ -231,6 +235,185 @@ const partyPack: RulePack = withNamingTemplate(
   '-',
 );
 
+/** 预设 4：家庭经济困难认定表 — 资助认定高频表，空项与勾选项从严。 */
+const aidPack: RulePack = withNamingTemplate(
+  {
+    ...scholarshipRulePack,
+    id: 'cn-uni-aid-v1',
+    name: '高校家庭经济困难学生认定表规范',
+    version: '1.0.0',
+    description:
+      '适用于家庭经济困难认定与各类资助申请材料：命名固定为「学号-姓名-家庭经济困难认定表」，家庭人口与人均年收入不得空缺，资助申请理由不少于 100 字，认定类型等勾选项须填写。',
+    updatedAt: '2026-12-08',
+    fileName: {
+      ...scholarshipRulePack.fileName,
+      defaultFormName: '家庭经济困难认定表',
+    },
+    dates: { targetFormat: 'YYYY.MM' },
+    studentId: STUDENT_ID_BOUNDS,
+    layout: { pageBreakSeverity: 'warning' },
+    idCard: ID_CARD_BOUNDS,
+    ethnicGroups: ETHNIC_GROUPS,
+    fields: [
+      ...IDENTITY_FIELDS,
+      CLASS_FIELD,
+      {
+        key: 'familySize',
+        label: '家庭人口',
+        aliases: ['家庭人口', '家庭人口数', '家庭人数'],
+        required: true,
+        kind: 'text',
+      },
+      {
+        key: 'perCapitaIncome',
+        label: '人均年收入',
+        aliases: ['人均年收入', '家庭人均年收入', '人均收入'],
+        required: true,
+        kind: 'text',
+      },
+      {
+        key: 'hardshipType',
+        label: '认定类型',
+        aliases: ['认定类型', '困难类型', '家庭经济困难类型', '认定等级'],
+        required: true,
+        kind: 'text',
+      },
+      {
+        key: 'aidReason',
+        label: '资助申请理由',
+        aliases: ['资助申请理由', '申请理由', '家庭经济情况说明', '资助申请理由/家庭情况'],
+        required: true,
+        kind: 'longText',
+        minLength: 100,
+        minLengthSeverity: 'warning',
+      },
+    ],
+    crossChecks: CROSS_CHECKS,
+  },
+  ['studentId', 'name', 'docTitle'],
+  '-',
+);
+
+/** 预设 5：毕业生登记表 / 就业推荐表 / 制式简历表 — 档案装订场景。 */
+const graduatePack: RulePack = withNamingTemplate(
+  {
+    ...scholarshipRulePack,
+    id: 'cn-uni-graduate-v1',
+    name: '高校毕业生登记与就业推荐表规范',
+    version: '1.0.0',
+    description:
+      '适用于《毕业生登记表》《毕业生就业推荐表》及校发制式 Word《个人简历表》：生源地与专业须写全称，毕业时间与出生年月格式统一，严禁串页破坏档案装订，个人鉴定不少于 150 字。',
+    updatedAt: '2026-12-08',
+    fileName: {
+      ...scholarshipRulePack.fileName,
+      defaultFormName: '毕业生登记表',
+    },
+    dates: { targetFormat: 'YYYY年MM月' },
+    studentId: STUDENT_ID_BOUNDS,
+    layout: { pageBreakSeverity: 'error' },
+    idCard: ID_CARD_BOUNDS,
+    ethnicGroups: ETHNIC_GROUPS,
+    fields: [
+      ...IDENTITY_FIELDS,
+      CLASS_FIELD,
+      {
+        key: 'hometown',
+        label: '生源地',
+        aliases: ['生源地', '生源所在地', '籍贯', '生源地/籍贯'],
+        required: true,
+        kind: 'text',
+      },
+      {
+        key: 'major',
+        label: '专业',
+        aliases: ['专业', '专业名称', '专业全称', '所学专业'],
+        required: true,
+        kind: 'text',
+      },
+      {
+        key: 'graduationDate',
+        label: '毕业时间',
+        aliases: ['毕业时间', '毕业年月', '预计毕业时间'],
+        required: true,
+        kind: 'yearMonth',
+        autoFix: true,
+      },
+      {
+        key: 'selfEvaluation',
+        label: '个人鉴定',
+        aliases: ['个人鉴定', '自我评价', '个人鉴定/自我评价', '个人总结'],
+        required: true,
+        kind: 'longText',
+        minLength: 150,
+        minLengthSeverity: 'warning',
+      },
+    ],
+    crossChecks: CROSS_CHECKS,
+  },
+  ['studentId', 'name', 'docTitle'],
+  '-',
+);
+
+/** 预设 6：毕业实习鉴定表 / 大创项目申报书 — 实践环节材料。 */
+const internshipPack: RulePack = withNamingTemplate(
+  {
+    ...scholarshipRulePack,
+    id: 'cn-uni-internship-v1',
+    name: '高校毕业实习鉴定与大创申报表规范',
+    version: '1.0.0',
+    description:
+      '适用于《毕业实习鉴定表》与《大创项目申报书》：命名须带班级，实习单位 / 项目名称与指导教师不得空缺，实习总结或项目简介不少于 150 字，日期统一为 YYYY-MM。',
+    updatedAt: '2026-12-08',
+    fileName: {
+      ...scholarshipRulePack.fileName,
+      defaultFormName: '实习鉴定表',
+    },
+    dates: { targetFormat: 'YYYY-MM' },
+    studentId: STUDENT_ID_BOUNDS,
+    layout: { pageBreakSeverity: 'warning' },
+    idCard: ID_CARD_BOUNDS,
+    ethnicGroups: ETHNIC_GROUPS,
+    fields: [
+      ...IDENTITY_FIELDS,
+      CLASS_FIELD,
+      {
+        key: 'organization',
+        label: '实习单位',
+        aliases: ['实习单位', '实习单位名称', '项目名称', '实习单位/项目名称'],
+        required: true,
+        kind: 'text',
+      },
+      {
+        key: 'supervisor',
+        label: '指导教师',
+        aliases: ['指导教师', '指导老师', '校内指导教师'],
+        required: true,
+        kind: 'text',
+      },
+      {
+        key: 'internshipStart',
+        label: '实习开始时间',
+        aliases: ['实习开始时间', '实习起始时间', '项目起始时间'],
+        required: false,
+        kind: 'yearMonth',
+        autoFix: true,
+      },
+      {
+        key: 'summary',
+        label: '实习总结',
+        aliases: ['实习总结', '项目简介', '实习总结/项目简介', '实习内容'],
+        required: true,
+        kind: 'longText',
+        minLength: 150,
+        minLengthSeverity: 'warning',
+      },
+    ],
+    crossChecks: CROSS_CHECKS,
+  },
+  ['className', 'studentId', 'name', 'docTitle'],
+  '-',
+);
+
 export const SCENARIO_PRESETS: ScenarioPreset[] = [
   {
     id: scholarshipPreset.id,
@@ -250,6 +433,96 @@ export const SCENARIO_PRESETS: ScenarioPreset[] = [
     scenario: '入党积极分子 / 推优考察表',
     pack: partyPack,
   },
+  {
+    id: aidPack.id,
+    shortLabel: '困难认定',
+    scenario: '家庭经济困难认定表',
+    pack: aidPack,
+  },
+  {
+    id: graduatePack.id,
+    shortLabel: '毕业登记',
+    scenario: '毕业生登记与就业推荐表',
+    pack: graduatePack,
+  },
+  {
+    id: internshipPack.id,
+    shortLabel: '实习大创',
+    scenario: '毕业实习鉴定与大创申报表',
+    pack: internshipPack,
+  },
+];
+
+/* ------------------------------------------------------------------ */
+/* 场景矩阵（展示页第 3 屏 / 学生端空状态卡片）                        */
+/* ------------------------------------------------------------------ */
+
+export type MatrixTone = 'blue' | 'lemon' | 'indigo' | 'orange' | 'mint' | 'coral';
+
+export interface ScenarioMatrixEntry {
+  presetId: string;
+  /** 大一 / 大二 / 大三 / 大四。 */
+  grade: string;
+  /** 卡片标题（人话）。 */
+  title: string;
+  /** 一句话说明这表是干什么的。 */
+  tagline: string;
+  /** 最易踩坑点——卡片上的高亮标签。 */
+  pitfall: string;
+  /** 卡片色标。 */
+  tone: MatrixTone;
+}
+
+/** 按大一到大四排序的 6 大高频表格。 */
+export const SCENARIO_MATRIX: ScenarioMatrixEntry[] = [
+  {
+    presetId: aidPack.id,
+    grade: '大一',
+    title: '家庭经济困难认定表',
+    tagline: '入学第一件事，认定通过才能拿各类资助',
+    pitfall: '家庭人口、人均年收入空着直接被退回',
+    tone: 'mint',
+  },
+  {
+    presetId: scholarshipPreset.id,
+    grade: '大一 / 大二',
+    title: '奖助学金申请表',
+    tagline: '国奖、国励、助学金都用同一张表',
+    pitfall: '申请理由字数不够，评审直接刷掉',
+    tone: 'blue',
+  },
+  {
+    presetId: meritPack.id,
+    grade: '大二',
+    title: '评优评先申报表',
+    tagline: '三好学生、优秀团员、优秀学生干部',
+    pitfall: '命名漏了班级，班委没法归档',
+    tone: 'lemon',
+  },
+  {
+    presetId: partyPack.id,
+    grade: '大三',
+    title: '入党 / 推优考察表',
+    tagline: '党团材料，格式要求最严',
+    pitfall: '表格跨页被拆成两截，直接不合规',
+    tone: 'indigo',
+  },
+  {
+    presetId: internshipPack.id,
+    grade: '大三',
+    title: '毕业实习与大创申报表',
+    tagline: '实习鉴定表 + 大创项目申报书',
+    pitfall: '指导教师或实习单位漏填',
+    tone: 'orange',
+  },
+  {
+    presetId: graduatePack.id,
+    grade: '大四',
+    title: '毕业生登记与就业推荐表',
+    tagline: '进档案的表，错了改起来最麻烦',
+    pitfall: '生源地写简称、串页影响装订',
+    tone: 'coral',
+  },
 ];
 
 export const DEFAULT_PRESET_ID = scholarshipPreset.id;
@@ -264,4 +537,4 @@ export function getDefaultPreset(): ScenarioPreset {
   return preset;
 }
 
-export { scholarshipPreset, meritPack, partyPack };
+export { scholarshipPreset, meritPack, partyPack, aidPack, graduatePack, internshipPack };

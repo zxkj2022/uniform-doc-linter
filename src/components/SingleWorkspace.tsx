@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
-import { Check, Download, FilePlus2, Loader2, Wrench } from 'lucide-react';
+import { Check, Download, FilePlus2, Loader2, ShieldCheck, Wrench } from 'lucide-react';
 import { downloadBlob } from '../core/batch';
 import { numberIssues } from '../core/diagnostics';
 import { toDocxBlob } from '../core/docxEngine';
+import { humanizeCoordinate } from '../core/humanize';
 import { fixDocument } from '../core/pipeline';
 import { useInspection } from '../hooks/useInspection';
 import type { AppliedFix, Diagnostic, RulePack, SourceFile } from '../types';
@@ -37,6 +38,7 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
   const fixableCount = result?.autoFixableCount ?? 0;
   /** Discovery → fix → export is closed: hand the primary CTA to the download. */
   const fixCompleted = applied.length > 0 && fixableCount === 0;
+  const scanning = busy || fixing;
 
   const handleSelect = (diagnostic: Diagnostic): void => {
     setActiveId(diagnostic.id);
@@ -91,7 +93,10 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
   if (error) {
     return (
       <div className="mx-auto max-w-[720px] px-4 py-12 sm:px-6">
-        <p role="alert" className="rounded border border-error/30 bg-error/5 px-4 py-3 text-sm text-error">
+        <p
+          role="alert"
+          className="rounded-2xl border border-error/30 bg-error/5 px-4 py-3 text-sm text-error"
+        >
           {error}
         </p>
         <Button className="mt-4" onClick={() => onSourceChange(null)}>
@@ -103,14 +108,21 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-4 py-2.5 sm:px-6">
+      {/* 载入 / 修复时的克制轻扫描光效 */}
+      <div className="h-0.5 w-full overflow-hidden bg-transparent" aria-hidden>
+        {scanning && (
+          <div className="scan-sweep h-full w-1/3 rounded-full bg-gradient-to-r from-transparent via-accent to-transparent" />
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-surface/70 px-4 py-2.5 sm:px-6">
         <div className="min-w-0">
           <p className="truncate font-mono text-sm text-ink">{source.fileName}</p>
           <p className="truncate text-2xs text-muted">
             {source.origin === 'demo'
               ? `演示样表 · ${source.label ?? ''}`
               : source.origin === 'batch'
-                ? '来自班委批审列表'
+                ? '来自批量终审列表'
                 : '本地上传'}
           </p>
         </div>
@@ -122,11 +134,11 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
             disabled={fixing || busy || !result || fixableCount === 0}
             icon={
               fixing ? (
-                <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.5} aria-hidden />
+                <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} aria-hidden />
               ) : fixCompleted ? (
-                <Check className="h-4 w-4 text-pass" strokeWidth={1.5} aria-hidden />
+                <Check className="h-4 w-4 text-pass" strokeWidth={1.75} aria-hidden />
               ) : (
-                <Wrench className="h-4 w-4" strokeWidth={1.5} aria-hidden />
+                <Wrench className="h-4 w-4" strokeWidth={1.75} aria-hidden />
               )
             }
           >
@@ -142,14 +154,14 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
             variant={fixCompleted ? 'primary' : 'secondary'}
             onClick={() => void handleDownload()}
             disabled={fixing || busy || !result}
-            icon={<Download className="h-4 w-4" strokeWidth={1.5} aria-hidden />}
+            icon={<Download className="h-4 w-4" strokeWidth={1.75} aria-hidden />}
           >
             下载规范 .docx
           </Button>
           <Button
             variant="ghost"
             onClick={() => onSourceChange(null)}
-            icon={<FilePlus2 className="h-4 w-4" strokeWidth={1.5} aria-hidden />}
+            icon={<FilePlus2 className="h-4 w-4" strokeWidth={1.75} aria-hidden />}
           >
             更换文件
           </Button>
@@ -157,23 +169,33 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
       </div>
 
       {applied.length > 0 && (
-        <div className="border-b border-pass/30 bg-pass/5 px-4 py-3 sm:px-6">
-          <p className="text-sm font-semibold text-pass sm:text-base">
-            合规评分{' '}
-            <span className="tabular">
-              {scoreBefore ?? result?.score ?? 0} → {result?.score ?? 0} 分
-            </span>
-            <span className="text-ink"> · 已无损修复 {applied.length} 项</span>
-          </p>
+        <div className="border-b border-pass/30 bg-pass/[0.06] px-4 py-3 sm:px-6">
+          <div className="flex flex-wrap items-center gap-3">
+            <p className="score-pop text-sm font-semibold text-[#047857] sm:text-base">
+              合规评分{' '}
+              <span className="tabular">
+                {scoreBefore ?? result?.score ?? 0} → {result?.score ?? 0} 分
+              </span>
+              <span className="text-ink"> · 已无损修复 {applied.length} 项</span>
+            </p>
+            {result?.passed && (
+              <span className="badge-pop inline-flex items-center gap-1.5 rounded-full bg-pass px-3 py-1 text-2xs font-semibold text-white">
+                <ShieldCheck className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+                合规通关 · Word 打开零乱版
+              </span>
+            )}
+          </div>
           <ul className="mt-2 flex flex-wrap gap-1.5">
             {applied.map((item, index) => (
               <li
                 key={`${item.code}-${index}`}
-                className="inline-flex items-center gap-1.5 rounded-sm border border-line bg-canvas px-2 py-1 text-xs"
+                className="inline-flex flex-wrap items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-xs"
               >
                 <span className="text-muted">{item.title}</span>
                 {item.coordinate && (
-                  <span className="font-mono text-2xs text-muted">{item.coordinate}</span>
+                  <span className="text-2xs text-muted">
+                    {humanizeCoordinate(item.coordinate, item.title)}
+                  </span>
                 )}
                 <span className="font-mono text-ink">{item.before || '（空）'}</span>
                 <span className="text-muted">→</span>
@@ -185,8 +207,17 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
         </div>
       )}
 
+      {applied.length === 0 && result?.passed && !busy && (
+        <div className="border-b border-pass/25 bg-pass/[0.05] px-4 py-2.5 sm:px-6">
+          <p className="flex items-center gap-2 text-xs font-medium text-[#047857]">
+            <Check className="h-4 w-4" strokeWidth={2} aria-hidden />
+            这份表已经合规，可以直接下载提交。
+          </p>
+        </div>
+      )}
+
       {applied.length === 0 && status && (
-        <div className="border-b border-line bg-surface px-4 py-2 sm:px-6">
+        <div className="border-b border-line bg-canvas px-4 py-2 sm:px-6">
           <p className="font-mono text-2xs text-ink">{status}</p>
         </div>
       )}
@@ -201,7 +232,7 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
             { value: 'preview', label: '表格预览' },
             {
               value: 'diagnostics',
-              label: '诊断列表',
+              label: '问题清单',
               count: result ? result.errorCount + result.warningCount : undefined,
             },
           ]}
@@ -225,15 +256,15 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
             />
           ) : (
             <div className="flex h-full items-center justify-center text-sm text-muted">
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" strokeWidth={1.5} aria-hidden />
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" strokeWidth={1.75} aria-hidden />
               正在本地解析文档…
             </div>
           )}
         </section>
 
         <aside
-          aria-label="诊断列表"
-          className={`min-h-0 border-line lg:border-l ${
+          aria-label="问题清单"
+          className={`min-h-0 border-line bg-surface/60 lg:border-l ${
             mobileTab === 'diagnostics' ? 'block' : 'hidden'
           } lg:block`}
         >

@@ -125,7 +125,15 @@ export function BatchWorkspace({
 
   return (
     <div className="mx-auto flex h-full min-h-0 w-full max-w-[1440px] flex-col px-4 py-4 sm:px-6">
-      <section aria-label="全班质检大盘" className="border border-line bg-canvas">
+      <header className="mb-3 flex flex-wrap items-center gap-3">
+        <span className="h-1.5 w-10 rounded-full bg-[#4F46E5]" aria-hidden />
+        <h1 className="text-lg font-semibold tracking-tight text-ink sm:text-xl">班委批审</h1>
+        <span className="text-2xs text-muted">
+          拖进全班材料，秒揪假 .docx 与错学号，一键复制群催改清单
+        </span>
+      </header>
+
+      <section aria-label="全班质检大盘" className="card-surface overflow-hidden">
         <div className="grid grid-cols-2 gap-4 px-4 py-3 sm:grid-cols-4 lg:grid-cols-5">
           <div>
             <span className="text-2xs uppercase tracking-wide text-muted">总份数</span>
@@ -190,7 +198,7 @@ export function BatchWorkspace({
         </div>
       </section>
 
-      <section aria-label="班级群退回修改清单预览" className="mt-4 border border-line">
+      <section aria-label="班级群退回修改清单预览" className="card-surface mt-4 overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2">
           <button
             type="button"
@@ -222,7 +230,7 @@ export function BatchWorkspace({
           </Button>
         </div>
         {previewOpen && (
-          <div id="reject-preview-body" className="bg-surface/60 px-4 py-3">
+          <div id="reject-preview-body" className="bg-canvas/70 px-4 py-3">
             <pre className="thin-scroll max-h-[320px] overflow-auto whitespace-pre-wrap break-words font-sans text-xs leading-relaxed text-ink">
               {rejectMessage}
             </pre>
@@ -230,7 +238,10 @@ export function BatchWorkspace({
         )}
       </section>
 
-      <section aria-label="全班成员核验明细" className="mt-4 flex min-h-0 flex-1 flex-col border border-line">
+      <section
+        aria-label="全班成员核验明细"
+        className="card-surface mt-4 flex min-h-0 flex-1 flex-col overflow-hidden"
+      >
         <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-2">
           <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
             全班成员核验明细
@@ -249,7 +260,7 @@ export function BatchWorkspace({
           </div>
         </div>
 
-        <div className="hidden grid-cols-[minmax(0,1.6fr)_96px_96px_120px_140px] gap-2 border-b border-line bg-surface px-4 py-2 text-2xs uppercase tracking-wide text-muted sm:grid">
+        <div className="hidden grid-cols-[minmax(0,1.6fr)_96px_96px_120px_140px] gap-2 border-b border-line bg-canvas px-4 py-2 text-2xs uppercase tracking-wide text-muted sm:grid">
           <span>成员 / 文件</span>
           <span>Error</span>
           <span>Warning</span>

@@ -1,14 +1,37 @@
 import { useEffect, useRef, useState } from 'react';
-import { Download, FileCode2, RotateCcw, Upload, X } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Download,
+  FileCode2,
+  Plus,
+  RotateCcw,
+  Upload,
+  X,
+} from 'lucide-react';
 import { downloadBlob } from '../core/batch';
-import { describeTemplate, resolveNaming } from '../core/fileNaming';
+import {
+  buildFileNameExample,
+  FILE_NAME_SEPARATORS,
+  FILE_NAME_TOKENS,
+  resolveNaming,
+  TOKEN_FIELD_KEY,
+  TOKEN_LABEL,
+  withNamingTemplate,
+} from '../core/fileNaming';
 import {
   DATE_TARGET_FORMATS,
   parseRulePack,
+  validateRulePack,
   yearMonthExample,
 } from '../core/ruleEngine';
-import type { DateTargetFormat, FieldRule, RulePack, RuleSeverity } from '../types';
-import { Button, Segmented, SeverityChip } from './ui';
+import type {
+  DateTargetFormat,
+  FileNameSeparator,
+  FileNameToken,
+  RulePack,
+} from '../types';
+import { Button, Segmented } from './ui';
 
 interface RuleDrawerProps {
   open: boolean;
@@ -19,42 +42,44 @@ interface RuleDrawerProps {
   onOpenCompiler: () => void;
 }
 
-type View = 'visual' | 'json';
+type View = 'simple' | 'json';
 
-const SEVERITY_TEXT: Record<RuleSeverity, string> = {
-  error: 'Error',
-  warning: 'Warning',
-  pass: 'Pass',
-  off: '已关闭',
-};
-
-function fieldRuleSummary(field: FieldRule, pack: RulePack): string {
-  switch (field.kind) {
-    case 'gender':
-      return `取值：${(field.allowedValues ?? []).join(' / ')}`;
-    case 'political':
-      return `标准全称：${(field.allowedValues ?? []).join(' / ')}；简称映射 ${Object.keys(
-        field.aliasMap ?? {},
-      ).join('、')}`;
-    case 'ethnic':
-      return `须为 56 个民族全称，缺少“${field.requiredSuffix ?? '族'}”字可自动补全`;
-    case 'studentId':
-      return `须为 ${pack.studentId.patternDescription}，且与文件命名中的学号一致`;
-    case 'yearMonth':
-      return `统一规范为 ${pack.dates.targetFormat}（如 ${yearMonthExample(
-        pack.dates.targetFormat,
-      )}）；书写工整但风格不同记 Warning，多写日期或夹杂空格斜杠记 Error`;
-    case 'idCard':
-      return 'GB 11643-1999：长度 + 地区码 + 出生日期 + 第 18 位加权校验码';
-    case 'phone':
-      return '11 位手机号';
-    case 'longText':
-      return `不少于 ${field.minLength ?? 0} 字（不足为 ${
-        field.minLengthSeverity === 'error' ? 'Error' : 'Warning'
-      }）`;
-    default:
-      return '文本必填';
-  }
+/** 换算成「手机设置页」式的小白开关：默认值 + 一句人话说明。 */
+function Switch({
+  checked,
+  onChange,
+  label,
+  hint,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  label: string;
+  hint: string;
+}) {
+  return (
+    <div className="flex items-start gap-3 rounded-2xl border border-line bg-canvas px-3.5 py-3">
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-medium text-ink">{label}</p>
+        <p className="mt-0.5 text-2xs leading-relaxed text-muted">{hint}</p>
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-label={label}
+        onClick={() => onChange(!checked)}
+        className={`mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors duration-150 ${
+          checked ? 'bg-accent' : 'bg-line'
+        }`}
+      >
+        <span
+          className={`h-5 w-5 rounded-full bg-surface shadow-panel transition-transform duration-150 ${
+            checked ? 'translate-x-5' : 'translate-x-0'
+          }`}
+        />
+      </button>
+    </div>
+  );
 }
 
 export function RuleDrawer({
@@ -65,8 +90,9 @@ export function RuleDrawer({
   onReset,
   onOpenCompiler,
 }: RuleDrawerProps) {
-  const [view, setView] = useState<View>('visual');
+  const [view, setView] = useState<View>('simple');
   const [importError, setImportError] = useState<string | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
 
@@ -83,6 +109,24 @@ export function RuleDrawer({
   if (!open) return null;
 
   const json = JSON.stringify(pack, null, 2);
+  const naming = resolveNaming(pack);
+  const longTextFields = pack.fields.filter((field) => field.kind === 'longText');
+  const remainingTokens = FILE_NAME_TOKENS.filter((token) => !naming.tokens.includes(token));
+
+  /** 任何改动都先过一遍引擎的合法性校验，绝不把坏规则包放进工作台。 */
+  const commit = (next: RulePack): void => {
+    try {
+      const safe = validateRulePack(JSON.parse(JSON.stringify(next)) as unknown);
+      onPackChange(safe);
+      setEditError(null);
+    } catch (error) {
+      setEditError(error instanceof Error ? error.message : '这组设置不合法，已保留原设置');
+    }
+  };
+
+  const setTokens = (tokens: FileNameToken[], separator: FileNameSeparator): void => {
+    commit(withNamingTemplate(pack, tokens, separator));
+  };
 
   const handleExport = (): void => {
     downloadBlob(new Blob([json], { type: 'application/json' }), `${pack.id}.rulepack.json`);
@@ -100,287 +144,424 @@ export function RuleDrawer({
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
-      <div
-        className="fixed inset-0 bg-ink/20"
-        onClick={onClose}
-        aria-hidden
-      />
+      <div className="fixed inset-0 bg-ink/25" onClick={onClose} aria-hidden />
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="规则包检视"
-        className="relative z-10 flex h-dvh w-full max-w-[560px] flex-col border-l border-line bg-canvas shadow-drawer"
+        aria-label="本表检查标准"
+        className="relative z-10 flex h-dvh w-full max-w-[560px] flex-col border-l border-line bg-surface shadow-drawer"
       >
         <header className="flex items-start gap-3 border-b border-line px-4 py-3 sm:px-6">
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-ink">规则包</h2>
+            <h2 className="text-sm font-semibold text-ink">本表检查标准</h2>
             <p className="mt-0.5 truncate text-xs text-muted">{pack.name}</p>
-            <p className="mt-0.5 font-mono text-2xs text-muted">
-              {pack.id}@{pack.version} · 更新于 {pack.updatedAt}
-            </p>
           </div>
           <button
             ref={closeRef}
             type="button"
             onClick={onClose}
-            aria-label="关闭规则包抽屉"
-            className="ml-auto rounded border border-transparent p-1 text-muted transition-colors duration-150 hover:border-line hover:text-ink"
+            aria-label="关闭检查标准抽屉"
+            className="ml-auto rounded-full border border-transparent p-1 text-muted transition-colors duration-150 hover:border-line hover:text-ink"
           >
-            <X className="h-4 w-4" strokeWidth={1.5} aria-hidden />
+            <X className="h-4 w-4" strokeWidth={1.75} aria-hidden />
           </button>
         </header>
 
+        {/* 顶部 Tab：小白视图 / 高级 JSON 模式 */}
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2 sm:px-6">
-          <div className="inline-flex rounded border border-line bg-surface p-0.5">
-            {(['visual', 'json'] as View[]).map((item) => (
+          <div className="inline-flex rounded-full border border-line bg-canvas p-0.5">
+            {(['simple', 'json'] as View[]).map((item) => (
               <button
                 key={item}
                 type="button"
                 onClick={() => setView(item)}
-                className={`rounded-sm px-2.5 py-1 text-xs transition-colors duration-150 ${
-                  view === item ? 'bg-canvas text-ink shadow-panel ring-1 ring-line' : 'text-muted'
+                className={`rounded-full px-3 py-1 text-xs font-medium transition-colors duration-150 ${
+                  view === item ? 'bg-surface text-ink shadow-panel ring-1 ring-line' : 'text-muted'
                 }`}
               >
-                {item === 'visual' ? '可视化' : '原始 JSON'}
+                {item === 'simple' ? '本表检查项' : '高级 JSON 模式'}
               </button>
             ))}
           </div>
-          <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
-            <Button
-              size="sm"
-              variant="primary"
-              onClick={onOpenCompiler}
-              icon={<FileCode2 className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden />}
-            >
-              从群通知生成规则
-            </Button>
-            <Button
-              size="sm"
-              onClick={handleExport}
-              icon={<Download className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden />}
-            >
-              导出 .json
-            </Button>
-            <Button
-              size="sm"
-              onClick={() => fileRef.current?.click()}
-              icon={<Upload className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden />}
-            >
-              导入
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                onReset();
-                setImportError(null);
-              }}
-              icon={<RotateCcw className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden />}
-            >
-              恢复默认
-            </Button>
-          </div>
-          <input
-            ref={fileRef}
-            type="file"
-            accept=".json,application/json"
-            className="hidden"
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (file) void handleImport(file);
-              event.target.value = '';
-            }}
-          />
+          <Button
+            size="sm"
+            variant="primary"
+            className="sm:ml-auto"
+            onClick={onOpenCompiler}
+            icon={<FileCode2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />}
+          >
+            从群通知生成
+          </Button>
         </div>
 
-        {importError && (
+        {editError && (
           <p role="alert" className="border-b border-line bg-error/5 px-4 py-2 text-xs text-error sm:px-6">
-            {importError}
+            {editError}
           </p>
         )}
 
-        <div className="border-b border-line bg-surface/60 px-4 py-3 sm:px-6">
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <h3 className="text-xs font-semibold text-ink">日期规范格式</h3>
-            <span className="text-2xs text-muted">
-              切换后立即对已载入的文档重新校验，无需重新上传
-            </span>
-          </div>
-          <div className="mt-2">
-            <Segmented<DateTargetFormat>
-              size="sm"
-              ariaLabel="日期规范格式"
-              value={pack.dates.targetFormat}
-              onChange={(targetFormat) =>
-                onPackChange({ ...pack, dates: { ...pack.dates, targetFormat } })
-              }
-              options={DATE_TARGET_FORMATS.map((format) => ({
-                value: format,
-                label: `${format}（${yearMonthExample(format)}）`,
-              }))}
-            />
-          </div>
-        </div>
-
         <div className="thin-scroll min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
           {view === 'json' ? (
-            <pre className="overflow-x-auto rounded border border-line bg-surface p-3 font-mono text-2xs leading-relaxed text-ink">
-              {json}
-            </pre>
+            <div className="space-y-3">
+              <p className="text-2xs leading-relaxed text-muted">
+                原始 RulePack JSON：技术评委可在此验货，也支持导出成文件交给其他系统。
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  onClick={handleExport}
+                  icon={<Download className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />}
+                >
+                  导出 .json
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={() => fileRef.current?.click()}
+                  icon={<Upload className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />}
+                >
+                  导入 .json
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    onReset();
+                    setImportError(null);
+                  }}
+                  icon={<RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />}
+                >
+                  恢复默认
+                </Button>
+              </div>
+              <input
+                ref={fileRef}
+                type="file"
+                accept=".json,application/json"
+                className="hidden"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file) void handleImport(file);
+                  event.target.value = '';
+                }}
+              />
+              {importError && (
+                <p role="alert" className="rounded-2xl border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">
+                  {importError}
+                </p>
+              )}
+              <pre className="overflow-x-auto rounded-2xl border border-line bg-canvas p-3 font-mono text-2xs leading-relaxed text-ink">
+                {json}
+              </pre>
+            </div>
           ) : (
             <div className="space-y-6">
+              {/* 日期写法 */}
               <section>
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">
-                  文件层
-                </h3>
-                <dl className="mt-2 grid grid-cols-[72px_1fr] gap-x-3 gap-y-1.5 text-xs">
-                  <dt className="text-muted">命名规范</dt>
-                  <dd className="text-ink">
-                    {describeTemplate(resolveNaming(pack).tokens, resolveNaming(pack).separator)}
-                  </dd>
-                  <dt className="text-muted">模板字段</dt>
-                  <dd className="font-mono text-2xs text-ink">
-                    {resolveNaming(pack).tokens.join(' + ')} · 分隔符{' '}
-                    {resolveNaming(pack).separator}
-                  </dd>
-                  <dt className="text-muted">正则</dt>
-                  <dd className="break-all font-mono text-2xs text-ink">{pack.fileName.pattern}</dd>
-                  <dt className="text-muted">示例</dt>
-                  <dd className="break-all font-mono text-2xs text-ink">{pack.fileName.example}</dd>
-                  <dt className="text-muted">重命名</dt>
-                  <dd className="font-mono text-2xs text-ink">{pack.fileName.renameTemplate}</dd>
-                </dl>
-              </section>
-
-              <section>
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">
-                  排版层
-                </h3>
-                <div className="mt-2 space-y-2 text-xs">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-muted">字体白名单</span>
-                    {pack.fonts.whitelist.map((font) => (
-                      <span
-                        key={font}
-                        className="rounded-sm border border-line bg-surface px-1.5 py-0.5 font-mono text-2xs text-ink"
-                      >
-                        {font}
-                      </span>
-                    ))}
-                    <span className="ml-auto">
-                      <SeverityChip severity={pack.fonts.severity === 'off' ? 'pass' : pack.fonts.severity} />
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-[1fr_auto] gap-y-1">
-                    <span className="text-muted">跨页严格度（全局）</span>
-                    <span className="font-mono text-2xs text-ink">
-                      {pack.layout?.pageBreakSeverity === 'error' ? 'Error · 严禁跨页' : 'Warning'}
-                    </span>
-                    <span className="text-muted">表格内分页标记（疑似串页）</span>
-                    <span className="font-mono text-2xs text-ink">
-                      {SEVERITY_TEXT[pack.pagination.renderedPageBreakSeverity]}
-                    </span>
-                    <span className="text-muted">表格内手动分页符</span>
-                    <span className="font-mono text-2xs text-ink">
-                      {SEVERITY_TEXT[pack.pagination.manualBreakInTableSeverity]}
-                    </span>
-                    <span className="text-muted">正文手动分页符</span>
-                    <span className="font-mono text-2xs text-ink">
-                      {SEVERITY_TEXT[pack.pagination.manualBreakInBodySeverity]}
-                    </span>
-                  </div>
+                <h3 className="text-sm font-semibold text-ink">日期写法</h3>
+                <p className="mt-1 text-2xs leading-relaxed text-muted">
+                  表里所有「年月」都按这个写法统一；切换后立刻对已载入的文档重新检查。
+                </p>
+                <div className="mt-2">
+                  <Segmented<DateTargetFormat>
+                    size="sm"
+                    ariaLabel="日期写法"
+                    value={pack.dates.targetFormat}
+                    onChange={(targetFormat) =>
+                      commit({ ...pack, dates: { ...pack.dates, targetFormat } })
+                    }
+                    options={DATE_TARGET_FORMATS.map((format) => ({
+                      value: format,
+                      label: `${format}（${yearMonthExample(format)}）`,
+                    }))}
+                  />
                 </div>
               </section>
 
+              {/* 命名顺序 */}
               <section>
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">
-                  字段层 · {pack.fields.length} 项
-                </h3>
-                <ul className="mt-2 divide-y divide-line border-y border-line">
-                  {pack.fields.map((field) => (
-                    <li key={field.key} className="py-2">
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-medium text-ink">{field.label}</span>
-                        <span className="font-mono text-2xs text-muted">{field.key}</span>
-                        {field.required && (
-                          <span className="ml-auto rounded-sm border border-line px-1 py-0.5 text-2xs text-muted">
-                            必填
-                          </span>
-                        )}
-                      </div>
-                      <p className="mt-1 text-2xs leading-relaxed text-muted">
-                        {fieldRuleSummary(field, pack)}
-                      </p>
-                      <p className="mt-0.5 font-mono text-2xs text-muted">
-                        表头匹配：{field.aliases.join(' / ')}
-                      </p>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-
-              <section>
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">
-                  交叉核验
-                </h3>
-                <ul className="mt-2 space-y-1.5 text-xs">
-                  {pack.crossChecks.map((rule) => (
-                    <li key={rule.id} className="flex items-center gap-2">
-                      <span className="text-ink">
-                        {rule.kind === 'idGender'
-                          ? '身份证第 17 位奇偶 → 性别'
-                          : '身份证第 7–12 位 → 出生年月'}
-                      </span>
-                      <span className="ml-auto">
-                        {rule.enabled ? (
-                          <SeverityChip severity={rule.severity} />
-                        ) : (
-                          <span className="font-mono text-2xs text-muted">已关闭</span>
-                        )}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-
-              <section>
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">
-                  校验细节
-                </h3>
-                <dl className="mt-2 grid grid-cols-[72px_1fr] gap-x-3 gap-y-1.5 text-xs">
-                  <dt className="text-muted">手机号</dt>
-                  <dd className="font-mono text-2xs text-ink">{pack.phone.pattern}</dd>
-                  <dt className="text-muted">地区码</dt>
-                  <dd className="font-mono text-2xs text-ink">
-                    {pack.idCard.provinceCodes.length} 个省级前缀 · 出生年份{' '}
-                    {pack.idCard.minYear}–{pack.idCard.maxYear}
-                  </dd>
-                  <dt className="text-muted">评分</dt>
-                  <dd className="font-mono text-2xs text-ink">
-                    满分 {pack.scoring.base} · Error −{pack.scoring.errorPenalty} · Warning −
-                    {pack.scoring.warningPenalty}
-                  </dd>
-                </dl>
-              </section>
-
-              <section>
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">
-                  民族字典 · {pack.ethnicGroups.length} 个
-                </h3>
-                <div className="mt-2 flex flex-wrap gap-1">
-                  {pack.ethnicGroups.map((group) => (
-                    <span
-                      key={group}
-                      className="rounded-sm border border-line bg-surface px-1.5 py-0.5 text-2xs text-ink"
+                <h3 className="text-sm font-semibold text-ink">文件命名顺序</h3>
+                <p className="mt-1 text-2xs leading-relaxed text-muted">
+                  决定文件名由哪几段、按什么顺序拼起来。
+                </p>
+                <ul className="mt-2 space-y-1.5">
+                  {naming.tokens.map((token, index) => (
+                    <li
+                      key={token}
+                      className="flex items-center gap-2 rounded-2xl border border-line bg-canvas px-3 py-2"
                     >
-                      {group}
+                      <span className="tabular inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent/10 font-mono text-2xs font-semibold text-accent">
+                        {index + 1}
+                      </span>
+                      <span className="text-sm text-ink">{TOKEN_LABEL[token]}</span>
+                      <span className="ml-auto flex items-center gap-1">
+                        <button
+                          type="button"
+                          aria-label={`把「${TOKEN_LABEL[token]}」往前移`}
+                          disabled={index === 0}
+                          onClick={() => {
+                            const tokens = [...naming.tokens];
+                            [tokens[index - 1], tokens[index]] = [tokens[index], tokens[index - 1]];
+                            setTokens(tokens, naming.separator);
+                          }}
+                          className="rounded-full p-1 text-muted transition-colors duration-150 hover:bg-surface hover:text-ink disabled:opacity-40"
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`把「${TOKEN_LABEL[token]}」往后移`}
+                          disabled={index === naming.tokens.length - 1}
+                          onClick={() => {
+                            const tokens = [...naming.tokens];
+                            [tokens[index + 1], tokens[index]] = [tokens[index], tokens[index + 1]];
+                            setTokens(tokens, naming.separator);
+                          }}
+                          className="rounded-full p-1 text-muted transition-colors duration-150 hover:bg-surface hover:text-ink disabled:opacity-40"
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`从文件名里去掉「${TOKEN_LABEL[token]}」`}
+                          disabled={naming.tokens.length <= 1}
+                          onClick={() =>
+                            setTokens(
+                              naming.tokens.filter((item) => item !== token),
+                              naming.separator,
+                            )
+                          }
+                          className="rounded-full p-1 text-muted transition-colors duration-150 hover:bg-surface hover:text-ink disabled:opacity-40"
+                        >
+                          <X className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
+                        </button>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+
+                {remainingTokens.length > 0 && (
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    {remainingTokens.map((token) => (
+                      <button
+                        key={token}
+                        type="button"
+                        onClick={() => setTokens([...naming.tokens, token], naming.separator)}
+                        className="inline-flex items-center gap-1 rounded-full border border-dashed border-line px-2.5 py-1 text-2xs text-muted transition-colors duration-150 hover:border-accent/50 hover:text-ink"
+                      >
+                        <Plus className="h-3 w-3" strokeWidth={1.75} aria-hidden />
+                        加「{TOKEN_LABEL[token]}」
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <span className="text-2xs text-muted">连接符</span>
+                  <Segmented<FileNameSeparator>
+                    size="sm"
+                    ariaLabel="命名连接符"
+                    value={naming.separator}
+                    onChange={(separator) => setTokens(naming.tokens, separator)}
+                    options={FILE_NAME_SEPARATORS.map((separator) => ({
+                      value: separator,
+                      label: separator === '-' ? '短横线 -' : '下划线 _',
+                    }))}
+                  />
+                </div>
+
+                <p className="mt-2 rounded-2xl border border-line bg-canvas px-3 py-2 font-mono text-2xs break-all text-ink">
+                  示例：{buildFileNameExample(naming.tokens, naming.separator, pack.fileName.defaultFormName)}
+                </p>
+              </section>
+
+              {/* 字数要求 */}
+              <section>
+                <h3 className="text-sm font-semibold text-ink">字数要求</h3>
+                <p className="mt-1 text-2xs leading-relaxed text-muted">
+                  大段文字（申请理由、个人自传、实习总结等）写不够字数会提醒。
+                </p>
+                {longTextFields.length === 0 ? (
+                  <p className="mt-2 text-2xs text-muted">本表没有设字数要求的栏位。</p>
+                ) : (
+                  <ul className="mt-2 space-y-1.5">
+                    {longTextFields.map((field) => (
+                      <li
+                        key={field.key}
+                        className="flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-canvas px-3 py-2"
+                      >
+                        <label htmlFor={`min-${field.key}`} className="text-sm text-ink">
+                          {field.label}
+                        </label>
+                        <span className="text-2xs text-muted">不少于</span>
+                        <input
+                          id={`min-${field.key}`}
+                          type="number"
+                          min={0}
+                          max={5000}
+                          step={10}
+                          value={field.minLength ?? 0}
+                          onChange={(event) => {
+                            const raw = Number.parseInt(event.target.value, 10);
+                            const minLength = Number.isFinite(raw) ? Math.max(0, Math.min(5000, raw)) : 0;
+                            commit({
+                              ...pack,
+                              fields: pack.fields.map((item) =>
+                                item.key === field.key ? { ...item, minLength } : item,
+                              ),
+                            });
+                          }}
+                          className="tabular w-24 rounded-full border border-line bg-surface px-2.5 py-1 text-sm text-ink"
+                        />
+                        <span className="text-2xs text-muted">字</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+
+              {/* 跨页拦截 */}
+              <section>
+                <h3 className="text-sm font-semibold text-ink">跨页拦截</h3>
+                <div className="mt-2">
+                  <Switch
+                    checked={pack.layout.pageBreakSeverity === 'error'}
+                    onChange={(checked) =>
+                      commit({
+                        ...pack,
+                        layout: { ...pack.layout, pageBreakSeverity: checked ? 'error' : 'warning' },
+                      })
+                    }
+                    label="表格一旦被拆到两页就判为不合规"
+                    hint="档案装订、党团材料建议打开；普通申请表只提醒即可。"
+                  />
+                </div>
+              </section>
+
+              {/* 学号位数 */}
+              <section>
+                <h3 className="text-sm font-semibold text-ink">学号位数</h3>
+                <p className="mt-1 text-2xs leading-relaxed text-muted">
+                  当前要求：{pack.studentId.patternDescription}
+                </p>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <label htmlFor="sid-min" className="text-2xs text-muted">
+                    最少
+                  </label>
+                  <input
+                    id="sid-min"
+                    type="number"
+                    min={4}
+                    max={20}
+                    value={pack.studentId.minDigits}
+                    onChange={(event) => {
+                      const min = Number.parseInt(event.target.value, 10);
+                      if (!Number.isFinite(min)) return;
+                      commit({
+                        ...pack,
+                        studentId: {
+                          minDigits: min,
+                          maxDigits: Math.max(min, pack.studentId.maxDigits),
+                          patternDescription:
+                            min === Math.max(min, pack.studentId.maxDigits)
+                              ? `${min} 位纯数字`
+                              : `${min}–${Math.max(min, pack.studentId.maxDigits)} 位纯数字`,
+                        },
+                      });
+                    }}
+                    className="tabular w-20 rounded-full border border-line bg-surface px-2.5 py-1 text-sm text-ink"
+                  />
+                  <label htmlFor="sid-max" className="text-2xs text-muted">
+                    最多
+                  </label>
+                  <input
+                    id="sid-max"
+                    type="number"
+                    min={4}
+                    max={20}
+                    value={pack.studentId.maxDigits}
+                    onChange={(event) => {
+                      const max = Number.parseInt(event.target.value, 10);
+                      if (!Number.isFinite(max)) return;
+                      const min = Math.min(pack.studentId.minDigits, max);
+                      commit({
+                        ...pack,
+                        studentId: {
+                          minDigits: min,
+                          maxDigits: max,
+                          patternDescription:
+                            min === max ? `${min} 位纯数字` : `${min}–${max} 位纯数字`,
+                        },
+                      });
+                    }}
+                    className="tabular w-20 rounded-full border border-line bg-surface px-2.5 py-1 text-sm text-ink"
+                  />
+                  <span className="text-2xs text-muted">位数字</span>
+                </div>
+              </section>
+
+              {/* 字体 */}
+              <section>
+                <h3 className="text-sm font-semibold text-ink">允许的字体</h3>
+                <p className="mt-1 text-2xs leading-relaxed text-muted">
+                  用了清单以外的字体，换电脑或打印时可能被悄悄替换。
+                </p>
+                <div className="mt-2 flex flex-wrap gap-1">
+                  {pack.fonts.whitelist.map((font) => (
+                    <span
+                      key={font}
+                      className="rounded-full border border-line bg-canvas px-2 py-0.5 text-2xs text-ink"
+                    >
+                      {font}
                     </span>
                   ))}
                 </div>
+              </section>
+
+              {/* 检查项一览 */}
+              <section>
+                <h3 className="text-sm font-semibold text-ink">
+                  本表会检查的栏位 · {pack.fields.length} 项
+                </h3>
+                <ul className="mt-2 divide-y divide-line rounded-2xl border border-line">
+                  {pack.fields.map((field) => (
+                    <li key={field.key} className="flex items-center gap-2 px-3 py-2">
+                      <span className="text-sm text-ink">{field.label}</span>
+                      {field.required && (
+                        <span className="rounded-full border border-line bg-canvas px-2 py-0.5 text-2xs text-muted">
+                          必填
+                        </span>
+                      )}
+                      <span className="ml-auto truncate text-2xs text-muted">
+                        {naming.tokens.some((token) => TOKEN_FIELD_KEY[token] === field.key)
+                          ? '参与文件命名'
+                          : field.kind === 'longText'
+                            ? `不少于 ${field.minLength ?? 0} 字`
+                            : '格式校验'}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
               </section>
             </div>
           )}
         </div>
+
+        <footer className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-3 sm:px-6">
+          <Button
+            size="sm"
+            onClick={() => {
+              onReset();
+              setEditError(null);
+              setImportError(null);
+            }}
+            icon={<RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />}
+          >
+            恢复默认
+          </Button>
+          <span className="text-2xs text-muted">
+            改完立刻对已载入的文档生效，不用重新上传。
+          </span>
+        </footer>
       </div>
     </div>
   );
