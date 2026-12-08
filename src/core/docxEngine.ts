@@ -58,6 +58,8 @@ export const DOCUMENT_RELS_PART = 'word/_rels/document.xml.rels';
 const OLE2_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 /** Local file header of every ZIP archive — what a real `.docx` starts with. */
 const ZIP_MAGIC = [0x50, 0x4b];
+/** `%PDF-` — the only reliable marker of a real PDF document. */
+const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46];
 
 function startsWith(bytes: Uint8Array, magic: number[]): boolean {
   if (bytes.length < magic.length) return false;
@@ -76,14 +78,21 @@ const RESAVE_STEPS = [
   '保存后重新上传新的 .docx 文件',
 ];
 
+const PDF_STEPS = [
+  'PDF 终稿只做只读复核：真实页数、文件命名与文本层核心规则',
+  '如需一键无损修复，请回到 Word / WPS 导出源 .docx 文件后重新上传',
+  '源 .docx 修复后再导出 PDF 终稿，两份材料保持一致',
+];
+
 function guardResult(
   code: BinaryFormatCode,
   extension: string,
   magic: BinaryMagic,
   title: string,
   message: string,
+  steps: string[] = RESAVE_STEPS,
 ): BinaryFormatInspection {
-  return { code, ok: code === 'OK', extension, magic, title, message, steps: RESAVE_STEPS };
+  return { code, ok: code === 'OK', extension, magic, title, message, steps };
 }
 
 /**
@@ -91,6 +100,8 @@ function guardResult(
  *
  * A `.doc` renamed to `.docx` still starts with the OLE2 signature, so the
  * extension alone can never be trusted — this is the only reliable check.
+ * A real PDF is recognised by its `%PDF-` magic so the workbench can route it
+ * to the read-only reviewer instead of mislabelling it as a broken `.docx`.
  */
 export function inspectBinaryFormat(
   input: ArrayBuffer | Uint8Array,
@@ -98,6 +109,17 @@ export function inspectBinaryFormat(
 ): BinaryFormatInspection {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
   const extension = extensionOf(fileName);
+
+  if (extension === '.pdf' && startsWith(bytes, PDF_MAGIC)) {
+    return guardResult(
+      'PDF_FORMAT',
+      extension,
+      'pdf',
+      '这是 PDF 终稿（只读复核）',
+      '文件头为 %PDF-，属于 PDF 终稿。本工具可以对它做只读复核（真实页数 + 文本层规则），但无法无损写回。',
+      PDF_STEPS,
+    );
+  }
 
   if (startsWith(bytes, OLE2_MAGIC)) {
     return extension === '.docx'

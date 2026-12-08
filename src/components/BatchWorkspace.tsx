@@ -22,12 +22,20 @@ import {
 } from '../core/batch';
 import { DEMO_SAMPLES } from '../core/demoGenerator';
 import {
+  maskFileName,
+  maskName,
+  maskStudentId,
+  maskValidationResult,
+} from '../core/privacyMask';
+import {
   buildMissingReminder,
   buildRosterDiff,
   DEMO_ROSTER_TEXT,
   parseRosterText,
+  type RosterEntry,
 } from '../core/rosterDiff';
 import { useBatch } from '../hooks/useBatch';
+import { usePrivacyMask } from '../hooks/usePrivacyMask';
 import type { RulePack, SourceFile } from '../types';
 import { RosterExportPanel } from './RosterExportPanel';
 import { Button, Segmented, SeverityChip } from './ui';
@@ -68,6 +76,7 @@ export function BatchWorkspace({
   onReset,
 }: BatchWorkspaceProps) {
   const { items, busy } = useBatch(files, pack);
+  const { masked } = usePrivacyMask();
   const [filter, setFilter] = useState<Filter>('all');
   const [status, setStatus] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
@@ -78,9 +87,43 @@ export function BatchWorkspace({
   const [exportOpen, setExportOpen] = useState(false);
 
   const stats = useMemo(() => computeStats(items), [items]);
+
+  /**
+   * 展示层脱敏副本：仅用于预览与大盘；复制、修复、导出全部走真实 `items`，
+   * 所以一键无损写回与归档 ZIP 一份都不会被星号污染。
+   */
+  const displayItems = useMemo<BatchItem[]>(() => {
+    if (!masked) return items;
+    return items.map((item) => {
+      const realName =
+        item.result?.fields.name?.value?.trim() || extractNameFromFileName(item.fileName);
+      return {
+        ...item,
+        fileName: maskFileName(item.fileName, realName),
+        result: item.result ? maskValidationResult(item.result) : null,
+      };
+    });
+  }, [items, masked]);
+
   const rejectMessage = useMemo(() => buildRejectMessage(items), [items]);
+  const displayRejectMessage = useMemo(() => buildRejectMessage(displayItems), [displayItems]);
   const roster = useMemo(() => parseRosterText(rosterText), [rosterText]);
+  const displayRoster = useMemo<RosterEntry[]>(
+    () =>
+      masked
+        ? roster.map((entry) => ({
+            ...entry,
+            name: entry.name === '' ? '' : maskName(entry.name),
+            studentId: entry.studentId === '' ? '' : maskStudentId(entry.studentId),
+          }))
+        : roster,
+    [roster, masked],
+  );
   const rosterDiff = useMemo(() => buildRosterDiff(items, roster), [items, roster]);
+  const displayRosterDiff = useMemo(
+    () => buildRosterDiff(displayItems, displayRoster),
+    [displayItems, displayRoster],
+  );
   const reminder = useMemo(
     () =>
       buildMissingReminder(rosterDiff.missing, {
@@ -88,12 +131,19 @@ export function BatchWorkspace({
       }),
     [rosterDiff, pack],
   );
+  const displayReminder = useMemo(
+    () =>
+      buildMissingReminder(displayRosterDiff.missing, {
+        formName: pack.fileName.defaultFormName,
+      }),
+    [displayRosterDiff, pack],
+  );
   const visible = useMemo(
     () =>
       filter === 'all'
-        ? items
-        : items.filter((item) => !item.result || !item.result.passed),
-    [items, filter],
+        ? displayItems
+        : displayItems.filter((item) => !item.result || !item.result.passed),
+    [displayItems, filter],
   );
   const fixableCount = useMemo(
     () => items.filter((item) => (item.result?.autoFixableCount ?? 0) > 0).length,
@@ -137,7 +187,7 @@ export function BatchWorkspace({
   const handleBatchFix = async (): Promise<void> => {
     setWorking(true);
     try {
-      const { zipBytes, fixedItems, skipped } = await batchFixToZip(items);
+      const { zipBytes, fixedItems, skipped, skippedPdfCount } = await batchFixToZip(items);
       const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
       const zipName = `UniForm-班级材料-规范版-${stamp}.zip`;
       downloadBlob(new Blob([zipBytes as unknown as BlobPart], { type: 'application/zip' }), zipName);
@@ -149,13 +199,16 @@ export function BatchWorkspace({
           return fixed ? { name: fixed.fileName, bytes: fixed.bytes } : file;
         }),
       );
+      const pdfNote =
+        skippedPdfCount > 0 ? ` · 已跳过 ${skippedPdfCount} 份只读 PDF 文件` : '';
+      const otherSkipped = skipped.filter((entry) => entry.reason !== '只读 PDF 终稿');
       const skipNote =
-        skipped.length > 0
-          ? ` · 已跳过 ${skipped.length} 份不可写回文件（${skipped
+        otherSkipped.length > 0
+          ? ` · 已跳过 ${otherSkipped.length} 份不可写回文件（${otherSkipped
               .map((entry) => entry.fileName)
               .join('、')}）`
           : '';
-      setStatus(`已修复 ${fixedItems.length} 份并导出 ${zipName}${skipNote}`);
+      setStatus(`已修复 ${fixedItems.length} 份并导出 ${zipName}${pdfNote}${skipNote}`);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : '批量修复失败');
     } finally {
@@ -304,30 +357,30 @@ export function BatchWorkspace({
               <div className="rounded-2xl border border-line bg-canvas px-3 py-2.5">
                 <span className="text-2xs text-muted">已交且通过</span>
                 <p className="tabular mt-0.5 text-xl font-semibold text-pass">
-                  {rosterDiff.submittedPassed.length}
+                  {displayRosterDiff.submittedPassed.length}
                 </p>
               </div>
               <div className="rounded-2xl border border-line bg-canvas px-3 py-2.5">
                 <span className="text-2xs text-muted">已交需修改</span>
                 <p className="tabular mt-0.5 text-xl font-semibold text-warning">
-                  {rosterDiff.submittedNeedsFix.length}
+                  {displayRosterDiff.submittedNeedsFix.length}
                 </p>
               </div>
               <div className="rounded-2xl border border-line bg-canvas px-3 py-2.5">
                 <span className="text-2xs text-muted">未提交（缺交）</span>
                 <p className="tabular mt-0.5 text-xl font-semibold text-error">
-                  {rosterDiff.missing.length}
+                  {displayRosterDiff.missing.length}
                 </p>
               </div>
               <div className="rounded-2xl border border-line bg-canvas px-3 py-2.5">
                 <span className="text-2xs text-muted">疑似重复提交</span>
                 <p className="tabular mt-0.5 text-xl font-semibold text-error">
-                  {rosterDiff.duplicates.length}
+                  {displayRosterDiff.duplicates.length}
                 </p>
               </div>
             </div>
 
-            {rosterDiff.missing.length > 0 && (
+            {displayRosterDiff.missing.length > 0 && (
               <div className="mt-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="text-xs font-semibold text-ink">缺交名单</h3>
@@ -342,7 +395,7 @@ export function BatchWorkspace({
                   </Button>
                 </div>
                 <ul className="mt-2 flex flex-wrap gap-1.5">
-                  {rosterDiff.missing.map((entry) => (
+                  {displayRosterDiff.missing.map((entry) => (
                     <li
                       key={entry.studentId || entry.name}
                       className="rounded-full border border-error/30 bg-error/5 px-2.5 py-1 text-2xs text-error"
@@ -355,16 +408,16 @@ export function BatchWorkspace({
                   ))}
                 </ul>
                 <pre className="thin-scroll mt-2 max-h-[160px] overflow-auto whitespace-pre-wrap break-words rounded-2xl border border-line bg-canvas px-3 py-2 font-sans text-xs leading-relaxed text-ink">
-                  {reminder}
+                  {displayReminder}
                 </pre>
               </div>
             )}
 
-            {rosterDiff.duplicates.length > 0 && (
+            {displayRosterDiff.duplicates.length > 0 && (
               <div className="mt-3">
                 <h3 className="text-xs font-semibold text-ink">疑似重复提交</h3>
                 <ul className="mt-2 space-y-1.5">
-                  {rosterDiff.duplicates.map((group) => (
+                  {displayRosterDiff.duplicates.map((group) => (
                     <li
                       key={`${group.studentId}-${group.name}`}
                       className="rounded-2xl border border-warning/30 bg-warning/5 px-3 py-2 text-2xs"
@@ -428,7 +481,7 @@ export function BatchWorkspace({
         {previewOpen && (
           <div id="reject-preview-body" className="bg-canvas/70 px-4 py-3">
             <pre className="thin-scroll max-h-[320px] overflow-auto whitespace-pre-wrap break-words font-sans text-xs leading-relaxed text-ink">
-              {rejectMessage}
+              {displayRejectMessage}
             </pre>
           </div>
         )}
@@ -502,6 +555,18 @@ export function BatchWorkspace({
                           {item.formatIssue.code}
                         </span>
                         <span className="min-w-0 break-words">{item.formatIssue.title}</span>
+                      </p>
+                    )}
+                    {item.readOnly && (
+                      <p className="mt-1 flex flex-wrap items-center gap-1.5 text-2xs text-accent">
+                        <span className="rounded-sm border border-accent/30 bg-accent/5 px-1 py-0.5 font-mono">
+                          PDF 只读复核
+                        </span>
+                        {item.pdf && (
+                          <span className="font-mono text-muted">
+                            真实 {item.pdf.pageCount} 页
+                          </span>
+                        )}
                       </p>
                     )}
                   </div>

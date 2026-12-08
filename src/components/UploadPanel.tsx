@@ -16,6 +16,8 @@ interface UploadPanelProps {
   /** 载入 v1.4 隐形雷区样表。 */
   onLoadV14Sample: (index: number) => void;
   onPickPreset: (presetId: string) => void;
+  /** 打开「标准空表与避坑指南」。 */
+  onOpenTemplateHub: () => void;
 }
 
 const STEPS = [
@@ -34,6 +36,7 @@ export function UploadPanel({
   onLoadSample,
   onLoadV14Sample,
   onPickPreset,
+  onOpenTemplateHub,
 }: UploadPanelProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
@@ -41,7 +44,8 @@ export function UploadPanel({
 
   // `.doc` is accepted on purpose so the magic-byte guard can explain it
   // instead of the browser silently filtering the file out.
-  const accept = isBatch ? '.docx,.doc,.zip' : '.docx,.doc';
+  // `.pdf` 终稿同样接纳：走只读复核，不做无损写回。
+  const accept = isBatch ? '.docx,.doc,.pdf,.zip' : '.docx,.doc,.pdf';
 
   return (
     <div className="mx-auto w-full max-w-[1120px] px-4 py-8 sm:px-6 sm:py-10">
@@ -114,12 +118,12 @@ export function UploadPanel({
               )}
               <span className="text-sm font-semibold text-ink">
                 {isBatch
-                  ? '拖入多份 .docx / .doc，或包含材料的 .zip 压缩包'
-                  : '拖入 .docx 申请表，或点击选择文件'}
+                  ? '拖入多份 .docx / .doc / .pdf，或包含材料的 .zip 压缩包'
+                  : '拖入 .docx 申请表或 .pdf 终稿，或点击选择文件'}
               </span>
               <span className="text-2xs text-muted">
                 {isBatch
-                  ? '混入的旧版 .doc 会进入退回清单，不会被悄悄跳过'
+                  ? '混入的旧版 .doc 会进入退回清单；.pdf 终稿只做只读复核'
                   : '文件只在你自己的浏览器里处理，不会上传'}
               </span>
             </button>
@@ -168,6 +172,28 @@ export function UploadPanel({
             >
               {error}
             </p>
+          )}
+
+          {/* 空状态醒目入口：手里没带文件也能即刻受益 */}
+          {!isBatch && (
+            <button
+              type="button"
+              onClick={onOpenTemplateHub}
+              className="mt-5 flex w-full items-center gap-3 rounded-2xl border border-accent/30 bg-accent/[0.05] px-4 py-3.5 text-left transition-colors duration-150 hover:border-accent hover:bg-accent/[0.08]"
+            >
+              <FileText className="h-5 w-5 shrink-0 text-accent" strokeWidth={1.75} aria-hidden />
+              <span className="min-w-0">
+                <span className="block text-sm font-semibold text-ink">
+                  标准空表与避坑指南
+                </span>
+                <span className="mt-0.5 block text-2xs leading-relaxed text-muted">
+                  6 大场景标准 .docx 空表一键下载 · 5 个高频退回坑 · 2 套非套话写作骨架
+                </span>
+              </span>
+              <span className="ml-auto shrink-0 rounded-full bg-accent px-3 py-1 text-2xs font-semibold text-white">
+                打开
+              </span>
+            </button>
           )}
 
           {!isBatch && (

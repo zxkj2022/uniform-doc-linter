@@ -343,9 +343,10 @@ export type BinaryFormatCode =
   | 'OK'
   | 'LEGACY_DOC_FORMAT'
   | 'FAKE_DOCX_FORMAT'
-  | 'INVALID_OOXML_ARCHIVE';
+  | 'INVALID_OOXML_ARCHIVE'
+  | 'PDF_FORMAT';
 
-export type BinaryMagic = 'zip' | 'ole2' | 'unknown';
+export type BinaryMagic = 'zip' | 'ole2' | 'pdf' | 'unknown';
 
 export interface BinaryFormatInspection {
   code: BinaryFormatCode;

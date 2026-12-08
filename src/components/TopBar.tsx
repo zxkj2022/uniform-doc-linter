@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Grid3x3, Lock, SlidersHorizontal } from 'lucide-react';
+import { ChevronDown, Eye, EyeOff, Grid3x3, Lock, SlidersHorizontal } from 'lucide-react';
 import { SCENARIO_PRESETS } from '../rules/presets';
 
 export type WorkbenchMode = 'single' | 'batch';
@@ -54,6 +54,9 @@ interface TopBarProps {
   /** Id of the preset in effect, or `null` once rules were compiled by hand. */
   activePresetId: string | null;
   onPresetChange: (presetId: string) => void;
+  /** 全站「隐私打码演示模式」是否开启。 */
+  privacyMasked: boolean;
+  onTogglePrivacyMask: () => void;
 }
 
 export function TopBar({
@@ -64,6 +67,8 @@ export function TopBar({
   rulePackVersion,
   activePresetId,
   onPresetChange,
+  privacyMasked,
+  onTogglePrivacyMask,
 }: TopBarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -213,6 +218,29 @@ export function TopBar({
             <Lock className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
             不出本机
           </span>
+
+          <button
+            type="button"
+            onClick={onTogglePrivacyMask}
+            aria-pressed={privacyMasked}
+            title={
+              privacyMasked
+                ? '关闭隐私打码，恢复显示真实信息'
+                : '开启隐私打码：截图、录屏、汇报时自动隐藏姓名与号码'
+            }
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-xs font-medium transition-colors duration-150 ${
+              privacyMasked
+                ? 'border-accent bg-accent text-white shadow-panel'
+                : 'border-line bg-canvas text-ink hover:border-accent/40 hover:bg-accent/[0.04]'
+            }`}
+          >
+            {privacyMasked ? (
+              <EyeOff className="h-4 w-4" strokeWidth={1.75} aria-hidden />
+            ) : (
+              <Eye className="h-4 w-4" strokeWidth={1.75} aria-hidden />
+            )}
+            <span className="hidden sm:inline">{privacyMasked ? '打码中' : '隐私打码'}</span>
+          </button>
 
           <button
             type="button"

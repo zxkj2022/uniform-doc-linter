@@ -5,6 +5,8 @@
 import JSZip from 'jszip';
 import { BinaryFormatError, inspectBinaryFormat } from './docxEngine';
 import { fixDocument, inspectBytes } from './pipeline';
+import { inspectPdf, isPdfDocument } from './pdfInspector';
+import type { PdfInspection } from './pdfInspector';
 import type {
   AppliedFix,
   BinaryFormatInspection,
@@ -25,6 +27,10 @@ export interface BatchItem {
   /** Set when the magic-byte guard rejected the file before unzipping. */
   formatIssue: BinaryFormatInspection | null;
   fixed: { bytes: Uint8Array; fileName: string; applied: AppliedFix[] } | null;
+  /** PDF 终稿：只读复核，不参与无损写回与 ZIP 导出。 */
+  readOnly?: boolean;
+  /** PDF 复核结果（含真实页数与每页文本）。 */
+  pdf?: PdfInspection | null;
 }
 
 export interface BatchStats {
@@ -145,7 +151,24 @@ export async function inspectBatch(files: RawFile[], pack: RulePack): Promise<Ba
       error: null,
       formatIssue: null,
       fixed: null,
+      readOnly: false,
+      pdf: null,
     };
+
+    // PDF 终稿走只读复核：真实页数 + 文本层核心规则，照常打分进大盘。
+    if (isPdfDocument(file.bytes, file.name)) {
+      try {
+        const pdf = await inspectPdf(file.bytes, file.name, pack);
+        items.push({ ...base, readOnly: true, pdf, result: pdf.result });
+      } catch (error) {
+        items.push({
+          ...base,
+          readOnly: true,
+          error: error instanceof Error ? error.message : 'PDF 解析失败',
+        });
+      }
+      continue;
+    }
 
     // Never skip a legacy `.doc` or a renamed fake `.docx` — surface it as a
     // 0-score rejection so it reaches the class chat.
@@ -214,7 +237,7 @@ function formatFailureResult(
   };
 }
 
-/** Extract every `.docx` / `.doc` entry from an uploaded archive. */
+/** Extract every `.docx` / `.doc` / `.pdf` entry from an uploaded archive. */
 export async function expandZip(bytes: Uint8Array): Promise<RawFile[]> {
   const zip = await JSZip.loadAsync(bytes);
   const out: RawFile[] = [];
@@ -224,7 +247,8 @@ export async function expandZip(bytes: Uint8Array): Promise<RawFile[]> {
     if (entry.dir) continue;
     const lower = name.toLowerCase();
     // `.doc` is kept on purpose: it must reach the reject list, not vanish.
-    if (!lower.endsWith('.docx') && !lower.endsWith('.doc')) continue;
+    // `.pdf`终稿同样保留：它会进入只读复核与退回清单。
+    if (!lower.endsWith('.docx') && !lower.endsWith('.doc') && !lower.endsWith('.pdf')) continue;
     if (name.includes('__MACOSX') || name.split('/').pop()?.startsWith('~$')) continue;
     out.push({ name: name.split('/').pop() ?? name, bytes: await entry.async('uint8array') });
   }
@@ -318,6 +342,12 @@ export function describeIssue(diagnostic: Diagnostic): string {
       return '文件为仅修改了后缀的伪 .docx（底层仍是旧版 .doc），请用 Word/WPS「另存为 .docx」后重新提交';
     case 'INVALID_OOXML_ARCHIVE':
       return '文件不是合法的 .docx（缺少 ZIP 文件头，可能已损坏），请重新导出为 .docx 后提交';
+    case 'PDF_FORMAT':
+      return '文件是 PDF 终稿，本工具只能只读复核；如需无损修复请提交源 .docx';
+    case 'PDF_PAGE_OVERFLOW':
+      return `PDF 终稿真实页数超限（${diagnostic.originalValue}，应${diagnostic.expected}），打印会串页`;
+    case 'PDF_TEXT_TOO_SHORT':
+      return `PDF 正文约 ${diagnostic.originalValue}，${diagnostic.expected}`;
     case 'FILE_NAME_INVALID':
       return diagnostic.autoFixable && diagnostic.fix?.type === 'rename'
         ? `文件命名不符合「${diagnostic.expected}」规范（当前为“${diagnostic.originalValue}”，应改为“${diagnostic.fix.newFileName}”）`
@@ -386,6 +416,8 @@ export interface BatchFixOutcome {
   fixedItems: BatchItem[];
   /** Files that cannot be written back and were deliberately left out. */
   skipped: { fileName: string; reason: string }[];
+  /** 其中属于只读 PDF 终稿的份数。 */
+  skippedPdfCount: number;
 }
 
 /** Fix every file that has auto-fixable findings and pack the results. */
@@ -396,6 +428,10 @@ export async function batchFixToZip(items: BatchItem[]): Promise<BatchFixOutcome
   const skipped: { fileName: string; reason: string }[] = [];
 
   for (const item of items) {
+    if (item.readOnly) {
+      skipped.push({ fileName: item.fileName, reason: '只读 PDF 终稿' });
+      continue;
+    }
     if (item.formatIssue) {
       skipped.push({ fileName: item.fileName, reason: item.formatIssue.title });
       continue;
@@ -428,7 +464,12 @@ export async function batchFixToZip(items: BatchItem[]): Promise<BatchFixOutcome
     compression: 'DEFLATE',
     compressionOptions: { level: 6 },
   });
-  return { zipBytes, fixedItems, skipped };
+  return {
+    zipBytes,
+    fixedItems,
+    skipped,
+    skippedPdfCount: skipped.filter((entry) => entry.reason === '只读 PDF 终稿').length,
+  };
 }
 
 export function downloadBlob(blob: Blob, fileName: string): void {

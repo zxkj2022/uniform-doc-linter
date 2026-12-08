@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Download, EyeOff, FileSpreadsheet, Loader2, X } from 'lucide-react';
 import type { BatchItem } from '../core/batch';
+import { maskFreeText, maskName } from '../core/privacyMask';
 import {
   buildRosterHeader,
   buildRosterRows,
@@ -10,6 +11,7 @@ import {
   ROSTER_COLUMNS,
   type RosterColumnKey,
 } from '../core/rosterExport';
+import { usePrivacyMask } from '../hooks/usePrivacyMask';
 import type { RulePack } from '../types';
 import { Button } from './ui';
 
@@ -26,6 +28,7 @@ export function RosterExportPanel({ items, pack, onClose }: RosterExportPanelPro
   const [mask, setMask] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
+  const { masked: privacyMasked } = usePrivacyMask();
 
   const header = useMemo(() => buildRosterHeader(columns), [columns]);
   const rows = useMemo(
@@ -33,6 +36,27 @@ export function RosterExportPanel({ items, pack, onClose }: RosterExportPanelPro
     [items, columns, mask],
   );
   const preview = rows.slice(0, PREVIEW_ROWS);
+
+  /** 全站隐私打码开启时，只对预览做脱敏；导出仍走真实数据。 */
+  const realNames = useMemo(() => {
+    const set = new Set<string>();
+    for (const item of items) {
+      const name = item.result?.fields.name?.value?.trim();
+      if (name) set.add(name);
+    }
+    return [...set];
+  }, [items]);
+
+  const previewRows = useMemo(() => {
+    if (!privacyMasked) return preview;
+    return preview.map((row) =>
+      row.map((cell) => {
+        let out = maskFreeText(cell);
+        for (const name of realNames) out = out.split(name).join(maskName(name));
+        return out;
+      }),
+    );
+  }, [preview, privacyMasked, realNames]);
 
   const toggle = (key: RosterColumnKey): void => {
     setColumns((prev) =>
@@ -149,7 +173,7 @@ export function RosterExportPanel({ items, pack, onClose }: RosterExportPanelPro
                   </tr>
                 </thead>
                 <tbody>
-                  {preview.map((row, rowIndex) => (
+                  {previewRows.map((row, rowIndex) => (
                     <tr key={rowIndex} className="border-b border-line last:border-b-0">
                       {row.map((cell, cellIndex) => (
                         <td
@@ -162,7 +186,7 @@ export function RosterExportPanel({ items, pack, onClose }: RosterExportPanelPro
                       ))}
                     </tr>
                   ))}
-                  {preview.length === 0 && (
+                  {previewRows.length === 0 && (
                     <tr>
                       <td className="px-2 py-4 text-center text-muted" colSpan={header.length || 1}>
                         没有可导出的记录
