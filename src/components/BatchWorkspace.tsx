@@ -7,19 +7,23 @@ import {
   FileSpreadsheet,
   Loader2,
   RotateCcw,
+  ShieldAlert,
   UserSearch,
   Users,
 } from 'lucide-react';
 import {
+  auditBatchCrossFiles,
   batchFixToZip,
   buildRejectMessage,
   computeStats,
+  crossRiskMemberIds,
   downloadBlob,
   extractNameFromFileName,
   STUDENT_ID_OUTLIER_CODE,
   type BatchItem,
   type RawFile,
 } from '../core/batch';
+import { SENSITIVE_ID_LABEL } from '../core/crossFileAudit';
 import { DEMO_SAMPLES } from '../core/demoGenerator';
 import {
   maskFileName,
@@ -45,7 +49,16 @@ interface BatchWorkspaceProps {
   pack: RulePack;
   onFilesChange: (files: RawFile[]) => void;
   onInspect: (source: SourceFile) => void;
+  /** 进入「逐份键盘快审流」：带上整份名单与当前序号。 */
+  onStartReview?: (members: ReviewMember[], index: number) => void;
   onReset: () => void;
+}
+
+/** 连审流成员：文件 + 是否一次通过（用于「仅看未通过」过滤）。 */
+export interface ReviewMember {
+  fileName: string;
+  bytes: Uint8Array;
+  passed: boolean;
 }
 
 type Filter = 'all' | 'failed';
@@ -73,6 +86,7 @@ export function BatchWorkspace({
   pack,
   onFilesChange,
   onInspect,
+  onStartReview,
   onReset,
 }: BatchWorkspaceProps) {
   const { items, busy } = useBatch(files, pack);
@@ -105,8 +119,29 @@ export function BatchWorkspace({
     });
   }, [items, masked]);
 
-  const rejectMessage = useMemo(() => buildRejectMessage(items), [items]);
-  const displayRejectMessage = useMemo(() => buildRejectMessage(displayItems), [displayItems]);
+  /** 跨文件撞号 + 理由雷同风控（纯前端本地比对）。 */
+  const crossAudit = useMemo(() => auditBatchCrossFiles(items), [items]);
+  const crossRisk = useMemo(() => crossRiskMemberIds(crossAudit), [crossAudit]);
+  const displayCrossAudit = useMemo(() => auditBatchCrossFiles(displayItems), [displayItems]);
+  const reviewMembers = useMemo<ReviewMember[]>(
+    () =>
+      items.map((item) => ({
+        fileName: item.fileName,
+        bytes: item.bytes,
+        passed: item.result?.passed ?? false,
+      })),
+    [items],
+  );
+
+  const rejectMessage = useMemo(
+    () => buildRejectMessage(items, crossAudit),
+    [items, crossAudit],
+  );
+  const displayRejectMessage = useMemo(
+    () => buildRejectMessage(displayItems, displayCrossAudit),
+    [displayItems, displayCrossAudit],
+  );
+
   const roster = useMemo(() => parseRosterText(rosterText), [rosterText]);
   const displayRoster = useMemo<RosterEntry[]>(
     () =>
@@ -224,8 +259,18 @@ export function BatchWorkspace({
     });
   };
 
+  /** 进入连审流：保留当前过滤后的序号，键盘 ← / → 可直接切下一份。 */
+  const startReview = (item: BatchItem): void => {
+    if (!onStartReview) {
+      inspectItem(item);
+      return;
+    }
+    const index = reviewMembers.findIndex((member) => member.fileName === item.fileName);
+    onStartReview(reviewMembers, index === -1 ? 0 : index);
+  };
+
   return (
-    <div className="mx-auto flex h-full min-h-0 w-full max-w-[1440px] flex-col px-4 py-4 sm:px-6">
+    <div className="thin-scroll mx-auto flex h-full min-h-0 w-full max-w-[1440px] flex-col overflow-y-auto px-4 py-4 sm:px-6">
       <header className="mb-3 flex flex-wrap items-center gap-3">
         <span className="h-1.5 w-10 rounded-full bg-[#4F46E5]" aria-hidden />
         <h1 className="text-lg font-semibold tracking-tight text-ink sm:text-xl">班委批审</h1>
@@ -306,6 +351,51 @@ export function BatchWorkspace({
           {status && <span className="font-mono text-2xs text-muted">{status}</span>}
         </div>
       </section>
+
+      {/* ---------------- 跨文件风控警示区 ---------------- */}
+      {(displayCrossAudit.collisions.length > 0 || displayCrossAudit.plagiarism.length > 0) && (
+        <section aria-label="跨文件风险警示" className="card-surface mt-4 overflow-hidden">
+          <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2">
+            <ShieldAlert className="h-4 w-4 text-error" strokeWidth={1.5} aria-hidden />
+            <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
+              跨文件风险警示（撞号查重 · 理由雷同）
+            </h2>
+            <span className="ml-auto text-2xs text-muted">纯本地比对，不上传任何学生信息</span>
+          </div>
+          <div className="thin-scroll max-h-[220px] space-y-2 overflow-y-auto px-4 py-3">
+            {displayCrossAudit.collisions.map((collision) => (
+              <div
+                key={`${collision.kind}-${collision.value}`}
+                className="rounded-2xl border border-error/30 bg-error/5 px-3 py-2 text-2xs"
+              >
+                <p className="font-medium text-error">
+                  撞号预警 · {SENSITIVE_ID_LABEL[collision.kind]}完全相同（{collision.value}）
+                </p>
+                <ul className="mt-1 space-y-0.5">
+                  {collision.members.map((member) => (
+                    <li key={member.id} className="break-all font-mono text-muted">
+                      {member.name || '（未识别姓名）'} · {member.fileName}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+            {displayCrossAudit.plagiarism.map((pair) => (
+              <div
+                key={`${pair.a.id}-${pair.b.id}`}
+                className="rounded-2xl border border-warning/30 bg-warning/5 px-3 py-2 text-2xs"
+              >
+                <p className="font-medium text-warning">
+                  雷同预警 · 申请理由相似度 {Math.round(pair.similarity * 100)}%
+                </p>
+                <p className="mt-1 break-all font-mono text-muted">
+                  {pair.a.name || pair.a.fileName} ↔ {pair.b.name || pair.b.fileName}
+                </p>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       <section aria-label="花名册对账" className="card-surface mt-4 overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2">
@@ -489,7 +579,7 @@ export function BatchWorkspace({
 
       <section
         aria-label="全班成员核验明细"
-        className="card-surface mt-4 flex min-h-0 flex-1 flex-col overflow-hidden"
+        className="card-surface mt-4 flex min-h-[320px] flex-1 flex-col overflow-hidden"
       >
         <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-2">
           <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
@@ -549,6 +639,12 @@ export function BatchWorkspace({
                     {outlier && (
                       <p className="mt-1 text-2xs text-warning">{outlier.message}</p>
                     )}
+                    {crossRisk.collisions.has(item.id) && (
+                      <p className="mt-1 text-2xs text-error">跨文件撞号：与他人号码完全相同</p>
+                    )}
+                    {crossRisk.plagiarism.has(item.id) && (
+                      <p className="mt-1 text-2xs text-warning">申请理由与其他同学高度雷同</p>
+                    )}
                     {item.formatIssue && (
                       <p className="mt-1 flex flex-wrap items-center gap-1.5 text-2xs text-error">
                         <span className="rounded-sm border border-error/30 bg-error/5 px-1 py-0.5 font-mono">
@@ -598,11 +694,11 @@ export function BatchWorkspace({
                         )}
                         <button
                           type="button"
-                          onClick={() => inspectItem(item)}
+                          onClick={() => startReview(item)}
                           className="inline-flex items-center gap-1 rounded border border-line px-2 py-1 text-2xs font-medium text-ink transition-colors duration-150 hover:border-ink/30 hover:bg-surface"
                         >
                           <UserSearch className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden />
-                          查看
+                          {onStartReview ? '连审' : '查看'}
                         </button>
                       </div>
                     </>

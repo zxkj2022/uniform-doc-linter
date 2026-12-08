@@ -110,7 +110,7 @@ export const scholarshipRulePack: RulePack = {
     {
       key: 'studentId',
       label: '学号',
-      aliases: ['学号', '学生学号'],
+      aliases: ['学号', '学生学号', '学籍号'],
       required: true,
       kind: 'studentId',
     },
@@ -156,14 +156,14 @@ export const scholarshipRulePack: RulePack = {
     {
       key: 'idCard',
       label: '身份证号',
-      aliases: ['身份证号', '身份证号码', '居民身份证号'],
+      aliases: ['身份证号', '身份证号码', '居民身份证号', '身份证件号码'],
       required: true,
       kind: 'idCard',
     },
     {
       key: 'phone',
       label: '联系电话',
-      aliases: ['联系电话', '手机号码', '手机号'],
+      aliases: ['联系电话', '手机号码', '手机号', '移动电话', '联系方式'],
       required: true,
       kind: 'phone',
     },
@@ -184,7 +184,7 @@ export const scholarshipRulePack: RulePack = {
     {
       key: 'reason',
       label: '申请理由',
-      aliases: ['申请理由', '主要事迹', '申请理由/主要事迹'],
+      aliases: ['申请理由', '主要事迹', '申请理由/主要事迹', '个人实习小结', '个人总结'],
       required: true,
       kind: 'longText',
       minLength: 120,

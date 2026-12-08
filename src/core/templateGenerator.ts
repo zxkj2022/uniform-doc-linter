@@ -26,7 +26,10 @@ export type TemplateScenarioId =
   | 'merit'
   | 'party'
   | 'graduate'
-  | 'internship';
+  | 'internship'
+  | 'thesis'
+  | 'blind'
+  | 'academic';
 
 export interface BlankTemplateMeta {
   id: TemplateScenarioId;
@@ -131,12 +134,91 @@ export const BLANK_TEMPLATES: readonly BlankTemplateMeta[] = [
     ],
     footnote: '注：大创项目申报可复用本表结构，项目名称填在「实习单位」栏。',
   },
+  {
+    id: 'thesis',
+    presetId: 'cn-uni-thesis-v1',
+    scenario: '毕业论文（设计）全流程表',
+    formName: '毕业论文开题报告',
+    fileName: '标准空表-毕业论文全流程表.docx',
+    headerTitle: '××大学 2026 届本科毕业论文（设计）开题报告',
+    instructions: [
+      ...COMMON_INSTRUCTIONS,
+      '四、论文题目须与封面完全一致，研究内容不少于 150 字，开题、中期、答辩时间须依次推进。',
+    ],
+    footnote: '注：命名格式为「学号-姓名-毕业论文开题报告.docx」。',
+  },
+  {
+    id: 'blind',
+    presetId: 'cn-uni-blind-review-v1',
+    scenario: '盲审表强制脱敏专检',
+    formName: '毕业论文盲审表',
+    fileName: '标准空表-毕业论文盲审表.docx',
+    headerTitle: '××大学 2026 届本科毕业论文（设计）盲审表',
+    instructions: [
+      '一、本表为盲审材料，全文（含页眉页脚、批注与文档属性）不得出现本人姓名、学号、导师姓名与学院简称。',
+      '二、论文题目、学科专业与研究方向须与送审论文完全一致。',
+      '三、内容摘要不少于 150 字，不得出现致谢、作者简介等可识别信息。',
+    ],
+    footnote: '注：送审前请在本工具的盲审专检中填入敏感词并一键脱敏。',
+  },
+  {
+    id: 'academic',
+    presetId: 'cn-uni-academic-v1',
+    scenario: '教务与学籍异动申请表',
+    formName: '教务异动申请表',
+    fileName: '标准空表-教务与学籍异动申请表.docx',
+    headerTitle: '××大学 教务与学籍异动申请表',
+    instructions: [
+      ...COMMON_INSTRUCTIONS,
+      '四、课程代码与学分须与教务系统一致；任课教师、学院与教务处意见栏由老师填写，学生不得代填。',
+    ],
+    footnote: '注：附件证明材料须在「附件证明」栏如实勾选并随表提交。',
+  },
 ];
 
 export function getBlankTemplateMeta(id: TemplateScenarioId): BlankTemplateMeta {
   const meta = BLANK_TEMPLATES.find((item) => item.id === id);
   if (!meta) throw new Error(`未知场景空表：${id}`);
   return meta;
+}
+
+/* ------------------------------------------------------------------ */
+/* 轻量分组（首页与模板库按组筛选，避免 9 个场景挤成一排）             */
+/* ------------------------------------------------------------------ */
+
+export type ScenarioGroupId = 'merit-aid' | 'graduation' | 'academic';
+
+export interface ScenarioGroup {
+  id: ScenarioGroupId;
+  label: string;
+  scenarios: TemplateScenarioId[];
+}
+
+export const SCENARIO_GROUPS: readonly ScenarioGroup[] = [
+  {
+    id: 'merit-aid',
+    label: '评优资助',
+    scenarios: ['scholarship', 'aid', 'merit', 'party'],
+  },
+  {
+    id: 'graduation',
+    label: '毕业实践',
+    scenarios: ['graduate', 'internship', 'thesis'],
+  },
+  {
+    id: 'academic',
+    label: '学业深造',
+    scenarios: ['blind', 'academic'],
+  },
+];
+
+export function scenarioGroupOf(id: TemplateScenarioId): ScenarioGroupId {
+  return SCENARIO_GROUPS.find((group) => group.scenarios.includes(id))?.id ?? 'merit-aid';
+}
+
+export function scenarioGroupOfPreset(presetId: string): ScenarioGroupId {
+  const meta = BLANK_TEMPLATES.find((item) => item.presetId === presetId);
+  return meta ? scenarioGroupOf(meta.id) : 'merit-aid';
 }
 
 /* ------------------------------------------------------------------ */
@@ -387,7 +469,27 @@ function identityRows(): RowDef[] {
 }
 
 /** 意见 / 签字栏：签字行整行不参与内容扫描。 */
-function closingRows(): RowDef[] {
+function closingRows(id: TemplateScenarioId): RowDef[] {
+  if (id === 'blind') {
+    return [
+      longTextRow('评审专家意见', 1200),
+      {
+        cells: [L('评审专家签字'), V('', 3), L('评审日期'), V('', 4)],
+        minHeight: 520,
+      },
+    ];
+  }
+  if (id === 'academic') {
+    return [
+      longTextRow('任课教师意见', 900),
+      longTextRow('学院意见', 900),
+      longTextRow('教务处意见', 900),
+      {
+        cells: [L('申请人签字'), V('', 2), L('日期'), V('', 5)],
+        minHeight: 520,
+      },
+    ];
+  }
   return [
     longTextRow('辅导员意见', 1100),
     {
@@ -435,6 +537,10 @@ function scenarioRows(id: TemplateScenarioId): RowDef[] {
           cells: [L('毕业时间'), V('', 2), L('学位'), V('', 5)],
           minHeight: 520,
         },
+        {
+          cells: [L('学制'), V('', 2), L('入党时间'), V('', 5)],
+          minHeight: 520,
+        },
         longTextRow('个人鉴定', 1900),
       ];
     case 'internship':
@@ -447,15 +553,68 @@ function scenarioRows(id: TemplateScenarioId): RowDef[] {
           cells: [L('实习开始时间'), V('', 2), L('实习结束时间'), V('', 5)],
           minHeight: 520,
         },
+        {
+          cells: [L('实习起止日期'), V('', 8)],
+          minHeight: 520,
+        },
         longTextRow('实习总结', 1900),
+      ];
+    case 'thesis':
+      return [
+        {
+          cells: [L('论文题目'), V('', 8)],
+          minHeight: 560,
+        },
+        {
+          cells: [L('指导教师'), V('', 3), L('开题日期'), V('', 4)],
+          minHeight: 520,
+        },
+        {
+          cells: [L('中期日期'), V('', 3), L('答辩日期'), V('', 4)],
+          minHeight: 520,
+        },
+        longTextRow('研究内容', 2100),
+      ];
+    case 'blind':
+      return [
+        {
+          cells: [L('论文题目'), V('', 8)],
+          minHeight: 560,
+        },
+        {
+          cells: [L('学科专业'), V('', 4), L('研究方向'), V('', 3)],
+          minHeight: 520,
+        },
+        longTextRow('内容摘要', 2100),
+      ];
+    case 'academic':
+      return [
+        {
+          cells: [L('申请类型'), V('', 3), L('课程代码'), V('', 4)],
+          minHeight: 520,
+        },
+        {
+          cells: [L('学分'), V('', 2), L('附件证明'), V('', 5)],
+          minHeight: 520,
+        },
+        longTextRow('申请理由', 1700),
       ];
     default:
       return [];
   }
 }
 
+/** 盲审表不含任何身份信息行——这正是盲审的意义。 */
+function identityRowsFor(id: TemplateScenarioId): RowDef[] {
+  return id === 'blind' ? [] : identityRows();
+}
+
 function buildDocumentXml(meta: BlankTemplateMeta): string {
-  const rows = [...identityRows(), ...scenarioRows(meta.id), ...closingRows()].map(renderRow);
+  const rows = [
+    ...identityRowsFor(meta.id),
+    ...scenarioRows(meta.id),
+    ...closingRows(meta.id),
+  ].map(renderRow);
 
   const body = [
     paragraph(meta.headerTitle, {

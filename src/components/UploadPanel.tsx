@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { FileCheck2, FileText, FolderArchive, Loader2, ScanSearch, Upload } from 'lucide-react';
-import { DEMO_SAMPLES, V14_DEMO_SAMPLES } from '../core/demoGenerator';
+import { DEMO_SAMPLES, V14_DEMO_SAMPLES, V151_DEMO_SAMPLES } from '../core/demoGenerator';
 import { SCENARIO_MATRIX } from '../rules/presets';
 import type { WorkbenchMode } from './TopBar';
 import { Button } from './ui';
@@ -15,6 +15,8 @@ interface UploadPanelProps {
   onLoadSample: (index: number) => void;
   /** 载入 v1.4 隐形雷区样表。 */
   onLoadV14Sample: (index: number) => void;
+  /** 载入 v1.5.1 综合深度雷区 / 盲审泄密样表。 */
+  onLoadV151Sample: (index: number) => void;
   onPickPreset: (presetId: string) => void;
   /** 打开「标准空表与避坑指南」。 */
   onOpenTemplateHub: () => void;
@@ -35,6 +37,7 @@ export function UploadPanel({
   onLoadDemo,
   onLoadSample,
   onLoadV14Sample,
+  onLoadV151Sample,
   onPickPreset,
   onOpenTemplateHub,
 }: UploadPanelProps) {
@@ -304,6 +307,43 @@ export function UploadPanel({
                         <span className="flex flex-wrap items-center gap-2">
                           <span className="text-sm font-medium text-ink">{sample.label}</span>
                           <span className="rounded-full border border-warning/30 bg-warning/5 px-2 py-0.5 text-2xs text-warning">
+                            {sample.issues.length} 类问题
+                          </span>
+                        </span>
+                        <span className="mt-1 block truncate font-mono text-2xs text-muted">
+                          {sample.fileName}
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {!isBatch && V151_DEMO_SAMPLES.length > 0 && (
+            <div className="mt-6">
+              <h2 className="text-sm font-semibold text-ink">
+                v1.5.1 深度样表（净表黑科技 / 盲审脱敏）
+              </h2>
+              <ul className="mt-3 space-y-2">
+                {V151_DEMO_SAMPLES.map((sample, index) => (
+                  <li key={sample.id}>
+                    <button
+                      type="button"
+                      onClick={() => onLoadV151Sample(index)}
+                      disabled={busy}
+                      className="flex w-full items-start gap-3 rounded-2xl border border-line bg-surface px-3.5 py-3 text-left transition-colors duration-150 hover:border-accent/40 hover:bg-accent/[0.03] disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      <FileText
+                        className="mt-0.5 h-4 w-4 shrink-0 text-error"
+                        strokeWidth={1.5}
+                        aria-hidden
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-medium text-ink">{sample.label}</span>
+                          <span className="rounded-full border border-error/30 bg-error/5 px-2 py-0.5 text-2xs text-error">
                             {sample.issues.length} 类问题
                           </span>
                         </span>

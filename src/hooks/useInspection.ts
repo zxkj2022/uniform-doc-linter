@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { BinaryFormatError } from '../core/docxEngine';
-import { inspectBytes } from '../core/pipeline';
+import { inspectBytesDeep } from '../core/pipeline';
 import type {
   BinaryFormatInspection,
   ParsedDocx,
@@ -18,8 +18,15 @@ export interface InspectionState {
   formatIssue: BinaryFormatInspection | null;
 }
 
-/** Parse + validate a source file; re-runs whenever the file or rule pack changes. */
-export function useInspection(source: SourceFile | null, pack: RulePack): InspectionState {
+/**
+ * Parse + deep-validate a source file; re-runs whenever the file, the rule pack
+ * or the blind-review keyword list changes.
+ */
+export function useInspection(
+  source: SourceFile | null,
+  pack: RulePack,
+  blindTerms: readonly string[] = [],
+): InspectionState {
   const [state, setState] = useState<InspectionState>({
     parsed: null,
     result: null,
@@ -27,6 +34,8 @@ export function useInspection(source: SourceFile | null, pack: RulePack): Inspec
     error: null,
     formatIssue: null,
   });
+
+  const termsKey = blindTerms.join('|');
 
   useEffect(() => {
     if (!source) {
@@ -37,7 +46,7 @@ export function useInspection(source: SourceFile | null, pack: RulePack): Inspec
     let cancelled = false;
     setState((prev) => ({ ...prev, busy: true, error: null, formatIssue: null }));
 
-    inspectBytes(source.bytes, source.fileName, pack)
+    inspectBytesDeep(source.bytes, source.fileName, pack, { blindTerms })
       .then(({ parsed, result }) => {
         if (cancelled) return;
         setState({ parsed, result, busy: false, error: null, formatIssue: null });
@@ -66,7 +75,8 @@ export function useInspection(source: SourceFile | null, pack: RulePack): Inspec
     return () => {
       cancelled = true;
     };
-  }, [source, pack]);
+    // termsKey 让敏感词列表变化时重跑盲审扫描，而不重建解析副作用。
+  }, [source, pack, termsKey]);
 
   return state;
 }

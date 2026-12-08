@@ -1,17 +1,29 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
+  ArrowRight,
   Check,
   ChevronDown,
   Download,
   FilePlus2,
   Loader2,
+  Redo2,
   ShieldCheck,
+  Trash2,
+  Undo2,
   Wrench,
 } from 'lucide-react';
 import { downloadBlob } from '../core/batch';
 import { numberIssues } from '../core/diagnostics';
-import { applyCellEditsLosslessDetailed, toDocxBlob } from '../core/docxEngine';
+import { applyCellEditsLosslessDetailed, applyDocxOperations, toDocxBlob } from '../core/docxEngine';
+import {
+  formatDraftTime,
+  getDraftStore,
+  type DraftSnapshot,
+} from '../core/draftStorage';
+import { DocumentHistory } from '../core/history';
 import { humanizeCoordinate } from '../core/humanize';
+import { embedPhotoLossless, renderIdPhotoPng } from '../core/photoEmbedder';
 import { fixDocument } from '../core/pipeline';
 import { maskFreeText, maskName, maskValidationResult } from '../core/privacyMask';
 import { useInspection } from '../hooks/useInspection';
@@ -20,6 +32,7 @@ import type {
   AppliedFix,
   CellEditPatch,
   Diagnostic,
+  DocxOperation,
   EditDiffEntry,
   RulePack,
   SourceFile,
@@ -29,10 +42,23 @@ import { FormatGuardCard } from './FormatGuardCard';
 import { TablePreview } from './TablePreview';
 import { Button, Segmented } from './ui';
 
+/** 批审「逐份键盘快审流」上下文。 */
+export interface ReviewProps {
+  /** 当前序号（0 起）。 */
+  position: number;
+  total: number;
+  onlyFailed: boolean;
+  onToggleOnlyFailed: () => void;
+  onPrev: () => void;
+  onNext: () => void;
+  onExit: () => void;
+}
+
 interface SingleWorkspaceProps {
   source: SourceFile;
   pack: RulePack;
   onSourceChange: (source: SourceFile | null) => void;
+  review?: ReviewProps;
 }
 
 type MobileTab = 'preview' | 'diagnostics';
@@ -41,6 +67,17 @@ function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
   return copy.buffer;
+}
+
+/** 焦点在文本输入里时不劫持原生撤销 / 方向键；复选框、单选、按钮不算。 */
+function isTextEntry(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  const tag = target.tagName.toLowerCase();
+  if (tag === 'textarea') return true;
+  if (tag !== 'input') return false;
+  const type = (target as HTMLInputElement).type?.toLowerCase() ?? 'text';
+  return !['checkbox', 'radio', 'button', 'submit', 'file', 'range'].includes(type);
 }
 
 /** 自动修复的 `AppliedFix` 与原地修改的 `EditDiffEntry` 统一成一份对照历史。 */
@@ -54,8 +91,9 @@ function diffsOf(applied: AppliedFix[]): EditDiffEntry[] {
   }));
 }
 
-export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspaceProps) {
-  const { parsed, result, busy, error, formatIssue } = useInspection(source, pack);
+export function SingleWorkspace({ source, pack, onSourceChange, review }: SingleWorkspaceProps) {
+  const [blindTerms, setBlindTerms] = useState<string[]>([]);
+  const { parsed, result, busy, error, formatIssue } = useInspection(source, pack, blindTerms);
   const { masked } = usePrivacyMask();
   const [activeId, setActiveId] = useState<string | null>(null);
   const [flashNonce, setFlashNonce] = useState(0);
@@ -67,6 +105,13 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
   const [scoreBefore, setScoreBefore] = useState<number | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [mobileTab, setMobileTab] = useState<MobileTab>('preview');
+  const [draft, setDraft] = useState<DraftSnapshot | null>(null);
+  const [historyVersion, setHistoryVersion] = useState(0);
+
+  const history = useRef(new DocumentHistory());
+  const draftStore = useMemo(() => getDraftStore(), []);
+  const sourceRef = useRef(source);
+  sourceRef.current = source;
 
   const numbers = useMemo(
     () => (result ? numberIssues(result.diagnostics) : new Map<string, number>()),
@@ -101,6 +146,24 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
     if (diagnostic.location) setMobileTab('preview');
   };
 
+  /** 记录撤销帧 + 本地暂存 + 通知外部（连审流 / 列表同步）。 */
+  const publish = useCallback(
+    (next: SourceFile, label: string): void => {
+      history.current.record({ fileName: sourceRef.current.fileName, bytes: sourceRef.current.bytes });
+      setHistoryVersion((value) => value + 1);
+      onSourceChange(next);
+      void draftStore
+        .save({
+          fileName: next.fileName,
+          bytes: next.bytes,
+          savedAt: Date.now(),
+          label,
+        })
+        .catch(() => undefined);
+    },
+    [draftStore, onSourceChange],
+  );
+
   const runFix = async (): Promise<{ blob: Blob; fileName: string } | null> => {
     if (!parsed || !result) return null;
     setFixing(true);
@@ -109,12 +172,15 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
       setScoreBefore(result.score);
       setApplied(outcome.applied);
       setDiffs(diffsOf(outcome.applied));
-      onSourceChange({
-        fileName: outcome.fileName,
-        bytes: outcome.bytes,
-        origin: source.origin,
-        label: source.label,
-      });
+      publish(
+        {
+          fileName: outcome.fileName,
+          bytes: outcome.bytes,
+          origin: source.origin,
+          label: source.label,
+        },
+        '一键无损修复',
+      );
       setStatus(`已无损修复 ${outcome.applied.length} 项 · 输出 ${outcome.fileName}`);
       return { blob: outcome.blob, fileName: outcome.fileName };
     } catch (fixError) {
@@ -138,18 +204,201 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
       setScoreBefore(result?.score ?? null);
       setDiffs((prev) => [...prev, ...outcome.diffs]);
       setDiffOpen(true);
-      onSourceChange({
-        fileName: source.fileName,
-        bytes: new Uint8Array(outcome.buffer),
-        origin: source.origin,
-        label: source.label,
-      });
+      publish(
+        {
+          fileName: source.fileName,
+          bytes: new Uint8Array(outcome.buffer),
+          origin: source.origin,
+          label: source.label,
+        },
+        '原地补填',
+      );
       setStatus(`已原地写回 ${outcome.diffs.length} 处 · 包结构校验通过`);
     } catch (editError) {
       setStatus(editError instanceof Error ? editError.message : '原地写回失败');
     } finally {
       setEditing(false);
     }
+  };
+
+  /** 包级无损操作：净表 / 盲审脱敏 / 抬头补填。 */
+  const applyOperations = async (ops: DocxOperation[]): Promise<void> => {
+    if (ops.length === 0) return;
+    setEditing(true);
+    try {
+      const outcome = await applyDocxOperations(toArrayBuffer(source.bytes), ops);
+      if (outcome.applied.length === 0) {
+        setStatus('文档里没有需要处理的内容');
+        return;
+      }
+      setScoreBefore(result?.score ?? null);
+      setDiffs((prev) => [
+        ...prev,
+        ...outcome.applied.map((item) => ({
+          field: item.title,
+          coordinate: item.coordinate,
+          before: item.before,
+          after: item.after,
+          source: (ops[0].kind === 'blindDesensitize' ? '盲审脱敏' : '净表清理') as EditDiffEntry['source'],
+        })),
+      ]);
+      setDiffOpen(true);
+      publish(
+        {
+          fileName: source.fileName,
+          bytes: new Uint8Array(outcome.buffer),
+          origin: source.origin,
+          label: source.label,
+        },
+        '净表清理',
+      );
+      setStatus(`已执行 ${outcome.applied.length} 项无损操作 · 包结构校验通过`);
+    } catch (operationError) {
+      setStatus(operationError instanceof Error ? operationError.message : '操作失败');
+    } finally {
+      setEditing(false);
+    }
+  };
+
+  /** 选择照片 → 本地 5:7 裁剪 → 无损嵌表。 */
+  const handleEmbedPhoto = async (
+    location: NonNullable<Diagnostic['location']>,
+    file: File,
+  ): Promise<void> => {
+    setEditing(true);
+    try {
+      const photo = await renderIdPhotoPng(file);
+      const outcome = await embedPhotoLossless(toArrayBuffer(source.bytes), {
+        tableIndex: location.tableIndex,
+        row: location.row,
+        col: location.col,
+        png: photo.bytes,
+        pixelWidth: photo.width,
+        pixelHeight: photo.height,
+      });
+      setScoreBefore(result?.score ?? null);
+      setDiffs((prev) => [
+        ...prev,
+        ...outcome.applied.map((item) => ({
+          field: item.title,
+          coordinate: item.coordinate,
+          before: item.before,
+          after: item.after,
+          source: '照片贴入' as const,
+        })),
+      ]);
+      setDiffOpen(true);
+      publish(
+        {
+          fileName: source.fileName,
+          bytes: new Uint8Array(outcome.buffer),
+          origin: source.origin,
+          label: source.label,
+        },
+        '照片贴入',
+      );
+      setStatus('已按 5:7 裁剪贴入证件照 · 包结构校验通过');
+    } catch (photoError) {
+      setStatus(photoError instanceof Error ? photoError.message : '照片贴入失败');
+    } finally {
+      setEditing(false);
+    }
+  };
+
+  /** 撤销 / 重做：纯内存版本栈，最多 20 步。 */
+  const stepHistory = useCallback(
+    (direction: 'undo' | 'redo'): void => {
+      const current = { fileName: sourceRef.current.fileName, bytes: sourceRef.current.bytes };
+      const snapshot =
+        direction === 'undo' ? history.current.undo(current) : history.current.redo(current);
+      if (!snapshot) return;
+      setHistoryVersion((value) => value + 1);
+      onSourceChange({
+        fileName: snapshot.fileName,
+        bytes: snapshot.bytes,
+        origin: sourceRef.current.origin,
+        label: sourceRef.current.label,
+      });
+      setStatus(direction === 'undo' ? '已撤销上一步' : '已重做上一步');
+    },
+    [onSourceChange],
+  );
+
+  const canUndo = historyVersion >= 0 && history.current.canUndo;
+  const canRedo = historyVersion >= 0 && history.current.canRedo;
+
+  /* 快捷键：Ctrl/Cmd+Z 撤销、Ctrl/Cmd+Y 重做；聚焦输入框时不劫持原生撤销。 */
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (isTextEntry(event.target)) return;
+
+      const meta = event.metaKey || event.ctrlKey;
+      if (!meta) return;
+      const key = event.key.toLowerCase();
+      if (key === 'z' && !event.shiftKey) {
+        event.preventDefault();
+        stepHistory('undo');
+        return;
+      }
+      if (key === 'y' || (key === 'z' && event.shiftKey)) {
+        event.preventDefault();
+        stepHistory('redo');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [stepHistory]);
+
+  /* 连审流键盘快审：← / → 切上一份 / 下一份。 */
+  useEffect(() => {
+    if (!review) return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (isTextEntry(event.target)) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        review.onPrev();
+        return;
+      }
+      if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        review.onNext();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [review]);
+
+  /* 本地暂存恢复提示：只在本机 IndexedDB，绝不出本机。 */
+  useEffect(() => {
+    let cancelled = false;
+    void draftStore
+      .load()
+      .then((snapshot) => {
+        if (!cancelled && snapshot && snapshot.fileName !== sourceRef.current.fileName) {
+          setDraft(snapshot);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [draftStore]);
+
+  const handleRestoreDraft = (): void => {
+    if (!draft) return;
+    onSourceChange({
+      fileName: draft.fileName,
+      bytes: draft.bytes,
+      origin: 'upload',
+    });
+    setDraft(null);
+    setStatus('已恢复上次的本地表格进度');
+  };
+
+  const handleDiscardDraft = (): void => {
+    setDraft(null);
+    void draftStore.clear().catch(() => undefined);
   };
 
   const handleDownload = async (): Promise<void> => {
@@ -160,6 +409,7 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
       return;
     }
     downloadBlob(toDocxBlob(source.bytes), result.suggestedFileName);
+    void draftStore.clear().catch(() => undefined);
     setStatus(`已导出 ${result.suggestedFileName}`);
   };
 
@@ -211,6 +461,35 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
         </div>
 
         <div className="ml-auto flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => stepHistory('undo')}
+            disabled={!canUndo || busy || fixing || editing}
+            aria-label="撤销上一步（Ctrl+Z）"
+            title="撤销上一步（Ctrl+Z）"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-line bg-surface text-ink transition-colors duration-150 hover:border-accent/40 disabled:cursor-not-allowed disabled:text-muted/50"
+          >
+            <Undo2 className="h-4 w-4" strokeWidth={1.75} aria-hidden />
+          </button>
+          <button
+            type="button"
+            onClick={() => stepHistory('redo')}
+            disabled={!canRedo || busy || fixing || editing}
+            aria-label="重做上一步（Ctrl+Y）"
+            title="重做上一步（Ctrl+Y）"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-line bg-surface text-ink transition-colors duration-150 hover:border-accent/40 disabled:cursor-not-allowed disabled:text-muted/50"
+          >
+            <Redo2 className="h-4 w-4" strokeWidth={1.75} aria-hidden />
+          </button>
+          <button
+            type="button"
+            onClick={handleDiscardDraft}
+            aria-label="清空本地暂存"
+            title="清空本地暂存（IndexedDB，只在本机）"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-line bg-surface text-muted transition-colors duration-150 hover:border-accent/40 hover:text-ink"
+          >
+            <Trash2 className="h-4 w-4" strokeWidth={1.75} aria-hidden />
+          </button>
           <Button
             variant={fixCompleted ? 'ghost' : 'primary'}
             onClick={() => void runFix()}
@@ -250,6 +529,78 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
           </Button>
         </div>
       </div>
+
+      {review && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-2 border-b border-accent/25 bg-accent/[0.05] px-4 py-2 sm:px-6"
+        >
+          <span className="tabular font-mono text-xs font-medium text-ink">
+            第 {review.position + 1} / {review.total} 份
+          </span>
+          <label className="inline-flex items-center gap-1.5 text-2xs text-muted">
+            <input
+              type="checkbox"
+              checked={review.onlyFailed}
+              onChange={review.onToggleOnlyFailed}
+              className="h-3.5 w-3.5 accent-accent"
+            />
+            仅看未通过
+          </label>
+          <div className="ml-auto flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={review.onPrev}
+              disabled={review.position <= 0}
+              className="inline-flex items-center gap-1 rounded-full border border-line bg-surface px-2.5 py-1 text-2xs font-medium text-ink transition-colors duration-150 hover:border-accent/40 disabled:cursor-not-allowed disabled:text-muted/60"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
+              上一份（←）
+            </button>
+            <button
+              type="button"
+              onClick={review.onNext}
+              disabled={review.position >= review.total - 1}
+              className="inline-flex items-center gap-1 rounded-full border border-line bg-surface px-2.5 py-1 text-2xs font-medium text-ink transition-colors duration-150 hover:border-accent/40 disabled:cursor-not-allowed disabled:text-muted/60"
+            >
+              下一份（→）
+              <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
+            </button>
+            <button
+              type="button"
+              onClick={review.onExit}
+              className="rounded-full px-2 py-1 text-2xs text-muted underline-offset-2 hover:text-ink hover:underline"
+            >
+              退出连审
+            </button>
+          </div>
+        </div>
+      )}
+
+      {draft && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-2 border-b border-warning/25 bg-warning/[0.06] px-4 py-2 sm:px-6"
+        >
+          <p className="min-w-0 flex-1 text-2xs text-ink">
+            检测到上次未下载的本地表格进度（{draft.fileName} · {formatDraftTime(draft.savedAt)}），只保存在本机浏览器
+          </p>
+          <button
+            type="button"
+            onClick={handleRestoreDraft}
+            className="rounded-full border border-accent bg-accent px-2.5 py-1 text-2xs font-medium text-white"
+          >
+            恢复
+          </button>
+          <button
+            type="button"
+            onClick={handleDiscardDraft}
+            className="rounded-full px-2 py-1 text-2xs text-muted underline-offset-2 hover:text-ink hover:underline"
+          >
+            忽略并清空
+          </button>
+        </div>
+      )}
 
       {diffs.length > 0 && (
         <div className="border-b border-pass/30 bg-pass/[0.06] px-4 py-3 sm:px-6">
@@ -364,6 +715,7 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
               activeId={activeId}
               flashNonce={flashNonce}
               onSelect={handleSelect}
+              onCommitCellEdit={(patch) => applyEdits([patch])}
             />
           ) : (
             <div className="flex h-full items-center justify-center text-sm text-muted">
@@ -387,6 +739,10 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
               activeId={activeId}
               onSelect={handleSelect}
               onApplyEdits={applyEdits}
+              onApplyOperations={applyOperations}
+              onEmbedPhoto={handleEmbedPhoto}
+              blindTerms={blindTerms}
+              onBlindTermsChange={setBlindTerms}
               editing={editing}
             />
           ) : (
