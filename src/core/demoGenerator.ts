@@ -45,6 +45,13 @@ export interface DemoSpec {
   pageBreak?: { kind: 'rendered' | 'manual'; target: 'reason' | 'deeds' | 'body' };
   /** Lock a long-text row to a fixed height that cannot fit its text. */
   clipRisk?: { target: 'reason' | 'deeds'; exactTwips: number };
+  /**
+   * 证件照格状态。默认 `ok`（已贴 5:7 一寸照）；`distorted` 拉成 1:1；
+   * `missing` 连图片都没有，只剩「粘贴一寸免冠近照」提示语。
+   */
+  photo?: { mode: 'ok' | 'distorted' | 'missing' };
+  /** Extra label/value rows appended below 获奖情况 — used by the v1.4 雷区样表. */
+  extraRows?: { label: string; value: string }[];
 }
 
 export interface DemoSampleMeta {
@@ -90,6 +97,50 @@ export function makeIdCard(
 
 const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
 const R = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+const WP = 'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"';
+const A = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"';
+const PIC = 'xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"';
+
+/** Relationship id of the embedded 证件照 image. */
+const PHOTO_REL_ID = 'rId4';
+const PHOTO_PART = 'word/media/image1.png';
+
+/** A valid 1×1 PNG — the engine only ever inspects the drawing's EMU extent. */
+const PHOTO_PNG = new Uint8Array([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+  0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+  0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+  0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+  0x42, 0x60, 0x82,
+]);
+
+/** 5:7 一寸证件照（EMU）。 */
+const PHOTO_CX = 1080000;
+const PHOTO_CY = 1512000;
+
+/** An inline picture run — the only shape the photo probe needs to recognise. */
+function photoDrawing(distorted: boolean): string {
+  const cx = distorted ? PHOTO_CY : PHOTO_CX;
+  const cy = PHOTO_CY;
+  return (
+    `<w:drawing>` +
+    `<wp:inline distT="0" distB="0" distL="0" distR="0">` +
+    `<wp:extent cx="${cx}" cy="${cy}"/>` +
+    `<wp:effectExtent l="0" t="0" r="0" b="0"/>` +
+    `<wp:docPr id="1" name="证件照"/>` +
+    `<wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>` +
+    `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">` +
+    `<pic:pic>` +
+    `<pic:nvPicPr><pic:cNvPr id="1" name="photo.png"/><pic:cNvPicPr/></pic:nvPicPr>` +
+    `<pic:blipFill><a:blip r:embed="${PHOTO_REL_ID}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
+    `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm>` +
+    `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>` +
+    `</pic:pic>` +
+    `</a:graphicData></a:graphic>` +
+    `</wp:inline>` +
+    `</w:drawing>`
+  );
+}
 
 function esc(value: string): string {
   return value
@@ -263,16 +314,31 @@ function buildDocumentXml(spec: DemoSpec): string {
   const split = spec.splitRuns ?? false;
   const offender = spec.offenderFont;
 
-  const photoCell = (mode: 'restart' | 'continue'): string =>
-    cell(
-      mode === 'restart'
-        ? [
+  const photoMode = spec.photo?.mode ?? 'ok';
+  const photoCell = (mode: 'restart' | 'continue'): string => {
+    if (mode === 'continue') {
+      return cell([paragraph('', { align: 'center' })], {
+        width: GRID_MAIN[8],
+        vMerge: mode,
+        shade: 'FFFFFF',
+      });
+    }
+    const paragraphs =
+      photoMode === 'missing'
+        ? [paragraph(run('粘贴一寸免冠近照', { size: 18 }), { align: 'center' })]
+        : [
             paragraph(run('一寸照片', { size: 18 }), { align: 'center' }),
             paragraph(run('（近期免冠）', { size: 16 }), { align: 'center' }),
-          ]
-        : [paragraph('', { align: 'center' })],
-      { width: GRID_MAIN[8], vMerge: mode, shade: 'FFFFFF' },
-    );
+          ];
+    if (photoMode !== 'missing') {
+      paragraphs.push(
+        `<w:p><w:pPr><w:jc w:val="center"/></w:pPr>` +
+          `<w:r>${rPr('宋体', 21, false)}${photoDrawing(photoMode === 'distorted')}</w:r>` +
+          `</w:p>`,
+      );
+    }
+    return cell(paragraphs, { width: GRID_MAIN[8], vMerge: 'restart', shade: 'FFFFFF' });
+  };
 
   const reasonBreak = spec.pageBreak?.target === 'reason' ? spec.pageBreak.kind : undefined;
   const deedsBreak = spec.pageBreak?.target === 'deeds' ? spec.pageBreak.kind : undefined;
@@ -388,6 +454,16 @@ function buildDocumentXml(spec: DemoSpec): string {
         align: 'both',
       }),
     ]),
+    ...(spec.extraRows ?? []).map((extra) =>
+      row([
+        labelCell(extra.label, GRID_MAIN[0], { width: GRID_MAIN[0] }),
+        cell([paragraph(run(extra.value), { align: 'both' })], {
+          width: sumWidths(1, 8),
+          span: 8,
+          align: 'both',
+        }),
+      ]),
+    ),
   ];
 
   const opinionRows = [
@@ -444,7 +520,7 @@ function buildDocumentXml(spec: DemoSpec): string {
 
   return (
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n` +
-    `<w:document ${W} ${R}><w:body>${body}</w:body></w:document>`
+    `<w:document ${W} ${R} ${WP} ${A} ${PIC}><w:body>${body}</w:body></w:document>`
   );
 }
 
@@ -456,6 +532,7 @@ const CONTENT_TYPES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension="png" ContentType="image/png"/>
   <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
   <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
   <Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>
@@ -476,6 +553,7 @@ const DOCUMENT_RELS = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
   <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
   <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable" Target="fontTable.xml"/>
+  <Relationship Id="${PHOTO_REL_ID}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/>
 </Relationships>`;
 
 const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -580,6 +658,7 @@ export async function buildDemoDocx(spec: DemoSpec): Promise<Uint8Array> {
   zip.file('word/styles.xml', STYLES);
   zip.file('word/settings.xml', SETTINGS);
   zip.file('word/fontTable.xml', FONT_TABLE);
+  zip.file(PHOTO_PART, PHOTO_PNG);
 
   return zip.generateAsync({
     type: 'uint8array',
@@ -799,6 +878,77 @@ export interface GeneratedSample {
   meta: DemoSampleMeta;
   fileName: string;
   bytes: Uint8Array;
+}
+
+/* ------------------------------------------------------------------ */
+/* v1.4 · 隐形雷区演示样表                                              */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 覆盖「占位废话 + 证件照缺失/变形 + 未勾选 □ 框」的典型样本。
+ *
+ * 独立于 `DEMO_SAMPLES`，避免改动既有 7 份样表的契约。
+ */
+export const V14_DEMO_SAMPLES: DemoSampleMeta[] = [
+  {
+    id: 'v14-hidden-traps',
+    fileName: '2024010108-苏念安-家庭经济困难认定表.docx',
+    label: '占位废话 + 证件照拉扁 + 勾选框没勾',
+    summary:
+      '获奖情况还留着「（此处简述获奖情况）」；证件照被拉成 1:1；困难类型三个方框一个都没勾。',
+    issues: ['模板占位废话', '证件照比例变形', '勾选框未勾选'],
+    spec: {
+      fileName: '2024010108-苏念安-家庭经济困难认定表.docx',
+      title: '××大学 2025—2026 学年家庭经济困难认定表',
+      values: baseValues({
+        name: '苏念安',
+        gender: '女',
+        studentId: '2024010108',
+        idCard: makeIdCard('330106', 2005, 3, 15, 42),
+        college: '公共管理学院',
+        className: '公共管理2401班',
+        award: '2024—2025 学年校级三等奖（此处简述获奖情况，如：2024—2025 学年校级一等奖学金）',
+      }),
+      photo: { mode: 'distorted' },
+      extraRows: [
+        { label: '家庭经济困难类型', value: '□特别困难 □一般困难 □不困难' },
+      ],
+    },
+  },
+  {
+    id: 'v14-photo-missing',
+    fileName: '2024010109-江屿白-家庭经济困难认定表.docx',
+    label: '证件照没贴 + 占位符 XXX',
+    summary: '照片格只剩「粘贴一寸免冠近照」；班级栏还留着 XXX 占位符。',
+    issues: ['证件照缺失', '模板占位废话'],
+    spec: {
+      fileName: '2024010109-江屿白-家庭经济困难认定表.docx',
+      title: '××大学 2025—2026 学年家庭经济困难认定表',
+      values: baseValues({
+        name: '江屿白',
+        gender: '男',
+        studentId: '2024010109',
+        idCard: makeIdCard('110108', 2005, 3, 15, 131),
+        college: '公共管理学院',
+        className: 'XXX',
+      }),
+      photo: { mode: 'missing' },
+      extraRows: [
+        { label: '家庭经济困难类型', value: '□特别困难 □一般困难' },
+      ],
+    },
+  },
+];
+
+export async function generateV14DemoSample(index: number): Promise<GeneratedSample> {
+  const meta = V14_DEMO_SAMPLES[index];
+  if (!meta) throw new Error(`v1.4 演示样表不存在：#${index}`);
+  const bytes = await buildDemoDocx(meta.spec);
+  return { meta, fileName: meta.fileName, bytes };
+}
+
+export async function generateAllV14DemoSamples(): Promise<GeneratedSample[]> {
+  return Promise.all(V14_DEMO_SAMPLES.map((_, index) => generateV14DemoSample(index)));
 }
 
 export async function generateDemoSample(index: number): Promise<GeneratedSample> {

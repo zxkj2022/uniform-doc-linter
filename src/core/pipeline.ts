@@ -41,7 +41,7 @@ export async function fixDocument(
   parsed: ParsedDocx,
   result: ValidationResult,
 ): Promise<FixOutcome> {
-  const applied = applyDiagnosticFixes(result.fields, result.diagnostics);
+  const applied = applyDiagnosticFixes(result.fields, result.diagnostics, parsed);
   const bytes = await rebuildDocx(parsed);
 
   const renameFix = result.diagnostics.find((d) => d.fix?.type === 'rename');

@@ -62,6 +62,12 @@ export const HUMANIZED_CODES: readonly string[] = [
   'CROSS_GENDER_MISMATCH',
   'CROSS_BIRTH_MISMATCH',
   'CROSS_OK',
+  'PHOTO_MISSING',
+  'PHOTO_ASPECT_DISTORTED',
+  'PLACEHOLDER_RESIDUAL',
+  'CHECKBOX_UNSELECTED',
+  'TIMELINE_INCONSISTENT',
+  'STALE_APPLICATION_DATE',
   'LEGACY_DOC_FORMAT',
   'FAKE_DOCX_FORMAT',
   'INVALID_OOXML_ARCHIVE',
@@ -325,6 +331,51 @@ export function humanizeDiagnostic(diagnostic: Diagnostic, pack: RulePack): Huma
           diagnostic.originalValue,
         )}`,
         '先确认身份证号有没有输错；都没错的话，把出生年月改成正确值',
+      );
+
+    /* ---------------- v1.4 · 隐形雷区 ---------------- */
+    case 'PHOTO_MISSING':
+      return build(
+        '照片格还没贴证件照',
+        '右上角照片格是空的，还留着「粘贴一寸免冠近照」这类提示语，交上去会被当成没贴照片',
+        '在 Word 里把光标放进照片格 → 插入 → 图片 → 选一张一寸免冠近照，把提示文字删掉',
+      );
+
+    case 'PHOTO_ASPECT_DISTORTED':
+      return build(
+        '证件照被拉变形了',
+        `照片的${diagnostic.originalValue}，一寸证件照应该是 5:7 左右，现在这样打印出来人会被拉扁或拉长`,
+        '删掉这张照片，按 5:7 的一寸比例重新插入一张（宽 25mm × 高 35mm）',
+      );
+
+    case 'PLACEHOLDER_RESIDUAL':
+      return build(
+        '模板里的提示语没删干净',
+        `这一格还留着模板自带的占位内容：${quoted(diagnostic.originalValue)}`,
+        diagnostic.autoFixable
+          ? '点「一键清理占位废话」把提示语删掉，再补上自己的真实内容'
+          : '把占位提示整段删掉，换成自己的真实内容',
+      );
+
+    case 'CHECKBOX_UNSELECTED':
+      return build(
+        '方框一个都没勾',
+        `这一格有 ${diagnostic.expected} 几个选项，但你一个都没勾，审核时会当成没选`,
+        '在下方选项胶囊里点一下要选的那项，系统会直接帮你勾上',
+      );
+
+    case 'TIMELINE_INCONSISTENT':
+      return build(
+        '时间线对不上',
+        `${quoted(diagnostic.originalValue)} 比出生年月还早太多，明显是年份敲错了`,
+        '回表里核对这一格的年份，改成符合真实经历的时间',
+      );
+
+    case 'STALE_APPLICATION_DATE':
+      return build(
+        '落款日期还是旧的',
+        `${quoted(diagnostic.originalValue)} 不是今年的日期，多半是拿学长的旧表改的时候漏了底部年份`,
+        `点一下「更新为当前年月」，改成「${diagnostic.expected}」`,
       );
 
     /* ---------------- 格式防呆 ---------------- */

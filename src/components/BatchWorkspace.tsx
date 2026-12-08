@@ -4,9 +4,11 @@ import {
   Check,
   ChevronDown,
   Copy,
+  FileSpreadsheet,
   Loader2,
   RotateCcw,
   UserSearch,
+  Users,
 } from 'lucide-react';
 import {
   batchFixToZip,
@@ -18,8 +20,16 @@ import {
   type BatchItem,
   type RawFile,
 } from '../core/batch';
+import { DEMO_SAMPLES } from '../core/demoGenerator';
+import {
+  buildMissingReminder,
+  buildRosterDiff,
+  DEMO_ROSTER_TEXT,
+  parseRosterText,
+} from '../core/rosterDiff';
 import { useBatch } from '../hooks/useBatch';
 import type { RulePack, SourceFile } from '../types';
+import { RosterExportPanel } from './RosterExportPanel';
 import { Button, Segmented, SeverityChip } from './ui';
 
 interface BatchWorkspaceProps {
@@ -62,9 +72,22 @@ export function BatchWorkspace({
   const [status, setStatus] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(true);
+  const [rosterOpen, setRosterOpen] = useState(false);
+  const [rosterText, setRosterText] = useState('');
+  const [rosterStatus, setRosterStatus] = useState<string | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
 
   const stats = useMemo(() => computeStats(items), [items]);
   const rejectMessage = useMemo(() => buildRejectMessage(items), [items]);
+  const roster = useMemo(() => parseRosterText(rosterText), [rosterText]);
+  const rosterDiff = useMemo(() => buildRosterDiff(items, roster), [items, roster]);
+  const reminder = useMemo(
+    () =>
+      buildMissingReminder(rosterDiff.missing, {
+        formName: pack.fileName.defaultFormName,
+      }),
+    [rosterDiff, pack],
+  );
   const visible = useMemo(
     () =>
       filter === 'all'
@@ -84,6 +107,31 @@ export function BatchWorkspace({
         ? `已复制退回修改清单 · ${stats.rejected} 人 · ${rejectMessage.length} 字`
         : '复制失败，请检查浏览器剪贴板权限',
     );
+  };
+
+  const handleCopyReminder = async (): Promise<void> => {
+    const ok = await copyText(reminder);
+    setRosterStatus(ok ? `已复制催交文案 · ${rosterDiff.missing.length} 人` : '复制失败，请手动选中复制');
+  };
+
+  /**
+   * 演示闭环：填入全班名单，并在内置演示材料上补一份重复提交，
+   * 让评委一眼看到「缺交 + 重交」两类预警。真实材料不会被改动。
+   */
+  const handleFillDemoRoster = (): void => {
+    setRosterText(DEMO_ROSTER_TEXT);
+    setRosterOpen(true);
+    const allDemo =
+      files.length > 0 && files.every((file) => DEMO_SAMPLES.some((s) => s.fileName === file.name));
+    const hasDuplicate = rosterDiff.duplicates.length > 0;
+    if (allDemo && !hasDuplicate) {
+      const source = files[0];
+      const duplicateName = source.name.replace(/\.docx$/i, '-重复提交.docx');
+      onFilesChange([...files, { name: duplicateName, bytes: source.bytes }]);
+      setRosterStatus(`已填入演示全班名单，并注入 1 份重复提交样例（${duplicateName}）`);
+      return;
+    }
+    setRosterStatus('已填入演示全班名单');
   };
 
   const handleBatchFix = async (): Promise<void> => {
@@ -194,8 +242,156 @@ export function BatchWorkspace({
           >
             重新选择材料
           </Button>
+          <Button
+            variant="primary"
+            onClick={() => setExportOpen(true)}
+            disabled={busy || items.length === 0}
+            icon={<FileSpreadsheet className="h-4 w-4" strokeWidth={1.5} aria-hidden />}
+          >
+            一键汇总成花名册 (.xlsx / .csv)
+          </Button>
           {status && <span className="font-mono text-2xs text-muted">{status}</span>}
         </div>
+      </section>
+
+      <section aria-label="花名册对账" className="card-surface mt-4 overflow-hidden">
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2">
+          <button
+            type="button"
+            onClick={() => setRosterOpen((open) => !open)}
+            aria-expanded={rosterOpen}
+            aria-controls="roster-diff-body"
+            className="inline-flex items-center gap-1.5 rounded border border-transparent px-1 py-0.5 text-left transition-colors duration-150 hover:text-ink"
+          >
+            <ChevronDown
+              className={`h-4 w-4 text-muted transition-transform duration-150 ${
+                rosterOpen ? '' : '-rotate-90'
+              }`}
+              strokeWidth={1.5}
+              aria-hidden
+            />
+            <Users className="h-4 w-4 text-[#4F46E5]" strokeWidth={1.5} aria-hidden />
+            <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
+              花名册对账（查缺交 / 重交）
+            </h2>
+          </button>
+          <Button
+            size="sm"
+            className="ml-auto"
+            onClick={handleFillDemoRoster}
+            disabled={busy}
+            icon={<Users className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden />}
+          >
+            一键填入演示全班名单
+          </Button>
+        </div>
+
+        {rosterOpen && (
+          <div id="roster-diff-body" className="px-4 py-3">
+            <label htmlFor="roster-paste" className="block text-2xs text-muted">
+              把班级名单整段粘进来（每行「学号 姓名」「姓名 学号」「学号,姓名」或纯姓名都行，表头和序号会自动跳过）
+            </label>
+            <textarea
+              id="roster-paste"
+              value={rosterText}
+              onChange={(event) => setRosterText(event.target.value)}
+              spellCheck={false}
+              placeholder={'2024010101 林清扬\n2024010102 陆知行'}
+              className="thin-scroll mt-2 min-h-[120px] w-full resize-y rounded-2xl border border-line bg-canvas p-3 font-mono text-xs leading-relaxed text-ink placeholder:text-muted focus:border-accent focus:bg-surface"
+            />
+
+            <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="rounded-2xl border border-line bg-canvas px-3 py-2.5">
+                <span className="text-2xs text-muted">已交且通过</span>
+                <p className="tabular mt-0.5 text-xl font-semibold text-pass">
+                  {rosterDiff.submittedPassed.length}
+                </p>
+              </div>
+              <div className="rounded-2xl border border-line bg-canvas px-3 py-2.5">
+                <span className="text-2xs text-muted">已交需修改</span>
+                <p className="tabular mt-0.5 text-xl font-semibold text-warning">
+                  {rosterDiff.submittedNeedsFix.length}
+                </p>
+              </div>
+              <div className="rounded-2xl border border-line bg-canvas px-3 py-2.5">
+                <span className="text-2xs text-muted">未提交（缺交）</span>
+                <p className="tabular mt-0.5 text-xl font-semibold text-error">
+                  {rosterDiff.missing.length}
+                </p>
+              </div>
+              <div className="rounded-2xl border border-line bg-canvas px-3 py-2.5">
+                <span className="text-2xs text-muted">疑似重复提交</span>
+                <p className="tabular mt-0.5 text-xl font-semibold text-error">
+                  {rosterDiff.duplicates.length}
+                </p>
+              </div>
+            </div>
+
+            {rosterDiff.missing.length > 0 && (
+              <div className="mt-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-xs font-semibold text-ink">缺交名单</h3>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    className="ml-auto"
+                    onClick={() => void handleCopyReminder()}
+                    icon={<Copy className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden />}
+                  >
+                    一键复制催交文案
+                  </Button>
+                </div>
+                <ul className="mt-2 flex flex-wrap gap-1.5">
+                  {rosterDiff.missing.map((entry) => (
+                    <li
+                      key={entry.studentId || entry.name}
+                      className="rounded-full border border-error/30 bg-error/5 px-2.5 py-1 text-2xs text-error"
+                    >
+                      {entry.name || '（未识别姓名）'}
+                      {entry.studentId && (
+                        <span className="ml-1 font-mono text-muted">{entry.studentId}</span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                <pre className="thin-scroll mt-2 max-h-[160px] overflow-auto whitespace-pre-wrap break-words rounded-2xl border border-line bg-canvas px-3 py-2 font-sans text-xs leading-relaxed text-ink">
+                  {reminder}
+                </pre>
+              </div>
+            )}
+
+            {rosterDiff.duplicates.length > 0 && (
+              <div className="mt-3">
+                <h3 className="text-xs font-semibold text-ink">疑似重复提交</h3>
+                <ul className="mt-2 space-y-1.5">
+                  {rosterDiff.duplicates.map((group) => (
+                    <li
+                      key={`${group.studentId}-${group.name}`}
+                      className="rounded-2xl border border-warning/30 bg-warning/5 px-3 py-2 text-2xs"
+                    >
+                      <span className="font-medium text-ink">
+                        {group.name || '（未识别姓名）'}
+                      </span>
+                      {group.studentId && (
+                        <span className="ml-1 font-mono text-muted">{group.studentId}</span>
+                      )}
+                      <span className="ml-2 text-warning">提交了 {group.fileNames.length} 份</span>
+                      <ul className="mt-1 space-y-0.5">
+                        {group.fileNames.map((fileName) => (
+                          <li key={fileName} className="break-all font-mono text-muted">
+                            {fileName}
+                          </li>
+                        ))}
+                      </ul>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {rosterStatus && <p className="mt-3 font-mono text-2xs text-muted">{rosterStatus}</p>}
+          </div>
+        )}
       </section>
 
       <section aria-label="班级群退回修改清单预览" className="card-surface mt-4 overflow-hidden">
@@ -358,6 +554,10 @@ export function BatchWorkspace({
           </ul>
         )}
       </section>
+
+      {exportOpen && (
+        <RosterExportPanel items={items} pack={pack} onClose={() => setExportOpen(false)} />
+      )}
     </div>
   );
 }

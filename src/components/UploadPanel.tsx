@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { FileCheck2, FileText, FolderArchive, Loader2, ScanSearch, Upload } from 'lucide-react';
-import { DEMO_SAMPLES } from '../core/demoGenerator';
+import { DEMO_SAMPLES, V14_DEMO_SAMPLES } from '../core/demoGenerator';
 import { SCENARIO_MATRIX } from '../rules/presets';
 import type { WorkbenchMode } from './TopBar';
 import { Button } from './ui';
@@ -13,6 +13,8 @@ interface UploadPanelProps {
   onFiles: (files: File[]) => void;
   onLoadDemo: () => void;
   onLoadSample: (index: number) => void;
+  /** 载入 v1.4 隐形雷区样表。 */
+  onLoadV14Sample: (index: number) => void;
   onPickPreset: (presetId: string) => void;
 }
 
@@ -30,6 +32,7 @@ export function UploadPanel({
   onFiles,
   onLoadDemo,
   onLoadSample,
+  onLoadV14Sample,
   onPickPreset,
 }: UploadPanelProps) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -251,6 +254,43 @@ export function UploadPanel({
           <p className="mt-3 text-2xs leading-relaxed text-muted">
             样表由内置工厂在浏览器中实时生成，包含真实的合并单元格与被 Word 拆分的文本碎片。
           </p>
+
+          {!isBatch && V14_DEMO_SAMPLES.length > 0 && (
+            <div className="mt-6">
+              <h2 className="text-sm font-semibold text-ink">
+                校园隐形雷区样表（占位废话 / 证件照 / 勾选框）
+              </h2>
+              <ul className="mt-3 space-y-2">
+                {V14_DEMO_SAMPLES.map((sample, index) => (
+                  <li key={sample.id}>
+                    <button
+                      type="button"
+                      onClick={() => onLoadV14Sample(index)}
+                      disabled={busy}
+                      className="flex w-full items-start gap-3 rounded-2xl border border-line bg-surface px-3.5 py-3 text-left transition-colors duration-150 hover:border-accent/40 hover:bg-accent/[0.03] disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      <FileText
+                        className="mt-0.5 h-4 w-4 shrink-0 text-warning"
+                        strokeWidth={1.5}
+                        aria-hidden
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-medium text-ink">{sample.label}</span>
+                          <span className="rounded-full border border-warning/30 bg-warning/5 px-2 py-0.5 text-2xs text-warning">
+                            {sample.issues.length} 类问题
+                          </span>
+                        </span>
+                        <span className="mt-1 block truncate font-mono text-2xs text-muted">
+                          {sample.fileName}
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </aside>
       </div>
     </div>

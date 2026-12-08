@@ -9,7 +9,7 @@
  * The engine is pure data-in / data-out: it never guesses, never calls out to
  * a network service, and every finding carries its own evidence.
  */
-import { coordinateLabel, extractFields } from './docxEngine';
+import { coordinateLabel, extractFields, findLabelCells, probePhotoCells } from './docxEngine';
 import {
   describeTemplate,
   FILE_NAME_SEPARATORS,
@@ -21,6 +21,7 @@ import {
   withNamingTemplate,
 } from './fileNaming';
 import type {
+  CellModel,
   DateTargetFormat,
   Diagnostic,
   FieldExtraction,
@@ -1004,6 +1005,302 @@ function checkLayout(pack: RulePack, parsed: ParsedDocx, out: DiagnosticCollecto
 }
 
 /* ------------------------------------------------------------------ */
+/* v1.4 · 4 类校园隐形雷区                                             */
+/* ------------------------------------------------------------------ */
+
+/** 一寸 / 二寸证件照的合理宽高比区间（5:7 ≈ 0.714）。 */
+export const PHOTO_ASPECT_MIN = 0.55;
+export const PHOTO_ASPECT_MAX = 0.92;
+
+/** 未勾选方框与已选符号。 */
+const UNCHECKED_BOX = /□/g;
+const CHECKED_MARK = /[☑■√✓✔]/;
+/** 一个勾选选项 = 一个方框 + 紧随其后的标签文字。 */
+const CHECKBOX_OPTION = /([□☑■√✓✔])(\s*[^\s□☑■√✓✔\n]*)/g;
+
+/** 模板里没删干净的占位废话。 */
+export const PLACEHOLDER_RULES: readonly { re: RegExp; reason: string }[] = [
+  {
+    re: /[（(][^）)]{0,60}(此处|简述|填写|不少于|不得少于|请写|如实填写)[^）)]{0,60}[）)]/g,
+    reason: '括号里的模板提示语没删干净',
+  },
+  { re: /(请填写|此处填写|此处简述|请在此处)[^。\n]{0,40}/g, reason: '模板提示语没删干净' },
+  { re: /(?:^|[\s，,。；;])如[：:][^\n。；;]{0,20}/g, reason: '示例文字「如：…」没换成真实内容' },
+  { re: /(?:^|[\s，,。；;])例[：:][^\n。；;]{0,20}/g, reason: '示例文字「例：…」没换成真实内容' },
+  { re: /[xX]{3,}/g, reason: '占位符 XXX 没换成真实内容' },
+  { re: /\d{2,4}_+年/g, reason: '年份没填完（如 202_年）' },
+  { re: /_{2,}年\s*_{2,}月/g, reason: '落款年月没填完' },
+];
+
+/** 把命中的占位废话清掉，保留学生自己写的正文。 */
+export function stripPlaceholderText(value: string): string {
+  let out = value;
+  for (const rule of PLACEHOLDER_RULES) out = out.replace(rule.re, '');
+  return out
+    .replace(/[（(]\s*[）)]/g, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/^[ \t，,、；;]+/, '')
+    .trim();
+}
+
+/** 单元格内每个勾选选项的标签，按出现顺序。 */
+export function parseCheckboxOptions(text: string): string[] {
+  const labels: string[] = [];
+  for (const match of text.matchAll(CHECKBOX_OPTION)) labels.push(match[2].trim());
+  return labels;
+}
+
+/** 勾选第 `index` 个选项，其余全部复位为 `□`。 */
+export function applyCheckboxChoice(text: string, index: number): string {
+  let cursor = -1;
+  return text.replace(CHECKBOX_OPTION, (_match, _mark: string, rest: string) => {
+    cursor += 1;
+    return `${cursor === index ? '☑' : '□'}${rest}`;
+  });
+}
+
+/** 签字 / 盖章栏整行不参与内容扫描。 */
+const SIGNATURE_ROW = /签字|盖章|签名|印章/;
+
+/** 规则包没声明的日期栏位，用关键字兜底定位。 */
+const ENROLLMENT_ALIASES = ['入学时间', '入学年月', '入校时间'];
+const LEAGUE_ALIASES = ['入团时间', '入团年月'];
+const BIRTH_ALIASES = ['出生年月', '出生日期'];
+
+function collectScannableCells(
+  parsed: ParsedDocx,
+  pack: RulePack,
+): { cell: CellModel; tableIndex: number }[] {
+  const labelCells = new Set<Element>(findLabelCells(parsed.tables, pack.fields).map((h) => h.cell.tc));
+  const photoCells = new Set<Element>(probePhotoCells(parsed).map((probe) => probe.tc));
+  const out: { cell: CellModel; tableIndex: number }[] = [];
+
+  for (const table of parsed.tables) {
+    for (const cells of table.rows) {
+      if (cells.some((cell) => SIGNATURE_ROW.test(cell.text))) continue;
+      for (const cell of cells) {
+        if (cell.continuation) continue;
+        if (labelCells.has(cell.tc) || photoCells.has(cell.tc)) continue;
+        out.push({ cell, tableIndex: table.index });
+      }
+    }
+  }
+  return out;
+}
+
+function checkPhotoCells(pack: RulePack, parsed: ParsedDocx, out: DiagnosticCollector): void {
+  const labelCells = new Set<Element>(findLabelCells(parsed.tables, pack.fields).map((h) => h.cell.tc));
+  const valueCells = new Set<Element>();
+  for (const field of Object.values(extractFields(parsed, pack.fields))) {
+    if (field.tc) valueCells.add(field.tc);
+  }
+
+  for (const probe of probePhotoCells(parsed)) {
+    if (labelCells.has(probe.tc) || valueCells.has(probe.tc)) continue;
+    const location = { tableIndex: probe.tableIndex, row: probe.row, col: probe.col };
+
+    if (!probe.hasImage || probe.residualPrompt) {
+      out.add({
+        code: 'PHOTO_MISSING',
+        layer: 'layout',
+        severity: 'warning',
+        title: '证件照',
+        coordinate: probe.coordinate,
+        location,
+        originalValue: probe.text || '（空）',
+        expected: '单元格内插入一寸免冠证件照',
+        message: '照片格内没有图片节点（或仍残留“粘贴一寸免冠近照”提示文字）',
+        autoFixable: false,
+      });
+      continue;
+    }
+
+    if (probe.aspect === null) continue;
+    if (probe.aspect >= PHOTO_ASPECT_MIN && probe.aspect <= PHOTO_ASPECT_MAX) continue;
+    out.add({
+      code: 'PHOTO_ASPECT_DISTORTED',
+      layer: 'layout',
+      severity: 'warning',
+      title: '证件照比例',
+      coordinate: probe.coordinate,
+      location,
+      originalValue: `宽高比 ${probe.aspect.toFixed(2)}`,
+      expected: `5:7 左右（${PHOTO_ASPECT_MIN}–${PHOTO_ASPECT_MAX}）`,
+      message: `照片宽高比为 ${probe.aspect.toFixed(2)}，明显偏离一寸证件照的 5:7 比例`,
+      autoFixable: false,
+    });
+  }
+}
+
+function checkPlaceholderResidual(
+  parsed: ParsedDocx,
+  pack: RulePack,
+  out: DiagnosticCollector,
+): void {
+  for (const { cell, tableIndex } of collectScannableCells(parsed, pack)) {
+    const value = cell.text.trim();
+    if (!value) continue;
+    const hit = PLACEHOLDER_RULES.find((rule) => new RegExp(rule.re.source).test(value));
+    if (!hit) continue;
+
+    const cleaned = stripPlaceholderText(value);
+    const coordinate = coordinateLabel(tableIndex, cell.row, cell.col);
+    const location = { tableIndex, row: cell.row, col: cell.col };
+    const canClean = cleaned !== value && cleaned !== '';
+
+    out.add({
+      code: 'PLACEHOLDER_RESIDUAL',
+      layer: 'field',
+      severity: 'warning',
+      title: '模板占位废话',
+      coordinate,
+      location,
+      originalValue: value,
+      expected: cleaned || '填写真实内容',
+      message: `${hit.reason}：${value.slice(0, 40)}`,
+      autoFixable: canClean,
+      fix: canClean
+        ? { type: 'cellTextAt', tableIndex, row: cell.row, col: cell.col, newValue: cleaned }
+        : undefined,
+    });
+  }
+}
+
+function checkCheckboxes(parsed: ParsedDocx, pack: RulePack, out: DiagnosticCollector): void {
+  for (const { cell, tableIndex } of collectScannableCells(parsed, pack)) {
+    const value = cell.text;
+    if (!value) continue;
+    const boxes = value.match(UNCHECKED_BOX)?.length ?? 0;
+    if (boxes < 2) continue;
+    if (CHECKED_MARK.test(value)) continue;
+
+    const options = parseCheckboxOptions(value);
+    if (options.length < 2) continue;
+
+    out.add({
+      code: 'CHECKBOX_UNSELECTED',
+      layer: 'field',
+      severity: 'warning',
+      title: '勾选框未勾选',
+      coordinate: coordinateLabel(tableIndex, cell.row, cell.col),
+      location: { tableIndex, row: cell.row, col: cell.col },
+      originalValue: value,
+      expected: `在 ${options.join(' / ')} 中勾选一项`,
+      message: `该格有 ${options.length} 个方框，但一个都没勾`,
+      autoFixable: false,
+    });
+  }
+}
+
+/** 用关键字找一处「标签 → 值」单元格，规则包没声明该字段时也能用。 */
+function probeLabeledCell(
+  parsed: ParsedDocx,
+  aliases: string[],
+): FieldExtraction | null {
+  const extracted = extractFields(parsed, [
+    { key: 'probe', label: aliases[0], aliases, required: false, kind: 'text' },
+  ]);
+  const hit = extracted.probe;
+  return hit && hit.value.trim() ? hit : null;
+}
+
+function yearMonthOf(
+  extraction: FieldExtraction | null,
+  target: DateTargetFormat,
+): { year: number; month: number } | null {
+  if (!extraction) return null;
+  const parsed = parseYearMonth(extraction.value.trim(), target);
+  return parsed.ok ? { year: parsed.year, month: parsed.month } : null;
+}
+
+function monthIndex(value: { year: number; month: number }): number {
+  return value.year * 12 + value.month;
+}
+
+function checkTimeline(pack: RulePack, parsed: ParsedDocx, out: DiagnosticCollector): void {
+  const target = pack.dates.targetFormat;
+  const fields = extractFields(parsed, pack.fields);
+
+  const birthExtraction = fields.birthYearMonth ?? probeLabeledCell(parsed, BIRTH_ALIASES);
+  let birth = yearMonthOf(birthExtraction, target);
+  if (!birth) {
+    const idCheck = fields.idCard?.value ? checkIdCard(fields.idCard.value, pack) : null;
+    if (idCheck?.valid) birth = { year: idCheck.birthYear, month: idCheck.birthMonth };
+  }
+  if (!birth) return;
+
+  const enrollmentExtraction = fields.enrollmentDate ?? probeLabeledCell(parsed, ENROLLMENT_ALIASES);
+  const leagueExtraction = fields.leagueJoinDate ?? probeLabeledCell(parsed, LEAGUE_ALIASES);
+
+  const compare = (
+    extraction: FieldExtraction | null,
+    minYears: number,
+    label: string,
+  ): void => {
+    const value = yearMonthOf(extraction, target);
+    if (!extraction || !value) return;
+    if (monthIndex(value) - monthIndex(birth) >= minYears * 12) return;
+    out.add({
+      code: 'TIMELINE_INCONSISTENT',
+      layer: 'cross',
+      severity: 'error',
+      title: `${label} · 时间线核验`,
+      fieldKey: extraction.key === 'probe' ? undefined : extraction.key,
+      coordinate: extraction.coordinate,
+      location: { tableIndex: extraction.tableIndex, row: extraction.row, col: extraction.col },
+      originalValue: extraction.value.trim(),
+      expected: `不早于出生年月后 ${minYears} 年`,
+      message: `「${label}」早于出生年月 + ${minYears} 年，时间线明显倒挂`,
+      autoFixable: false,
+    });
+  };
+
+  compare(enrollmentExtraction, 14, '入学时间');
+  compare(leagueExtraction, 11, '入团时间');
+
+  // 跨年旧表：填表 / 落款日期早于入学时间，或比当前年份早 1 年以上。
+  const applied = probeLabeledCell(parsed, [
+    '填表日期',
+    '申请日期',
+    '落款日期',
+    '填表时间',
+    '申请时间',
+    '落款年月',
+  ]);
+  const appliedDate = yearMonthOf(applied, target);
+  if (!applied || !appliedDate) return;
+
+  const enrollment = yearMonthOf(enrollmentExtraction, target);
+  const now = new Date();
+  const earlierThanEnrollment = enrollment ? monthIndex(appliedDate) < monthIndex(enrollment) : false;
+  const staleByYear = now.getFullYear() - appliedDate.year >= 1;
+  if (!earlierThanEnrollment && !staleByYear) return;
+
+  const current = formatYearMonth(now.getFullYear(), now.getMonth() + 1, target);
+  out.add({
+    code: 'STALE_APPLICATION_DATE',
+    layer: 'cross',
+    severity: 'warning',
+    title: '填表 / 落款日期',
+    coordinate: applied.coordinate,
+    location: { tableIndex: applied.tableIndex, row: applied.row, col: applied.col },
+    originalValue: applied.value.trim(),
+    expected: current,
+    message: earlierThanEnrollment
+      ? `填表日期「${applied.value.trim()}」早于入学时间，疑似沿用了学长旧表`
+      : `填表日期「${applied.value.trim()}」比当前年份早 ${now.getFullYear() - appliedDate.year} 年，疑似旧表没改底部年份`,
+    autoFixable: true,
+    fix: {
+      type: 'cellTextAt',
+      tableIndex: applied.tableIndex,
+      row: applied.row,
+      col: applied.col,
+      newValue: current,
+    },
+  });
+}
+
+/* ------------------------------------------------------------------ */
 /* Entry point                                                         */
 /* ------------------------------------------------------------------ */
 
@@ -1038,6 +1335,12 @@ export function validateDocument(parsed: ParsedDocx, pack: RulePack): Validation
   }
 
   checkCrossField(pack, fields, out);
+
+  // v1.4 · 4 类校园隐形雷区
+  checkPhotoCells(pack, parsed, out);
+  checkPlaceholderResidual(parsed, pack, out);
+  checkCheckboxes(parsed, pack, out);
+  checkTimeline(pack, parsed, out);
 
   const diagnostics = out.all();
   const errorCount = diagnostics.filter((d) => d.severity === 'error').length;

@@ -1,12 +1,27 @@
 import { useMemo, useState } from 'react';
-import { Check, Download, FilePlus2, Loader2, ShieldCheck, Wrench } from 'lucide-react';
+import {
+  Check,
+  ChevronDown,
+  Download,
+  FilePlus2,
+  Loader2,
+  ShieldCheck,
+  Wrench,
+} from 'lucide-react';
 import { downloadBlob } from '../core/batch';
 import { numberIssues } from '../core/diagnostics';
-import { toDocxBlob } from '../core/docxEngine';
+import { applyCellEditsLosslessDetailed, toDocxBlob } from '../core/docxEngine';
 import { humanizeCoordinate } from '../core/humanize';
 import { fixDocument } from '../core/pipeline';
 import { useInspection } from '../hooks/useInspection';
-import type { AppliedFix, Diagnostic, RulePack, SourceFile } from '../types';
+import type {
+  AppliedFix,
+  CellEditPatch,
+  Diagnostic,
+  EditDiffEntry,
+  RulePack,
+  SourceFile,
+} from '../types';
 import { DiagnosticsPanel } from './DiagnosticsPanel';
 import { FormatGuardCard } from './FormatGuardCard';
 import { TablePreview } from './TablePreview';
@@ -20,12 +35,32 @@ interface SingleWorkspaceProps {
 
 type MobileTab = 'preview' | 'diagnostics';
 
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy.buffer;
+}
+
+/** 自动修复的 `AppliedFix` 与原地修改的 `EditDiffEntry` 统一成一份对照历史。 */
+function diffsOf(applied: AppliedFix[]): EditDiffEntry[] {
+  return applied.map((item) => ({
+    field: item.title,
+    coordinate: item.coordinate,
+    before: item.before,
+    after: item.after,
+    source: '自动修复' as const,
+  }));
+}
+
 export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspaceProps) {
   const { parsed, result, busy, error, formatIssue } = useInspection(source, pack);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [flashNonce, setFlashNonce] = useState(0);
   const [fixing, setFixing] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [applied, setApplied] = useState<AppliedFix[]>([]);
+  const [diffs, setDiffs] = useState<EditDiffEntry[]>([]);
+  const [diffOpen, setDiffOpen] = useState(false);
   const [scoreBefore, setScoreBefore] = useState<number | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [mobileTab, setMobileTab] = useState<MobileTab>('preview');
@@ -38,7 +73,7 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
   const fixableCount = result?.autoFixableCount ?? 0;
   /** Discovery → fix → export is closed: hand the primary CTA to the download. */
   const fixCompleted = applied.length > 0 && fixableCount === 0;
-  const scanning = busy || fixing;
+  const scanning = busy || fixing || editing;
 
   const handleSelect = (diagnostic: Diagnostic): void => {
     setActiveId(diagnostic.id);
@@ -53,6 +88,7 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
       const outcome = await fixDocument(parsed, result);
       setScoreBefore(result.score);
       setApplied(outcome.applied);
+      setDiffs(diffsOf(outcome.applied));
       onSourceChange({
         fileName: outcome.fileName,
         bytes: outcome.bytes,
@@ -66,6 +102,33 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
       return null;
     } finally {
       setFixing(false);
+    }
+  };
+
+  /** 原地无损写回：只改目标单元格的 <w:t>，写完立即重新体检。 */
+  const applyEdits = async (edits: CellEditPatch[]): Promise<void> => {
+    if (edits.length === 0) return;
+    setEditing(true);
+    try {
+      const outcome = await applyCellEditsLosslessDetailed(toArrayBuffer(source.bytes), edits);
+      if (outcome.diffs.length === 0) {
+        setStatus('这一格已经是目标内容，无需改写');
+        return;
+      }
+      setScoreBefore(result?.score ?? null);
+      setDiffs((prev) => [...prev, ...outcome.diffs]);
+      setDiffOpen(true);
+      onSourceChange({
+        fileName: source.fileName,
+        bytes: new Uint8Array(outcome.buffer),
+        origin: source.origin,
+        label: source.label,
+      });
+      setStatus(`已原地写回 ${outcome.diffs.length} 处 · 包结构校验通过`);
+    } catch (editError) {
+      setStatus(editError instanceof Error ? editError.message : '原地写回失败');
+    } finally {
+      setEditing(false);
     }
   };
 
@@ -168,7 +231,7 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
         </div>
       </div>
 
-      {applied.length > 0 && (
+      {diffs.length > 0 && (
         <div className="border-b border-pass/30 bg-pass/[0.06] px-4 py-3 sm:px-6">
           <div className="flex flex-wrap items-center gap-3">
             <p className="score-pop text-sm font-semibold text-[#047857] sm:text-base">
@@ -176,7 +239,7 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
               <span className="tabular">
                 {scoreBefore ?? result?.score ?? 0} → {result?.score ?? 0} 分
               </span>
-              <span className="text-ink"> · 已无损修复 {applied.length} 项</span>
+              <span className="text-ink"> · 已无损修改 {diffs.length} 处</span>
             </p>
             {result?.passed && (
               <span className="badge-pop inline-flex items-center gap-1.5 rounded-full bg-pass px-3 py-1 text-2xs font-semibold text-white">
@@ -185,29 +248,57 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
               </span>
             )}
           </div>
-          <ul className="mt-2 flex flex-wrap gap-1.5">
-            {applied.map((item, index) => (
-              <li
-                key={`${item.code}-${index}`}
-                className="inline-flex flex-wrap items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-xs"
-              >
-                <span className="text-muted">{item.title}</span>
-                {item.coordinate && (
-                  <span className="text-2xs text-muted">
-                    {humanizeCoordinate(item.coordinate, item.title)}
+
+          <button
+            type="button"
+            onClick={() => setDiffOpen((open) => !open)}
+            aria-expanded={diffOpen}
+            aria-controls="edit-diff-body"
+            className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-2xs font-medium text-ink transition-colors duration-150 hover:border-accent/40"
+          >
+            <ChevronDown
+              className={`h-3.5 w-3.5 text-muted transition-transform duration-150 ${
+                diffOpen ? '' : '-rotate-90'
+              }`}
+              strokeWidth={1.75}
+              aria-hidden
+            />
+            本次修改明细对照（共 {diffs.length} 处）
+          </button>
+
+          {diffOpen && (
+            <ul id="edit-diff-body" className="mt-2 space-y-1.5">
+              {diffs.map((item, index) => (
+                <li
+                  key={`${item.coordinate}-${index}`}
+                  className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-line bg-surface px-2.5 py-1.5 text-xs"
+                >
+                  <span className="rounded-full border border-line bg-canvas px-2 py-0.5 text-2xs text-muted">
+                    {item.source}
                   </span>
-                )}
-                <span className="font-mono text-ink">{item.before || '（空）'}</span>
-                <span className="text-muted">→</span>
-                <span className="font-mono font-medium text-pass">{item.after}</span>
-              </li>
-            ))}
-          </ul>
+                  <span className="font-medium text-ink">{item.field}</span>
+                  {item.coordinate && (
+                    <span className="text-2xs text-muted">
+                      {humanizeCoordinate(item.coordinate, item.field)}
+                    </span>
+                  )}
+                  <span className="font-mono text-ink">{item.before || '（空）'}</span>
+                  <span className="text-muted" aria-hidden>
+                    →
+                  </span>
+                  <span className="break-all font-mono font-medium text-pass">
+                    {item.after || '（空）'}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+
           {status && <p className="mt-2 font-mono text-2xs text-muted">{status}</p>}
         </div>
       )}
 
-      {applied.length === 0 && result?.passed && !busy && (
+      {diffs.length === 0 && result?.passed && !busy && (
         <div className="border-b border-pass/25 bg-pass/[0.05] px-4 py-2.5 sm:px-6">
           <p className="flex items-center gap-2 text-xs font-medium text-[#047857]">
             <Check className="h-4 w-4" strokeWidth={2} aria-hidden />
@@ -216,7 +307,7 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
         </div>
       )}
 
-      {applied.length === 0 && status && (
+      {diffs.length === 0 && status && (
         <div className="border-b border-line bg-canvas px-4 py-2 sm:px-6">
           <p className="font-mono text-2xs text-ink">{status}</p>
         </div>
@@ -275,6 +366,8 @@ export function SingleWorkspace({ source, pack, onSourceChange }: SingleWorkspac
               numbers={numbers}
               activeId={activeId}
               onSelect={handleSelect}
+              onApplyEdits={applyEdits}
+              editing={editing}
             />
           ) : (
             <div className="flex h-full items-center justify-center text-sm text-muted">

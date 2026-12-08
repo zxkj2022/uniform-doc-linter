@@ -30,6 +30,7 @@ import { DEMO_NOTICES } from '../rules/demoNotices';
 import { getPresetById } from '../rules/presets';
 import type { RuleChangeItem, RulePack, SourceFile } from '../types';
 import { Button } from './ui';
+import { RosterExportPanel } from './RosterExportPanel';
 
 const DOCX_PATTERN = /\.docx$/i;
 const DOC_PATTERN = /\.doc$/i;
@@ -188,6 +189,7 @@ export function AffairsWorkspace({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [loadingDemo, setLoadingDemo] = useState(false);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
+  const [rosterOpen, setRosterOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const { items, busy } = useBatch(files, pack);
@@ -497,6 +499,15 @@ export function AffairsWorkspace({
             >
               导出审核台账 .csv
             </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => setRosterOpen(true)}
+              disabled={busy || items.length === 0}
+              icon={<FileSpreadsheet className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />}
+            >
+              一键汇总成花名册 (.xlsx / .csv)
+            </Button>
             {files.length > 0 && (
               <Button
                 size="sm"
@@ -668,6 +679,10 @@ export function AffairsWorkspace({
         </Button>
         <span className="text-2xs text-muted">需要技术核验时，可在右上角「规则包」里展开原始 JSON。</span>
       </div>
+
+      {rosterOpen && (
+        <RosterExportPanel items={items} pack={pack} onClose={() => setRosterOpen(false)} />
+      )}
     </div>
   );
 }

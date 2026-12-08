@@ -32,8 +32,10 @@ import type {
   BinaryFormatInspection,
   BinaryMagic,
   BodyBlock,
+  CellEditPatch,
   CellModel,
   Diagnostic,
+  EditDiffEntry,
   FieldExtraction,
   FieldRule,
   PageBreakMark,
@@ -791,22 +793,31 @@ export function setCellText(tc: Element, text: string): void {
 export function applyDiagnosticFixes(
   fields: Record<string, FieldExtraction>,
   diagnostics: Diagnostic[],
+  parsed?: ParsedDocx,
 ): AppliedFix[] {
   const applied: AppliedFix[] = [];
   const seen = new Set<string>();
 
   for (const diagnostic of diagnostics) {
     const fix = diagnostic.fix;
-    if (!fix || fix.type !== 'cellText') continue;
-    const field = fields[fix.fieldKey];
-    if (!field?.tc) continue;
-    const dedupeKey = `${fix.fieldKey}::${fix.newValue}`;
+    if (!fix || (fix.type !== 'cellText' && fix.type !== 'cellTextAt')) continue;
+
+    let tc: Element | null = null;
+    let dedupeKey: string;
+    if (fix.type === 'cellText') {
+      tc = fields[fix.fieldKey]?.tc ?? null;
+      dedupeKey = `${fix.fieldKey}::${fix.newValue}`;
+    } else {
+      tc = parsed ? findCellByCoordinate(parsed, fix.tableIndex, fix.row, fix.col)?.tc ?? null : null;
+      dedupeKey = `${fix.tableIndex}:${fix.row}:${fix.col}::${fix.newValue}`;
+    }
+    if (!tc) continue;
     if (seen.has(dedupeKey)) continue;
     seen.add(dedupeKey);
 
-    const before = cellText(field.tc);
+    const before = cellText(tc);
     if (before === fix.newValue) continue;
-    setCellText(field.tc, fix.newValue);
+    setCellText(tc, fix.newValue);
     applied.push({
       code: diagnostic.code,
       title: diagnostic.title,
@@ -816,6 +827,171 @@ export function applyDiagnosticFixes(
     });
   }
   return applied;
+}
+
+/* ------------------------------------------------------------------ */
+/* Coordinate-addressed lookup                                         */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Find the origin cell that owns a logical coordinate.
+ * Vertically merged continuations resolve to their merge origin, so a patch
+ * always lands on the `<w:tc>` that actually holds the text.
+ */
+export function findCellByCoordinate(
+  parsed: ParsedDocx,
+  tableIndex: number,
+  row: number,
+  col: number,
+): CellModel | null {
+  const table = parsed.tables.find((item) => item.index === tableIndex);
+  if (!table) return null;
+  for (const cells of table.rows) {
+    for (const cell of cells) {
+      if (cell.continuation) continue;
+      if (cell.row === row && cell.col === col) return cell;
+    }
+  }
+  return null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Photo cell probe                                                    */
+/* ------------------------------------------------------------------ */
+
+/** 标签 / 提示文字命中即视为证件照格。 */
+const PHOTO_LABEL = /照片|寸照|证件照|近照|免冠[^。\n]{0,4}照/;
+/** 还没被照片替换掉的模板提示语。 */
+const PHOTO_RESIDUAL = /粘贴[^。\n]{0,10}照|此处[^。\n]{0,8}贴|贴[^。\n]{0,6}照片|请贴/;
+
+export interface PhotoCellProbe {
+  tableIndex: number;
+  row: number;
+  col: number;
+  coordinate: string;
+  text: string;
+  tc: Element;
+  /** `<w:drawing>` / `<w:pict>` / `<a:blip>` present inside the cell. */
+  hasImage: boolean;
+  /** `cx / cy` from `<wp:extent>`, `null` when no extent is declared. */
+  aspect: number | null;
+  /** The template prompt ("粘贴一寸免冠近照") is still sitting in the cell. */
+  residualPrompt: boolean;
+}
+
+function imageNodesIn(tc: Element): boolean {
+  return (
+    descendantElements(tc, 'drawing').length > 0 ||
+    descendantElements(tc, 'pict').length > 0 ||
+    descendantElements(tc, 'blip').length > 0
+  );
+}
+
+function extentAspect(tc: Element): number | null {
+  for (const extent of descendantElements(tc, 'extent')) {
+    const cx = Number.parseInt(extent.getAttribute('cx') ?? '', 10);
+    const cy = Number.parseInt(extent.getAttribute('cy') ?? '', 10);
+    if (Number.isFinite(cx) && Number.isFinite(cy) && cx > 0 && cy > 0) return cx / cy;
+  }
+  return null;
+}
+
+/**
+ * Every cell that looks like a 证件照格 — either because its own text names a
+ * photo, or because it already carries an image. Vertically merged big cells
+ * on the right edge resolve to their merge origin.
+ */
+export function probePhotoCells(parsed: ParsedDocx): PhotoCellProbe[] {
+  const probes: PhotoCellProbe[] = [];
+  for (const table of parsed.tables) {
+    for (const cells of table.rows) {
+      for (const cell of cells) {
+        if (cell.continuation) continue;
+        const hasImage = imageNodesIn(cell.tc);
+        if (!hasImage && !PHOTO_LABEL.test(cell.text)) continue;
+        probes.push({
+          tableIndex: table.index,
+          row: cell.row,
+          col: cell.col,
+          coordinate: coordinateLabel(table.index, cell.row, cell.col),
+          text: cell.text,
+          tc: cell.tc,
+          hasImage,
+          aspect: hasImage ? extentAspect(cell.tc) : null,
+          residualPrompt: PHOTO_RESIDUAL.test(cell.text),
+        });
+      }
+    }
+  }
+  return probes;
+}
+
+/* ------------------------------------------------------------------ */
+/* Lossless, coordinate-addressed write-back                           */
+/* ------------------------------------------------------------------ */
+
+export interface LosslessEditOutcome {
+  buffer: ArrayBuffer;
+  diffs: EditDiffEntry[];
+  /** Empty when `verifyPackage()` found nothing — the only accepted state. */
+  problems: string[];
+}
+
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy.buffer;
+}
+
+/**
+ * Write a set of coordinate-addressed cell edits back into a `.docx` buffer.
+ *
+ * Only the targeted `<w:t>` nodes change: `<w:rPr>`, borders, column widths,
+ * merge properties and every untouched OPC part stay byte-identical. The
+ * repacked archive is always pushed through `verifyPackage()` — a structural
+ * problem throws instead of shipping a file Word would refuse to open.
+ */
+export async function applyCellEditsLosslessDetailed(
+  buffer: ArrayBuffer,
+  edits: CellEditPatch[],
+): Promise<LosslessEditOutcome> {
+  const parsed = await parseDocx(buffer, 'lossless-edit.docx');
+  const diffs: EditDiffEntry[] = [];
+
+  for (const edit of edits) {
+    const cell = findCellByCoordinate(parsed, edit.tableIndex, edit.row, edit.col);
+    if (!cell) continue;
+    const before = cellText(cell.tc);
+    if (before === edit.newValue) continue;
+    setCellText(cell.tc, edit.newValue);
+    diffs.push({
+      field: edit.label,
+      coordinate: coordinateLabel(edit.tableIndex, edit.row, edit.col),
+      before,
+      after: edit.newValue,
+      source: edit.source,
+    });
+  }
+
+  const bytes = await rebuildDocx(parsed);
+  const problems = await verifyPackage(bytes);
+  if (problems.length > 0) {
+    throw new Error(`写回后包结构校验未通过：${problems.join('；')}`);
+  }
+
+  return { buffer: toArrayBuffer(bytes), diffs, problems };
+}
+
+/**
+ * Lossless write-back entry point: returns the repacked `.docx` buffer, already
+ * verified by `verifyPackage()`.
+ */
+export async function applyCellEditsLossless(
+  buffer: ArrayBuffer,
+  edits: CellEditPatch[],
+): Promise<ArrayBuffer> {
+  const outcome = await applyCellEditsLosslessDetailed(buffer, edits);
+  return outcome.buffer;
 }
 
 /** Serialise `word/document.xml` with the declaration Word expects. */

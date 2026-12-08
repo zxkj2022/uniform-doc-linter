@@ -9,7 +9,12 @@ import { SingleWorkspace } from './components/SingleWorkspace';
 import { TopBar, type NavKey } from './components/TopBar';
 import { UploadPanel } from './components/UploadPanel';
 import { expandZip, type RawFile } from './core/batch';
-import { DEMO_SAMPLES, generateAllDemoSamples, generateDemoSample } from './core/demoGenerator';
+import {
+  DEMO_SAMPLES,
+  generateAllDemoSamples,
+  generateDemoSample,
+  generateV14DemoSample,
+} from './core/demoGenerator';
 import { parseRuleShareHash } from './core/ruleShare';
 import { DEFAULT_PRESET_ID, getDefaultPreset, getPresetById } from './rules/presets';
 import type { RulePack, SourceFile } from './types';
@@ -113,6 +118,24 @@ export function App() {
     setError(null);
     try {
       const sample = await generateDemoSample(index);
+      setSingleSource({
+        fileName: sample.fileName,
+        bytes: sample.bytes,
+        origin: 'demo',
+        label: sample.meta.label,
+      });
+    } catch (sampleError) {
+      setError(sampleError instanceof Error ? sampleError.message : '演示样表生成失败');
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  const loadV14Sample = useCallback(async (index: number): Promise<void> => {
+    setBusy(true);
+    setError(null);
+    try {
+      const sample = await generateV14DemoSample(index);
       setSingleSource({
         fileName: sample.fileName,
         bytes: sample.bytes,
@@ -344,6 +367,7 @@ export function App() {
               onFiles={(files) => void handleFiles(files)}
               onLoadDemo={handleLoadDemo}
               onLoadSample={handleLoadSample}
+              onLoadV14Sample={(index) => void loadV14Sample(index)}
               onPickPreset={handlePresetChange}
             />
           )
@@ -362,6 +386,7 @@ export function App() {
             onFiles={(files) => void handleFiles(files)}
             onLoadDemo={handleLoadDemo}
             onLoadSample={handleLoadSample}
+            onLoadV14Sample={(index) => void loadV14Sample(index)}
             onPickPreset={handlePresetChange}
           />
         )}

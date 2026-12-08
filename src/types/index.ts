@@ -242,7 +242,46 @@ export type DiagnosticLayer = 'file' | 'layout' | 'field' | 'cross';
 
 export type FixAction =
   | { type: 'cellText'; fieldKey: string; newValue: string }
+  | {
+      /** Coordinate-addressed write-back for cells that are not rule-pack fields. */
+      type: 'cellTextAt';
+      tableIndex: number;
+      row: number;
+      col: number;
+      newValue: string;
+    }
   | { type: 'rename'; newFileName: string };
+
+/** Where a change came from — shown in the 修改明细对照 panel. */
+export type EditSource =
+  | '自动修复'
+  | '手动补填'
+  | '冲突裁决'
+  | '勾选点选'
+  | '占位清理'
+  | '日期更新';
+
+/** One lossless write-back request addressed by logical cell coordinate. */
+export interface CellEditPatch {
+  tableIndex: number;
+  row: number;
+  col: number;
+  newValue: string;
+  /** Field name / label used in the change history. */
+  label: string;
+  source: EditSource;
+}
+
+/** One entry of the 逐项修改对照 history. */
+export interface EditDiffEntry {
+  /** 字段名 / 坐标标签。 */
+  field: string;
+  /** `Table 1 · R2C4` */
+  coordinate: string;
+  before: string;
+  after: string;
+  source: EditSource;
+}
 
 export interface Diagnostic {
   id: string;
