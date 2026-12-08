@@ -7,6 +7,14 @@ import { BinaryFormatError, inspectBinaryFormat } from './docxEngine';
 import { fixDocument, inspectBytes } from './pipeline';
 import { inspectPdf, isPdfDocument } from './pdfInspector';
 import type { PdfInspection } from './pdfInspector';
+import {
+  SENSITIVE_ID_LABEL,
+  auditCrossFiles,
+  collisionMemberIds,
+  plagiarismMemberIds,
+  type CrossFileAuditResult,
+  type CrossFileMember,
+} from './crossFileAudit';
 import type {
   AppliedFix,
   BinaryFormatInspection,
@@ -386,9 +394,59 @@ export function describeIssue(diagnostic: Diagnostic): string {
 }
 
 /** Plain-text reject list, ready to paste into a QQ / WeChat group. */
-export function buildRejectMessage(items: BatchItem[]): string {
+/** 跨文件风控成员（由批审大盘从每份文档的提取结果组装）。 */
+export function crossFileMembersOf(items: BatchItem[]): CrossFileMember[] {  return items
+    .filter((item) => item.result)
+    .map((item) => {
+      const fields = item.result!.fields;
+      return {
+        id: item.id,
+        fileName: item.fileName,
+        name: fields.name?.value.trim() || extractNameFromFileName(item.fileName),
+        idCard: fields.idCard?.value.trim() ?? '',
+        phone: fields.phone?.value.trim() ?? '',
+        studentId: fields.studentId?.value.trim() ?? '',
+        reasonText: [
+          fields.reason?.value,
+          fields.deeds?.value,
+          fields.selfEvaluation?.value,
+          fields.summary?.value,
+          fields.aidReason?.value,
+          fields.applyReason?.value,
+          fields.autobiography?.value,
+          fields.researchContent?.value,
+          fields.abstract?.value,
+        ]
+          .filter((value): value is string => typeof value === 'string' && value.trim() !== '')
+          .join('\n'),
+      };
+    });
+}
+
+/** 批量审阅 ≥ 2 份文档时的跨文件撞号 + 雷同风控。 */
+export function auditBatchCrossFiles(items: BatchItem[]): CrossFileAuditResult {
+  return auditCrossFiles(crossFileMembersOf(items));
+}
+
+/** 命中撞号 / 雷同的成员 id 集合，供大盘标红。 */
+export function crossRiskMemberIds(result: CrossFileAuditResult): {
+  collisions: Set<string>;
+  plagiarism: Set<string>;
+} {
+  return {
+    collisions: collisionMemberIds(result),
+    plagiarism: plagiarismMemberIds(result),
+  };
+}
+
+export function buildRejectMessage(
+  items: BatchItem[],
+  crossAudit?: CrossFileAuditResult,
+): string {
   const failed = items.filter((item) => item.result && rejectIssues(item.result).length > 0);
-  if (failed.length === 0) return '本次提交的材料全部通过格式质检，无需退回修改。';
+  if (failed.length === 0 && (!crossAudit || (crossAudit.collisions.length === 0 && crossAudit.plagiarism.length === 0))) {
+    return '本次提交的材料全部通过格式质检，无需退回修改。';
+  }
 
   const lines: string[] = [
     `【UniForm · 格度】退回修改清单（共 ${failed.length} 人）`,
@@ -405,6 +463,23 @@ export function buildRejectMessage(items: BatchItem[]): string {
       '未识别姓名';
     const issues = rejectIssues(result).map((d, index) => `${index + 1}. ${describeIssue(d)}`);
     lines.push(`@${name}：${issues.join('；')}`);
+  }
+
+  if (crossAudit && (crossAudit.collisions.length > 0 || crossAudit.plagiarism.length > 0)) {
+    lines.push('', '【跨文件风控】');
+    for (const collision of crossAudit.collisions) {
+      const who = collision.members.map((member) => member.name || member.fileName).join(' / ');
+      lines.push(
+        `撞号预警：${who} 的${SENSITIVE_ID_LABEL[collision.kind]}完全相同（${collision.value}），疑似拿旧表改漏了`,
+      );
+    }
+    for (const pair of crossAudit.plagiarism) {
+      lines.push(
+        `雷同预警：${pair.a.name || pair.a.fileName} 与 ${pair.b.name || pair.b.fileName} 的申请理由相似度 ${Math.round(
+          pair.similarity * 100,
+        )}%`,
+      );
+    }
   }
 
   lines.push('', '—— 由 UniForm · 格度 本地离线引擎生成，文件未上传任何服务器');

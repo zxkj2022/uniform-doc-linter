@@ -1,12 +1,14 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   Code2,
   Eraser,
   IdCard,
+  ImagePlus,
   Loader2,
   MapPin,
   PenLine,
+  ShieldCheck,
   SquareCheckBig,
   Wrench,
 } from 'lucide-react';
@@ -21,6 +23,7 @@ import {
 import type {
   CellEditPatch,
   Diagnostic,
+  DocxOperation,
   EditSource,
   RulePack,
   Severity,
@@ -38,6 +41,13 @@ interface DiagnosticsPanelProps {
   onSelect: (diagnostic: Diagnostic) => void;
   /** 原地无损写回；缺省时卡片只展示说明，不提供补填控件。 */
   onApplyEdits?: (edits: CellEditPatch[]) => Promise<void>;
+  /** 包级无损操作（净表 / 脱敏 / 抬头补填）。 */
+  onApplyOperations?: (ops: DocxOperation[]) => Promise<void>;
+  /** 选择照片后在本地按 5:7 裁剪并无损贴入照片格。 */
+  onEmbedPhoto?: (location: NonNullable<Diagnostic['location']>, file: File) => Promise<void>;
+  /** 盲审敏感词（本人姓名 / 学号 / 导师 / 学院简称）。 */
+  blindTerms?: string[];
+  onBlindTermsChange?: (terms: string[]) => void;
   /** 写回进行中。 */
   editing?: boolean;
 }
@@ -59,7 +69,17 @@ const INLINE_FILL_CODES = new Set([
   'ID_DATE',
   'ID_CHECKSUM',
   'ID_INVALID',
+  'OUTER_HEADER_UNFILLED',
 ]);
+
+/** 净表 / 脱敏类一键按钮的文案。 */
+const OPERATION_LABEL: Record<string, string> = {
+  compressTrailingEmptyParagraphs: '一键压扁文末空行',
+  acceptRevisions: '一键接受全部修订',
+  stripComments: '一键剥离全部批注',
+  clearRedTemplateHints: '一键清理红字说明',
+  blindDesensitize: '一键无损全文档盲审脱敏',
+};
 
 const ID_CARD_CODES = new Set(['ID_LENGTH', 'ID_FORMAT', 'ID_REGION', 'ID_DATE', 'ID_CHECKSUM', 'ID_INVALID']);
 
@@ -89,6 +109,10 @@ interface DiagnosticActionsProps {
   pack: RulePack;
   result: ValidationResult;
   onApplyEdits: (edits: CellEditPatch[]) => Promise<void>;
+  onApplyOperations?: (ops: DocxOperation[]) => Promise<void>;
+  onEmbedPhoto?: (location: NonNullable<Diagnostic['location']>, file: File) => Promise<void>;
+  blindTerms?: string[];
+  onBlindTermsChange?: (terms: string[]) => void;
   editing: boolean;
 }
 
@@ -97,6 +121,9 @@ function DiagnosticActions({
   pack,
   result,
   onApplyEdits,
+  onApplyOperations,
+  onEmbedPhoto,
+  blindTerms,
   editing,
 }: DiagnosticActionsProps) {
   const [fillOpen, setFillOpen] = useState(false);
@@ -104,6 +131,7 @@ function DiagnosticActions({
   const [idOpen, setIdOpen] = useState(false);
   const [idDraft, setIdDraft] = useState(result.fields.idCard?.value ?? '');
   const [pending, setPending] = useState(false);
+  const photoInput = useRef<HTMLInputElement>(null);
 
   const busy = pending || editing;
   const location = diagnostic.location;
@@ -115,6 +143,27 @@ function DiagnosticActions({
       await onApplyEdits(edits);
       setFillOpen(false);
       setIdOpen(false);
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const runOperation = async (ops: DocxOperation[]): Promise<void> => {
+    if (!onApplyOperations) return;
+    setPending(true);
+    try {
+      await onApplyOperations(ops);
+      setFillOpen(false);
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const runPhoto = async (file: File): Promise<void> => {
+    if (!onEmbedPhoto || !location) return;
+    setPending(true);
+    try {
+      await onEmbedPhoto(location, file);
     } finally {
       setPending(false);
     }
@@ -207,7 +256,7 @@ function DiagnosticActions({
     );
   }
 
-  /* ---------------- 勾选框一键点选 ---------------- */
+  /* ---------------- 勾选框一键点选（三轨无损改写） ---------------- */
   if (diagnostic.code === 'CHECKBOX_UNSELECTED') {
     if (!location) return null;
     const options = parseCheckboxOptions(diagnostic.originalValue);
@@ -224,12 +273,15 @@ function DiagnosticActions({
               disabled={busy}
               onClick={() =>
                 void run([
-                  patchOf(
-                    location,
-                    applyCheckboxChoice(diagnostic.originalValue, index),
-                    label,
-                    '勾选点选',
-                  ),
+                  {
+                    ...patchOf(
+                      location,
+                      applyCheckboxChoice(diagnostic.originalValue, index),
+                      label,
+                      '勾选点选',
+                    ),
+                    checkbox: { index, checked: true },
+                  },
                 ])
               }
               className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink transition-colors duration-150 hover:border-accent/40 hover:bg-accent/[0.04] disabled:cursor-not-allowed disabled:text-muted"
@@ -239,6 +291,128 @@ function DiagnosticActions({
             </button>
           ))}
         </div>
+      </div>
+    );
+  }
+
+  /* ---------------- 证件照：本地 5:7 裁剪 + 无损嵌表 ---------------- */
+  if (diagnostic.code === 'PHOTO_MISSING' || diagnostic.code === 'PHOTO_ASPECT_DISTORTED') {
+    if (!location || !onEmbedPhoto) return null;
+    return (
+      <div className="mt-2">
+        <input
+          ref={photoInput}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = '';
+            if (file) void runPhoto(file);
+          }}
+        />
+        <Button
+          size="sm"
+          variant="primary"
+          disabled={busy}
+          onClick={() => photoInput.current?.click()}
+          icon={
+            busy ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.75} aria-hidden />
+            ) : (
+              <ImagePlus className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
+            )
+          }
+        >
+          选择照片自动裁剪贴入
+        </Button>
+        <p className="mt-1 text-2xs text-muted">
+          照片只在浏览器本地按 5:7 裁剪成 295 × 413 后贴入表格，绝不上传。
+        </p>
+      </div>
+    );
+  }
+
+  /* ---------------- 盲审泄露：敏感词输入 + 一键脱敏 ---------------- */
+  if (diagnostic.code === 'BLIND_REVIEW_LEAK') {
+    const terms = blindTerms ?? [];
+    return (
+      <div className="mt-2 space-y-2">
+        {onApplyOperations && terms.length > 0 && (
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={busy}
+            onClick={() => void runOperation([{ kind: 'blindDesensitize', terms }])}
+            icon={
+              busy ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.75} aria-hidden />
+              ) : (
+                <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
+              )
+            }
+          >
+            一键无损全文档盲审脱敏
+          </Button>
+        )}
+      </div>
+    );
+  }
+
+  /* ---------------- 表外抬头段落：原地补填 ---------------- */
+  if (diagnostic.fix?.type === 'docxOp' && diagnostic.fix.op.kind === 'setParagraphText') {
+    const paragraphIndex = diagnostic.fix.op.paragraphIndex;
+    if (!onApplyOperations) return null;
+    return (
+      <div className="mt-2 rounded-xl border border-line bg-canvas p-2.5">
+        <label htmlFor={`outer-${diagnostic.id}`} className="block text-2xs text-muted">
+          表外抬头整段内容（补全后直接写回该段落）
+        </label>
+        <textarea
+          id={`outer-${diagnostic.id}`}
+          value={draft}
+          rows={2}
+          onChange={(event) => setDraft(event.target.value)}
+          className="thin-scroll mt-1 w-full resize-y rounded-lg border border-line bg-surface p-2 text-xs leading-relaxed text-ink focus:border-accent"
+        />
+        <Button
+          size="sm"
+          variant="primary"
+          className="mt-2"
+          disabled={busy || draft.trim() === ''}
+          onClick={() =>
+            void runOperation([
+              { kind: 'setParagraphText', paragraphIndex, newText: draft.trim() },
+            ])
+          }
+        >
+          写入抬头并复检
+        </Button>
+      </div>
+    );
+  }
+
+  /* ---------------- 净表黑科技：一键包级无损操作 ---------------- */
+  if (diagnostic.fix?.type === 'docxOp' && diagnostic.fix.op.kind !== 'setParagraphText') {
+    const op = diagnostic.fix.op;
+    if (!onApplyOperations) return null;
+    return (
+      <div className="mt-2">
+        <Button
+          size="sm"
+          variant="primary"
+          disabled={busy}
+          onClick={() => void runOperation([op])}
+          icon={
+            busy ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.75} aria-hidden />
+            ) : (
+              <Wrench className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
+            )
+          }
+        >
+          {OPERATION_LABEL[op.kind] ?? '一键无损修复'}
+        </Button>
       </div>
     );
   }
@@ -382,6 +556,10 @@ export function DiagnosticsPanel({
   activeId,
   onSelect,
   onApplyEdits,
+  onApplyOperations,
+  onEmbedPhoto,
+  blindTerms,
+  onBlindTermsChange,
   editing = false,
 }: DiagnosticsPanelProps) {
   const [filter, setFilter] = useState<Filter>('all');
@@ -426,6 +604,54 @@ export function DiagnosticsPanel({
             : `还有 ${result.errorCount} 处必须改，改完就能交。`}
         </p>
       </div>
+
+      {/* 盲审专检：敏感词输入框常驻，泄露点出现在下方卡片里 */}
+      {pack.features?.blindReview && onBlindTermsChange && (
+        <section
+          aria-label="盲审敏感词"
+          className="border-b border-line bg-accent/[0.04] px-4 py-3"
+        >
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="h-4 w-4 text-accent" strokeWidth={1.75} aria-hidden />
+            <h3 className="text-xs font-semibold text-ink">盲审脱敏专检</h3>
+          </div>
+          <label htmlFor="blind-terms" className="mt-2 block text-2xs text-muted">
+            敏感关键词（逗号分隔：本人姓名 / 学号 / 导师姓名 / 学院或实验室简称）
+          </label>
+          <input
+            id="blind-terms"
+            type="text"
+            value={(blindTerms ?? []).join('，')}
+            onChange={(event) =>
+              onBlindTermsChange(
+                event.target.value
+                  .split(/[，,、;\s]+/)
+                  .map((item) => item.trim())
+                  .filter((item) => item.length >= 2),
+              )
+            }
+            placeholder="例如：林清扬，2024010101，王思远"
+            className="mt-1 w-full rounded-lg border border-line bg-surface px-2 py-1.5 text-xs text-ink focus:border-accent"
+          />
+          <p className="mt-1 text-2xs text-muted">
+            扫描范围：正文、表格、页眉页脚、批注与文档作者元数据；仅在本机比对，不上传。
+          </p>
+          {onApplyOperations && (blindTerms ?? []).length > 0 && (
+            <Button
+              size="sm"
+              variant="primary"
+              className="mt-2"
+              disabled={editing}
+              onClick={() =>
+                void onApplyOperations([{ kind: 'blindDesensitize', terms: blindTerms ?? [] }])
+              }
+              icon={<ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />}
+            >
+              一键无损全文档盲审脱敏
+            </Button>
+          )}
+        </section>
+      )}
 
       <div className="border-b border-line px-4 py-2">
         <Segmented<Filter>
@@ -518,23 +744,29 @@ export function DiagnosticsPanel({
                   </p>
                 </button>
 
-                {onApplyEdits && (
+                {(onApplyEdits || onApplyOperations || onEmbedPhoto) && (
                   <DiagnosticActions
                     diagnostic={diagnostic}
                     pack={pack}
                     result={result}
-                    onApplyEdits={onApplyEdits}
+                    onApplyEdits={onApplyEdits ?? (async () => undefined)}
+                    onApplyOperations={onApplyOperations}
+                    onEmbedPhoto={onEmbedPhoto}
+                    blindTerms={blindTerms}
+                    onBlindTermsChange={onBlindTermsChange}
                     editing={editing}
                   />
                 )}
 
                 <div className="mt-2 flex flex-wrap items-center gap-2">
-                  {diagnostic.autoFixable && diagnostic.fix?.type !== 'cellTextAt' && (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-accent/30 bg-accent/[0.06] px-2 py-0.5 text-2xs font-medium text-accent">
-                      <Wrench className="h-3 w-3" strokeWidth={1.75} aria-hidden />
-                      点「一键修复」可自动改好
-                    </span>
-                  )}
+                  {diagnostic.autoFixable &&
+                    diagnostic.fix?.type !== 'cellTextAt' &&
+                    diagnostic.fix?.type !== 'docxOp' && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-accent/30 bg-accent/[0.06] px-2 py-0.5 text-2xs font-medium text-accent">
+                        <Wrench className="h-3 w-3" strokeWidth={1.75} aria-hidden />
+                        点「一键修复」可自动改好
+                      </span>
+                    )}
                   <button
                     type="button"
                     onClick={() => toggleTech(diagnostic.id)}

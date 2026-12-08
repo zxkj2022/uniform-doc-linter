@@ -41,9 +41,9 @@ const pack = scholarshipRulePack;
 /* 6 套校园表格预设                                                    */
 /* ------------------------------------------------------------------ */
 
-describe('v1.3 · 大一到大四 6 套场景预设', () => {
-  it('共 6 套预设，全部通过 validateRulePack', () => {
-    expect(SCENARIO_PRESETS).toHaveLength(6);
+describe('v1.3 · 大一到大四 9 套场景预设', () => {
+  it('共 9 套预设，全部通过 validateRulePack', () => {
+    expect(SCENARIO_PRESETS).toHaveLength(9);
     for (const preset of SCENARIO_PRESETS) {
       const roundTrip = validateRulePack(JSON.parse(JSON.stringify(preset.pack)));
       expect(roundTrip.id, preset.id).toBe(preset.id);
@@ -81,15 +81,15 @@ describe('v1.3 · 大一到大四 6 套场景预设', () => {
     expect(internshipPack.fields.find((f) => f.key === 'summary')?.minLength).toBe(150);
   });
 
-  it('场景矩阵覆盖 6 张表且都能映射到真实预设', () => {
-    expect(SCENARIO_MATRIX).toHaveLength(6);
+  it('场景矩阵覆盖 9 张表且都能映射到真实预设', () => {
+    expect(SCENARIO_MATRIX).toHaveLength(9);
     const presetIds = new Set(SCENARIO_PRESETS.map((preset) => preset.id));
     for (const entry of SCENARIO_MATRIX) {
       expect(presetIds.has(entry.presetId), entry.presetId).toBe(true);
       expect(entry.pitfall.length).toBeGreaterThan(0);
       expect(entry.grade.length).toBeGreaterThan(0);
     }
-    expect(new Set(SCENARIO_MATRIX.map((entry) => entry.presetId)).size).toBe(6);
+    expect(new Set(SCENARIO_MATRIX.map((entry) => entry.presetId)).size).toBe(9);
   });
 });
 

@@ -961,3 +961,412 @@ export async function generateDemoSample(index: number): Promise<GeneratedSample
 export async function generateAllDemoSamples(): Promise<GeneratedSample[]> {
   return Promise.all(DEMO_SAMPLES.map((_, index) => generateDemoSample(index)));
 }
+
+/* ------------------------------------------------------------------ */
+/* v1.5.1 · 综合深度雷区 + 盲审泄密演示样表                             */
+/* ------------------------------------------------------------------ */
+
+const COMMENTS_TYPE =
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml';
+const HEADER_TYPE =
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml';
+
+/** `<w:sym w:font="Wingdings 2">` 勾选框（未选 00A3，已选 0052）。 */
+function symCheckboxRun(char: string, label: string): string {
+  const props = rPr('宋体', 21, false);
+  return (
+    `<w:r>${props}<w:sym w:font="Wingdings 2" w:char="${char}"/></w:r>` +
+    `<w:r>${props}<w:t xml:space="preserve">${esc(label)}</w:t></w:r>`
+  );
+}
+
+/** 红字填表说明。 */
+function redHintRun(text: string): string {
+  return (
+    `<w:r><w:rPr><w:rFonts w:ascii="宋体" w:eastAsia="宋体" w:hAnsi="宋体" w:cs="宋体"/>` +
+    `<w:color w:val="FF0000"/><w:sz w:val="18"/><w:szCs w:val="18"/></w:rPr>` +
+    `<w:t xml:space="preserve">${esc(text)}</w:t></w:r>`
+  );
+}
+
+async function buildPackage(parts: Record<string, string | Uint8Array>): Promise<Uint8Array> {
+  const zip = new JSZip();
+  for (const [name, content] of Object.entries(parts)) zip.file(name, content);
+  return zip.generateAsync({
+    type: 'uint8array',
+    compression: 'DEFLATE',
+    compressionOptions: { level: 6 },
+    mimeType: DOCX_MIME,
+  });
+}
+
+const SECT_PR =
+  '<w:sectPr>' +
+  '<w:pgSz w:w="11906" w:h="16838"/>' +
+  '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="851" w:footer="992" w:gutter="0"/>' +
+  '<w:cols w:space="425"/>' +
+  '<w:docGrid w:type="lines" w:linePitch="312"/>' +
+  '</w:sectPr>';
+
+function wrapDocument(body: string): string {
+  return (
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n` +
+    `<w:document ${W} ${R} ${WP} ${A} ${PIC}><w:body>${body}</w:body></w:document>`
+  );
+}
+
+function contentTypesWith(extraOverrides: string): string {
+  return CONTENT_TYPES.replace('</Types>', `  ${extraOverrides}\n</Types>`);
+}
+
+function documentRelsWith(extraRelationships: string): string {
+  return DOCUMENT_RELS.replace('</Relationships>', `  ${extraRelationships}\n</Relationships>`);
+}
+
+/** 样表 A：综合深度雷区（符号勾选框 / 文末空行 / 修订 / 批注 / 红字 / 断档 / 预算加总）。 */
+async function buildV151DeepDocx(): Promise<Uint8Array> {
+  const grid = [1400, 2200, 1400, 2200];
+  const span3 = grid[1] + grid[2] + grid[3];
+
+  const mainRows = [
+    row([
+      labelCell('姓名', grid[0], { width: grid[0] }),
+      valueCell(run('裴知微', { size: VALUE_SIZE }), grid[1], { width: grid[1] }),
+      labelCell('学号', grid[2], { width: grid[2] }),
+      valueCell(run('2024010110', { size: VALUE_SIZE }), grid[3], { width: grid[3] }),
+    ]),
+    row([
+      labelCell('联系电话', grid[0], { width: grid[0] }),
+      valueCell(run('13905718842', { size: VALUE_SIZE }), grid[1], { width: grid[1] }),
+      labelCell('身份证号', grid[2], { width: grid[2] }),
+      valueCell(run(makeIdCard('330106', 2005, 3, 15, 42), { size: VALUE_SIZE }), grid[3], {
+        width: grid[3],
+      }),
+    ]),
+    row(
+      [
+        labelCell('申请理由', grid[0], { width: grid[0], valign: 'top' }),
+        cell([paragraph(run(LONG_REASON.join('')), { align: 'both', indentFirstLine: 420 })], {
+          width: span3,
+          span: 3,
+          valign: 'top',
+          align: 'both',
+        }),
+      ],
+      1500,
+    ),
+    row([
+      labelCell('申请类型', grid[0], { width: grid[0] }),
+      cell(
+        [
+          paragraph(
+            symCheckboxRun('00A3', '博士') + symCheckboxRun('00A3', '硕士'),
+            { align: 'left' },
+          ),
+        ],
+        { width: span3, span: 3, align: 'left' },
+      ),
+    ]),
+  ];
+
+  const resumeGrid = [1800, 3000, 2400];
+  const resumeRows = [
+    row([
+      labelCell('起止时间', resumeGrid[0], { width: resumeGrid[0] }),
+      labelCell('学校或单位', resumeGrid[1], { width: resumeGrid[1] }),
+      labelCell('职务', resumeGrid[2], { width: resumeGrid[2] }),
+    ]),
+    row([
+      valueCell(run('2023.09-2024.01'), resumeGrid[0], { width: resumeGrid[0] }),
+      valueCell(run('公共管理学院'), resumeGrid[1], { width: resumeGrid[1] }),
+      valueCell(run('学习委员'), resumeGrid[2], { width: resumeGrid[2] }),
+    ]),
+    row([
+      valueCell(run('2024.06-2025.01'), resumeGrid[0], { width: resumeGrid[0] }),
+      valueCell(run('公共管理学院'), resumeGrid[1], { width: resumeGrid[1] }),
+      valueCell('', resumeGrid[2], { width: resumeGrid[2] }),
+    ]),
+  ];
+
+  const budgetGrid = [4000, 3200];
+  const budgetRows = [
+    row([
+      labelCell('项目名称', budgetGrid[0], { width: budgetGrid[0] }),
+      labelCell('金额', budgetGrid[1], { width: budgetGrid[1] }),
+    ]),
+    row([
+      valueCell(run('调研差旅'), budgetGrid[0], { width: budgetGrid[0] }),
+      valueCell(run('2000'), budgetGrid[1], { width: budgetGrid[1] }),
+    ]),
+    row([
+      valueCell(run('问卷印刷'), budgetGrid[0], { width: budgetGrid[0] }),
+      valueCell(run('500'), budgetGrid[1], { width: budgetGrid[1] }),
+    ]),
+    row([
+      valueCell(run('数据处理'), budgetGrid[0], { width: budgetGrid[0] }),
+      valueCell(run('800'), budgetGrid[1], { width: budgetGrid[1] }),
+    ]),
+    row([
+      labelCell('合计', budgetGrid[0], { width: budgetGrid[0] }),
+      valueCell(run('3000'), budgetGrid[1], { width: budgetGrid[1] }),
+    ]),
+  ];
+
+  const revisionParagraph =
+    '<w:p><w:pPr><w:spacing w:before="160" w:after="0" w:line="260" w:lineRule="auto"/></w:pPr>' +
+    `<w:r>${rPr('宋体', 21, false)}<w:t xml:space="preserve">本人承诺：</w:t></w:r>` +
+    '<w:ins w:id="10" w:author="裴知微" w:date="2026-09-01T08:00:00Z">' +
+    `<w:r>${rPr('宋体', 21, false)}<w:t xml:space="preserve">以上情况属实</w:t></w:r>` +
+    '</w:ins>' +
+    '<w:del w:id="11" w:author="裴知微" w:date="2026-09-01T08:00:00Z">' +
+    `<w:r>${rPr('宋体', 21, false)}<w:delText xml:space="preserve">旧的承诺内容</w:delText></w:r>` +
+    '</w:del>' +
+    '</w:p>';
+
+  const commentedParagraph =
+    '<w:p><w:pPr><w:spacing w:before="120" w:after="0" w:line="260" w:lineRule="auto"/></w:pPr>' +
+    '<w:commentRangeStart w:id="1"/>' +
+    `<w:r>${rPr('宋体', 18, false)}<w:t xml:space="preserve">注：本表一式两份。</w:t></w:r>` +
+    '<w:commentRangeEnd w:id="1"/>' +
+    `<w:r>${rPr('宋体', 18, false)}<w:commentReference w:id="1"/></w:r>` +
+    '</w:p>';
+
+  const body = [
+    paragraph(run('××大学 2025—2026 学年评优评先申请表', { bold: true, size: 32 }), {
+      align: 'center',
+      spacing: { before: 0, after: 120, line: 320 },
+    }),
+    paragraph(redHintRun('填表说明：请按实际情况填写，如：2024年X月X日，不超过 300 字。'), {
+      align: 'left',
+      spacing: { before: 0, after: 160, line: 260 },
+    }),
+    table(grid, mainRows),
+    paragraph(run('个人简历', { bold: true, size: 24 }), {
+      align: 'left',
+      spacing: { before: 200, after: 80, line: 260 },
+    }),
+    table(resumeGrid, resumeRows),
+    paragraph(run('经费预算', { bold: true, size: 24 }), {
+      align: 'left',
+      spacing: { before: 200, after: 80, line: 260 },
+    }),
+    table(budgetGrid, budgetRows),
+    revisionParagraph,
+    commentedParagraph,
+    // 文末隐藏空行 + 无意义分页符（多打一张白纸）。
+    '<w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr></w:p>',
+    '<w:p><w:r><w:br w:type="page"/></w:r></w:p>',
+    '<w:p/>',
+    SECT_PR,
+  ].join('');
+
+  return buildPackage({
+    '[Content_Types].xml': contentTypesWith(
+      `<Override PartName="/word/comments.xml" ContentType="${COMMENTS_TYPE}"/>`,
+    ),
+    '_rels/.rels': ROOT_RELS,
+    'docProps/core.xml': coreProps('评优评先申请表'),
+    'docProps/app.xml': APP_PROPS,
+    'word/document.xml': wrapDocument(body),
+    'word/_rels/document.xml.rels': documentRelsWith(
+      '<Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>',
+    ),
+    'word/styles.xml': STYLES,
+    'word/settings.xml': SETTINGS,
+    'word/fontTable.xml': FONT_TABLE,
+    'word/comments.xml':
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n` +
+      `<w:comments ${W}><w:comment w:id="1" w:author="辅导员" w:date="2026-09-01T08:00:00Z">` +
+      `<w:p><w:r><w:t>这里请补充获奖证明复印件</w:t></w:r></w:p></w:comment></w:comments>`,
+    [PHOTO_PART]: PHOTO_PNG,
+  });
+}
+
+/** 样表 B：盲审泄密演示表（正文 / 页眉 / core.xml 都藏着身份信息）。 */
+async function buildV151BlindDocx(): Promise<Uint8Array> {
+  const grid = [1800, 2600, 1800, 2600];
+  const span3 = grid[1] + grid[2] + grid[3];
+
+  const rows = [
+    row([
+      labelCell('论文题目', grid[0], { width: grid[0] }),
+      cell([paragraph(run('县域数字治理的协同机制研究'), { align: 'left' })], {
+        width: span3,
+        span: 3,
+        align: 'left',
+      }),
+    ]),
+    row([
+      labelCell('学科专业', grid[0], { width: grid[0] }),
+      valueCell(run('公共管理'), grid[1], { width: grid[1] }),
+      labelCell('研究方向', grid[2], { width: grid[2] }),
+      valueCell(run('数字治理'), grid[3], { width: grid[3] }),
+    ]),
+    row(
+      [
+        labelCell('内容摘要', grid[0], { width: grid[0], valign: 'top' }),
+        cell(
+          [
+            paragraph(
+              run(
+                '本文以县域数字治理为对象，梳理多部门协同的运行机制，回收有效问卷 420 份，访谈基层干部 18 人，提出三条可操作的协同路径。',
+              ),
+              { align: 'both', indentFirstLine: 420 },
+            ),
+          ],
+          { width: span3, span: 3, valign: 'top', align: 'both' },
+        ),
+      ],
+      1500,
+    ),
+  ];
+
+  const body = [
+    paragraph(run('××大学 2026 届本科毕业论文（设计）盲审表', { bold: true, size: 32 }), {
+      align: 'center',
+      spacing: { before: 0, after: 120, line: 320 },
+    }),
+    // 正文里藏着姓名 / 学号 / 导师。
+    paragraph(
+      run('本论文由林清扬（学号 2024010101）在导师王思远教授指导下完成。', { size: 18 }),
+      { align: 'left', spacing: { before: 0, after: 160, line: 260 } },
+    ),
+    table(grid, rows),
+    '<w:sectPr>' +
+      '<w:headerReference w:type="default" r:id="rId5"/>' +
+      '<w:pgSz w:w="11906" w:h="16838"/>' +
+      '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="851" w:footer="992" w:gutter="0"/>' +
+      '<w:cols w:space="425"/>' +
+      '<w:docGrid w:type="lines" w:linePitch="312"/>' +
+      '</w:sectPr>',
+  ].join('');
+
+  return buildPackage({
+    '[Content_Types].xml': contentTypesWith(
+      `<Override PartName="/word/header1.xml" ContentType="${HEADER_TYPE}"/>`,
+    ),
+    '_rels/.rels': ROOT_RELS,
+    'docProps/core.xml':
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n` +
+      '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">' +
+      '<dc:title>毕业论文盲审表</dc:title>' +
+      '<dc:creator>林清扬</dc:creator>' +
+      '<cp:lastModifiedBy>王思远</cp:lastModifiedBy>' +
+      '</cp:coreProperties>',
+    'docProps/app.xml': APP_PROPS,
+    'word/document.xml': wrapDocument(body),
+    'word/_rels/document.xml.rels': documentRelsWith(
+      '<Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>',
+    ),
+    'word/styles.xml': STYLES,
+    'word/settings.xml': SETTINGS,
+    'word/fontTable.xml': FONT_TABLE,
+    'word/header1.xml':
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n` +
+      `<w:hdr ${W}><w:p><w:r><w:t>公共管理学院 · 林清扬 · 2024010101</w:t></w:r></w:p></w:hdr>`,
+    [PHOTO_PART]: PHOTO_PNG,
+  });
+}
+
+export interface V151DemoSample {
+  id: string;
+  fileName: string;
+  label: string;
+  summary: string;
+  issues: string[];
+  bytes: Uint8Array;
+}
+
+export const V151_DEMO_SAMPLES: readonly Omit<V151DemoSample, 'bytes'>[] = [
+  {
+    id: 'v151-deep-traps',
+    fileName: '2024010110-裴知微-评优评先申请表.docx',
+    label: '综合深度雷区',
+    summary:
+      'Wingdings 2 符号勾选框一个没勾、文末隐藏空行、未接受修订、残留批注、红字填表说明、简历断档、经费合计加总错。',
+    issues: [
+      '符号勾选框未勾选',
+      '文末隐藏空行',
+      '修订痕迹未接受',
+      '残留批注',
+      '模板红字说明',
+      '简历时间断档',
+      '经费合计不符',
+    ],
+  },
+  {
+    id: 'v151-blind-leak',
+    fileName: '毕业论文盲审表-送审版.docx',
+    label: '盲审泄密演示表',
+    summary: '正文、页眉与文档作者元数据里都藏着姓名 / 学号 / 导师信息，可一键演示盲审脱敏。',
+    issues: ['正文泄露姓名学号', '页眉泄露身份', 'core.xml 作者痕迹'],
+  },
+];
+
+export async function generateV151DemoSample(index: number): Promise<V151DemoSample> {
+  const meta = V151_DEMO_SAMPLES[index];
+  if (!meta) throw new Error(`v1.5.1 演示样表不存在：#${index}`);
+  const bytes = index === 0 ? await buildV151DeepDocx() : await buildV151BlindDocx();
+  return { ...meta, bytes };
+}
+
+export async function generateAllV151DemoSamples(): Promise<V151DemoSample[]> {
+  return Promise.all(V151_DEMO_SAMPLES.map((_, index) => generateV151DemoSample(index)));
+}
+
+/**
+ * 批审一键演示的跨文件风控样本：
+ * 两份不同姓名的文档手机号完全相同（拿室友旧表改漏了），且申请理由高度雷同。
+ */
+export async function generateV151CrossFileDemoFiles(): Promise<RawFileLike[]> {
+  const sharedReason = [
+    '本人自入学以来始终把专业学习放在首位，连续两学年学业成绩排名专业前 5%，先后通过大学英语六级与全国计算机等级考试三级。',
+    '在班级工作中担任学习委员，协助辅导员完成学业预警与学习帮扶，累计组织期末复习分享会 12 场，覆盖同学 160 余人次。',
+    '科研方面作为第二主持人参与校级大学生创新训练项目，已完成实地调研与问卷回收，项目中期考核获评优秀。',
+  ];
+  const secondReason = [
+    '本人自入学以来始终把专业学习放在首位，连续两学年学业成绩排名专业前 5%，先后通过大学英语六级与全国计算机等级考试三级。',
+    '在班级工作中担任学习委员，协助辅导员完成学业预警与学习帮扶，累计组织期末复习分享会 12 场，覆盖同学 160 余人次。',
+    '科研方面作为第二主持人参与校级大学生创新训练项目，已完成实地调研与问卷回收，项目中期考核获评优秀，附调研报告。',
+  ];
+
+  const first = await buildDemoDocx({
+    fileName: '2024010111-唐予安-国家奖学金申请表.docx',
+    title: FORM_TITLE,
+    values: baseValues({
+      name: '唐予安',
+      gender: '男',
+      studentId: '2024010111',
+      idCard: makeIdCard('330106', 2005, 3, 15, 131),
+      phone: '13905718842',
+      college: '公共管理学院',
+      className: '公共管理2401班',
+      reason: sharedReason,
+    }),
+  });
+
+  const second = await buildDemoDocx({
+    fileName: '2024010112-苏砚白-国家奖学金申请表.docx',
+    title: FORM_TITLE,
+    values: baseValues({
+      name: '苏砚白',
+      gender: '女',
+      studentId: '2024010112',
+      idCard: makeIdCard('310104', 2005, 3, 15, 217),
+      phone: '13905718842',
+      college: '经济学院',
+      className: '经济学2401班',
+      reason: secondReason,
+    }),
+  });
+
+  return [
+    { name: '2024010111-唐予安-国家奖学金申请表.docx', bytes: first },
+    { name: '2024010112-苏砚白-国家奖学金申请表.docx', bytes: second },
+  ];
+}
+
+export interface RawFileLike {
+  name: string;
+  bytes: Uint8Array;
+}

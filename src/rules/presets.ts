@@ -38,7 +38,7 @@ const IDENTITY_FIELDS: FieldRule[] = [
   {
     key: 'studentId',
     label: '学号',
-    aliases: ['学号', '学生学号'],
+    aliases: ['学号', '学生学号', '学籍号'],
     required: true,
     kind: 'studentId',
   },
@@ -84,16 +84,23 @@ const IDENTITY_FIELDS: FieldRule[] = [
   {
     key: 'idCard',
     label: '身份证号',
-    aliases: ['身份证号', '身份证号码', '居民身份证号'],
+    aliases: ['身份证号', '身份证号码', '居民身份证号', '身份证件号码'],
     required: true,
     kind: 'idCard',
   },
   {
     key: 'phone',
     label: '联系电话',
-    aliases: ['联系电话', '手机号码', '手机号'],
+    aliases: ['联系电话', '手机号码', '手机号', '移动电话', '联系方式'],
     required: true,
     kind: 'phone',
+  },
+  {
+    key: 'advisor',
+    label: '指导教师',
+    aliases: ['导师姓名', '指导教师', '博士导师姓名', '指导老师'],
+    required: false,
+    kind: 'text',
   },
   {
     key: 'college',
@@ -347,11 +354,32 @@ const graduatePack: RulePack = withNamingTemplate(
         minLength: 150,
         minLengthSeverity: 'warning',
       },
+      {
+        key: 'studyLength',
+        label: '学制',
+        aliases: ['学制', '学制年限', '修业年限'],
+        required: false,
+        kind: 'text',
+      },
+      {
+        key: 'partyJoinDate',
+        label: '入党时间',
+        aliases: ['入党时间', '入党年月', '加入中国共产党时间'],
+        required: false,
+        kind: 'yearMonth',
+        autoFix: true,
+      },
     ],
     crossChecks: CROSS_CHECKS,
+    features: { graduateDeep: true },
   },
   ['studentId', 'name', 'docTitle'],
   '-',
+);
+
+/** 实习 / 大创预设自带 `supervisor` 字段，这里去掉身份栏里重复的 `advisor`。 */
+const IDENTITY_FIELDS_NO_ADVISOR: FieldRule[] = IDENTITY_FIELDS.filter(
+  (field) => field.key !== 'advisor',
 );
 
 /** 预设 6：毕业实习鉴定表 / 大创项目申报书 — 实践环节材料。 */
@@ -374,7 +402,7 @@ const internshipPack: RulePack = withNamingTemplate(
     idCard: ID_CARD_BOUNDS,
     ethnicGroups: ETHNIC_GROUPS,
     fields: [
-      ...IDENTITY_FIELDS,
+      ...IDENTITY_FIELDS_NO_ADVISOR,
       CLASS_FIELD,
       {
         key: 'organization',
@@ -399,9 +427,16 @@ const internshipPack: RulePack = withNamingTemplate(
         autoFix: true,
       },
       {
+        key: 'internshipPeriod',
+        label: '实习起止日期',
+        aliases: ['实习起止日期', '实习起止时间', '实习起止年月', '实习时间', '实习期限'],
+        required: false,
+        kind: 'text',
+      },
+      {
         key: 'summary',
         label: '实习总结',
-        aliases: ['实习总结', '项目简介', '实习总结/项目简介', '实习内容'],
+        aliases: ['实习总结', '项目简介', '实习总结/项目简介', '实习内容', '个人实习小结'],
         required: true,
         kind: 'longText',
         minLength: 150,
@@ -409,8 +444,197 @@ const internshipPack: RulePack = withNamingTemplate(
       },
     ],
     crossChecks: CROSS_CHECKS,
+    features: { internshipRange: true },
   },
   ['className', 'studentId', 'name', 'docTitle'],
+  '-',
+);
+
+/** 预设 7：毕业论文（设计）全流程表 — 选题审批 / 任务书 / 开题 / 中期 / 答辩。 */
+const thesisPack: RulePack = withNamingTemplate(
+  {
+    ...scholarshipRulePack,
+    id: 'cn-uni-thesis-v1',
+    name: '高校毕业论文（设计）全流程表规范',
+    version: '1.0.0',
+    description:
+      '适用于选题审批表、任务书、开题报告、中期检查表与答辩申请表：命名固定为「学号-姓名-毕业论文开题报告」，封面与表内论文题目必须一致，开题 ≤ 中期 ≤ 答辩，研究内容不少于 150 字。',
+    updatedAt: '2026-12-08',
+    fileName: {
+      ...scholarshipRulePack.fileName,
+      defaultFormName: '毕业论文开题报告',
+    },
+    dates: { targetFormat: 'YYYY年MM月' },
+    studentId: STUDENT_ID_BOUNDS,
+    layout: { pageBreakSeverity: 'error' },
+    idCard: ID_CARD_BOUNDS,
+    ethnicGroups: ETHNIC_GROUPS,
+    fields: [
+      ...IDENTITY_FIELDS,
+      CLASS_FIELD,
+      {
+        key: 'thesisTitle',
+        label: '论文题目',
+        aliases: ['论文题目', '论文（设计）题目', '题目', '选题名称', '课题名称'],
+        required: true,
+        kind: 'text',
+      },
+      {
+        key: 'openingDate',
+        label: '开题日期',
+        aliases: ['开题日期', '开题时间', '开题报告日期'],
+        required: false,
+        kind: 'yearMonth',
+        autoFix: true,
+      },
+      {
+        key: 'midtermDate',
+        label: '中期日期',
+        aliases: ['中期日期', '中期检查时间', '中期检查日期'],
+        required: false,
+        kind: 'yearMonth',
+        autoFix: true,
+      },
+      {
+        key: 'defenseDate',
+        label: '答辩日期',
+        aliases: ['答辩日期', '答辩时间', '预计答辩时间'],
+        required: false,
+        kind: 'yearMonth',
+        autoFix: true,
+      },
+      {
+        key: 'researchContent',
+        label: '研究内容',
+        aliases: ['研究内容', '内容摘要', '论文摘要', '研究内容/摘要', '摘要'],
+        required: true,
+        kind: 'longText',
+        minLength: 150,
+        minLengthSeverity: 'warning',
+      },
+    ],
+    crossChecks: CROSS_CHECKS,
+    features: { thesis: true },
+  },
+  ['studentId', 'name', 'docTitle'],
+  '-',
+);
+
+/** 预设 8：盲审表强制脱敏专检 — 反向隐私合规校验。 */
+const blindReviewPack: RulePack = withNamingTemplate(
+  {
+    ...scholarshipRulePack,
+    id: 'cn-uni-blind-review-v1',
+    name: '高校毕业论文盲审表强制脱敏规范',
+    version: '1.0.0',
+    description:
+      '适用于毕业论文盲审表、研究生预答辩与送审盲审材料：全文（正文 / 表格 / 页眉页脚 / 批注 / 文档作者元数据）不得出现本人姓名、学号、导师姓名与学院简称，命中即标红并支持一键无损脱敏。',
+    updatedAt: '2026-12-08',
+    fileName: {
+      ...scholarshipRulePack.fileName,
+      defaultFormName: '毕业论文盲审表',
+    },
+    dates: { targetFormat: 'YYYY年MM月' },
+    studentId: STUDENT_ID_BOUNDS,
+    layout: { pageBreakSeverity: 'warning' },
+    idCard: ID_CARD_BOUNDS,
+    ethnicGroups: ETHNIC_GROUPS,
+    fields: [
+      {
+        key: 'thesisTitle',
+        label: '论文题目',
+        aliases: ['论文题目', '论文（设计）题目', '题目', '选题名称', '课题名称'],
+        required: true,
+        kind: 'text',
+      },
+      {
+        key: 'discipline',
+        label: '学科专业',
+        aliases: ['学科专业', '专业', '专业名称', '所属学科'],
+        required: true,
+        kind: 'text',
+      },
+      {
+        key: 'researchDirection',
+        label: '研究方向',
+        aliases: ['研究方向', '研究领域', '所属方向'],
+        required: false,
+        kind: 'text',
+      },
+      {
+        key: 'abstract',
+        label: '内容摘要',
+        aliases: ['内容摘要', '摘要', '论文摘要', '研究内容'],
+        required: true,
+        kind: 'longText',
+        minLength: 150,
+        minLengthSeverity: 'warning',
+      },
+    ],
+    crossChecks: [],
+    features: { blindReview: true },
+  },
+  ['docTitle'],
+  '-',
+);
+
+/** 预设 9：教务与学籍异动申请表 — 缓考 / 免修 / 转专业 / 休学 / 体测免测。 */
+const academicPack: RulePack = withNamingTemplate(
+  {
+    ...scholarshipRulePack,
+    id: 'cn-uni-academic-v1',
+    name: '高校教务与学籍异动申请表规范',
+    version: '1.0.0',
+    description:
+      '适用于缓考、免修、转专业、休学与体测免测等教务申请表：课程代码与学分须与教务系统一致，申请理由须写清事实，任课教师 / 学院 / 教务处意见等审批栏必须留空由老师填写。',
+    updatedAt: '2026-12-08',
+    fileName: {
+      ...scholarshipRulePack.fileName,
+      defaultFormName: '教务异动申请表',
+    },
+    dates: { targetFormat: 'YYYY.MM' },
+    studentId: STUDENT_ID_BOUNDS,
+    layout: { pageBreakSeverity: 'warning' },
+    idCard: ID_CARD_BOUNDS,
+    ethnicGroups: ETHNIC_GROUPS,
+    fields: [
+      ...IDENTITY_FIELDS,
+      CLASS_FIELD,
+      {
+        key: 'changeType',
+        label: '申请类型',
+        aliases: ['申请类型', '异动类型', '申请类别', '办理事项'],
+        required: true,
+        kind: 'text',
+      },
+      {
+        key: 'courseCode',
+        label: '课程代码',
+        aliases: ['课程代码', '课程编号', '课程代码/名称'],
+        required: false,
+        kind: 'text',
+      },
+      {
+        key: 'credit',
+        label: '学分',
+        aliases: ['学分', '课程学分', '学分/学时'],
+        required: false,
+        kind: 'text',
+      },
+      {
+        key: 'applyReason',
+        label: '申请理由',
+        aliases: ['申请理由', '申请事由', '理由', '情况说明'],
+        required: true,
+        kind: 'longText',
+        minLength: 60,
+        minLengthSeverity: 'warning',
+      },
+    ],
+    crossChecks: CROSS_CHECKS,
+    features: { academic: true },
+  },
+  ['studentId', 'name', 'docTitle'],
   '-',
 );
 
@@ -450,6 +674,24 @@ export const SCENARIO_PRESETS: ScenarioPreset[] = [
     shortLabel: '实习大创',
     scenario: '毕业实习鉴定与大创申报表',
     pack: internshipPack,
+  },
+  {
+    id: thesisPack.id,
+    shortLabel: '毕业论文',
+    scenario: '毕业论文（设计）全流程表',
+    pack: thesisPack,
+  },
+  {
+    id: blindReviewPack.id,
+    shortLabel: '盲审脱敏',
+    scenario: '盲审表强制脱敏专检',
+    pack: blindReviewPack,
+  },
+  {
+    id: academicPack.id,
+    shortLabel: '教务异动',
+    scenario: '教务与学籍异动申请表',
+    pack: academicPack,
   },
 ];
 
@@ -523,6 +765,30 @@ export const SCENARIO_MATRIX: ScenarioMatrixEntry[] = [
     pitfall: '生源地写简称、串页影响装订',
     tone: 'coral',
   },
+  {
+    presetId: thesisPack.id,
+    grade: '大四',
+    title: '毕业论文（设计）全流程表',
+    tagline: '选题审批、任务书、开题、中期、答辩一张表管到底',
+    pitfall: '封面题目和表内题目不一致，直接被退回',
+    tone: 'blue',
+  },
+  {
+    presetId: blindReviewPack.id,
+    grade: '大四 / 研究生',
+    title: '盲审表强制脱敏专检',
+    tagline: '送审前把姓名、学号、导师从全文抹干净',
+    pitfall: '页眉或文档属性里还留着作者名，盲审直接作废',
+    tone: 'indigo',
+  },
+  {
+    presetId: academicPack.id,
+    grade: '全年级',
+    title: '教务与学籍异动申请表',
+    tagline: '缓考、免修、转专业、休学、体测免测',
+    pitfall: '把老师该填的审批意见栏自己写了',
+    tone: 'mint',
+  },
 ];
 
 export const DEFAULT_PRESET_ID = scholarshipPreset.id;
@@ -538,3 +804,4 @@ export function getDefaultPreset(): ScenarioPreset {
 }
 
 export { scholarshipPreset, meritPack, partyPack, aidPack, graduatePack, internshipPack };
+export { thesisPack, blindReviewPack, academicPack };

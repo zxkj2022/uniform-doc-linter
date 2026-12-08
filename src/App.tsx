@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EyeOff, ShieldCheck, SlidersHorizontal, TriangleAlert, X } from 'lucide-react';
 import { AffairsWorkspace } from './components/AffairsWorkspace';
-import { BatchWorkspace } from './components/BatchWorkspace';
+import { BatchWorkspace, type ReviewMember } from './components/BatchWorkspace';
 import { LandingView } from './components/LandingView';
 import { NoticeCompilerModal } from './components/NoticeCompilerModal';
 import { PdfWorkspaceView } from './components/PdfWorkspaceView';
@@ -15,6 +15,8 @@ import {
   generateAllDemoSamples,
   generateDemoSample,
   generateV14DemoSample,
+  generateV151CrossFileDemoFiles,
+  generateV151DemoSample,
 } from './core/demoGenerator';
 import { isPdfDocument } from './core/pdfInspector';
 import { parseRuleShareHash } from './core/ruleShare';
@@ -62,6 +64,12 @@ function AppShell() {
 
   const [singleSource, setSingleSource] = useState<SourceFile | null>(null);
   const [batchFiles, setBatchFiles] = useState<RawFile[]>([]);
+  /** 批审「逐份键盘快审流」上下文。 */
+  const [review, setReview] = useState<{
+    members: ReviewMember[];
+    index: number;
+    onlyFailed: boolean;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -150,6 +158,26 @@ function AppShell() {
     }
   }, []);
 
+  const loadV151Sample = useCallback(async (index: number): Promise<void> => {
+    setBusy(true);
+    setError(null);
+    try {
+      const sample = await generateV151DemoSample(index);
+      setSingleSource({
+        fileName: sample.fileName,
+        bytes: sample.bytes,
+        origin: 'demo',
+        label: sample.label,
+      });
+      // 盲审样表自动切到盲审脱敏预设，其余沿用当前预设。
+      if (index === 1) handlePresetChange('cn-uni-blind-review-v1');
+    } catch (sampleError) {
+      setError(sampleError instanceof Error ? sampleError.message : '演示样表生成失败');
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
   const loadV14Sample = useCallback(async (index: number): Promise<void> => {
     setBusy(true);
     setError(null);
@@ -169,8 +197,15 @@ function AppShell() {
   }, []);
 
   const buildDemoRawFiles = useCallback(async (): Promise<RawFile[]> => {
-    const samples = await generateAllDemoSamples();
-    return samples.map((sample) => ({ name: sample.fileName, bytes: sample.bytes }));
+    const [samples, crossFile] = await Promise.all([
+      generateAllDemoSamples(),
+      generateV151CrossFileDemoFiles(),
+    ]);
+    return [
+      ...samples.map((sample) => ({ name: sample.fileName, bytes: sample.bytes })),
+      // 跨文件风控演示：手机号撞号 + 申请理由雷同。
+      ...crossFile.map((file) => ({ name: file.name, bytes: file.bytes })),
+    ];
   }, []);
 
   const loadBatchSamples = useCallback(async (): Promise<void> => {
@@ -259,9 +294,48 @@ function AppShell() {
     [nav, loadBatchSamples, loadSingleSample],
   );
 
+  /** 进入连审流：保留整份名单，← / → 直接切下一份。 */
+  const handleStartReview = useCallback((members: ReviewMember[], index: number): void => {
+    const member = members[index];
+    if (!member) return;
+    setReview({ members, index, onlyFailed: false });
+    setSingleSource({ fileName: member.fileName, bytes: member.bytes, origin: 'batch' });
+    setNav('student');
+    mainRef.current?.scrollTo({ top: 0 });
+  }, []);
+
+  const reviewList = useMemo(() => {
+    if (!review) return [];
+    return review.onlyFailed ? review.members.filter((member) => !member.passed) : review.members;
+  }, [review]);
+
+  const reviewPosition = useMemo(() => {
+    if (!review) return 0;
+    const current = review.members[review.index];
+    const position = reviewList.findIndex((member) => member.fileName === current?.fileName);
+    return position === -1 ? 0 : position;
+  }, [review, reviewList]);
+
+  const stepReview = useCallback(
+    (delta: number): void => {
+      if (!review || reviewList.length === 0) return;
+      const next = Math.min(reviewList.length - 1, Math.max(0, reviewPosition + delta));
+      const target = reviewList[next];
+      if (!target) return;
+      setReview({
+        ...review,
+        index: review.members.findIndex((member) => member.fileName === target.fileName),
+      });
+      setSingleSource({ fileName: target.fileName, bytes: target.bytes, origin: 'batch' });
+      mainRef.current?.scrollTo({ top: 0 });
+    },
+    [review, reviewList, reviewPosition],
+  );
+
   const handleNavChange = useCallback((next: NavKey): void => {
     setNav(next);
     setError(null);
+    if (next !== 'student') setReview(null);
     mainRef.current?.scrollTo({ top: 0 });
   }, []);
 
@@ -393,8 +467,10 @@ function AppShell() {
             onPresetChange={handlePresetChange}
             onInspect={(source) => {
               setSingleSource(source);
+              setReview(null);
               setNav('student');
             }}
+            onStartReview={handleStartReview}
             onLoadDemoFiles={buildDemoRawFiles}
           />
         ) : nav === 'monitor' ? (
@@ -405,10 +481,13 @@ function AppShell() {
               onFilesChange={setBatchFiles}
               onInspect={(source) => {
                 setSingleSource(source);
+                setReview(null);
                 setNav('student');
               }}
+              onStartReview={handleStartReview}
               onReset={() => {
                 setBatchFiles([]);
+                setReview(null);
                 setError(null);
               }}
             />
@@ -422,6 +501,7 @@ function AppShell() {
               onLoadDemo={handleLoadDemo}
               onLoadSample={handleLoadSample}
               onLoadV14Sample={(index) => void loadV14Sample(index)}
+              onLoadV151Sample={(index) => void loadV151Sample(index)}
               onPickPreset={handlePresetChange}
               onOpenTemplateHub={() => setTemplateHubOpen(true)}
             />
@@ -434,7 +514,33 @@ function AppShell() {
               onReselect={() => setSingleSource(null)}
             />
           ) : (
-            <SingleWorkspace source={singleSource} pack={pack} onSourceChange={setSingleSource} />
+            <SingleWorkspace
+              source={singleSource}
+              pack={pack}
+              onSourceChange={(next) => {
+                setSingleSource(next);
+                if (!next) setReview(null);
+              }}
+              review={
+                review
+                  ? {
+                      position: reviewPosition,
+                      total: reviewList.length,
+                      onlyFailed: review.onlyFailed,
+                      onToggleOnlyFailed: () =>
+                        setReview((prev) =>
+                          prev ? { ...prev, onlyFailed: !prev.onlyFailed } : prev,
+                        ),
+                      onPrev: () => stepReview(-1),
+                      onNext: () => stepReview(1),
+                      onExit: () => {
+                        setReview(null);
+                        setNav('monitor');
+                      },
+                    }
+                  : undefined
+              }
+            />
           )
         ) : (
           <UploadPanel
@@ -446,6 +552,7 @@ function AppShell() {
             onLoadDemo={handleLoadDemo}
             onLoadSample={handleLoadSample}
             onLoadV14Sample={(index) => void loadV14Sample(index)}
+            onLoadV151Sample={(index) => void loadV151Sample(index)}
             onPickPreset={handlePresetChange}
             onOpenTemplateHub={() => setTemplateHubOpen(true)}
           />

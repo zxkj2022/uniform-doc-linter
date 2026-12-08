@@ -137,6 +137,24 @@ export interface RulePack {
     errorPenalty: number;
     warningPenalty: number;
   };
+  /**
+   * 场景专属深度校验开关。未声明时全部关闭，规则包向后兼容。
+   */
+  features?: RulePackFeatures;
+}
+
+/** 场景专属深度校验开关（v1.5.1）。 */
+export interface RulePackFeatures {
+  /** 盲审反向隐私合规校验（BLIND_REVIEW_LEAK）。 */
+  blindReview?: boolean;
+  /** 毕业论文全流程：封面/表内题目一致性、阶段日期先后。 */
+  thesis?: boolean;
+  /** 教务与学籍异动：审批签字栏误填检测。 */
+  academic?: boolean;
+  /** 毕业实习：起止日期区间与时长校验。 */
+  internshipRange?: boolean;
+  /** 毕业登记：生源地精度、学制跨度、党员入党时间交叉。 */
+  graduateDeep?: boolean;
 }
 
 /* ------------------------------------------------------------------ */
@@ -208,6 +226,65 @@ export interface PageBreakMark {
   element: Element;
 }
 
+/** Real page geometry read from `<w:sectPr>` — never assume A4 portrait. */
+export interface PageGeometry {
+  widthTwips: number;
+  heightTwips: number;
+  orientation: 'portrait' | 'landscape';
+  marginLeft: number;
+  marginRight: number;
+  marginTop: number;
+  marginBottom: number;
+  /** Page width minus left + right margins. */
+  usableWidthTwips: number;
+  /** Page height minus top + bottom margins. */
+  usableHeightTwips: number;
+}
+
+/**
+ * The three checkbox encodings real 高校 templates use.
+ *  - `unicode`  `□ / ☑ / ■ / √` inside a `<w:t>`
+ *  - `sym`      `<w:sym w:font="Wingdings 2" w:char="00A3"/>`
+ *  - `field`    `<w:ffData><w:checkBox>` or `<w14:checkbox>` content control
+ */
+export type CheckboxTrack = 'unicode' | 'sym' | 'field';
+
+export interface CheckboxItem {
+  /** 0-based order inside the owning cell, in document order. */
+  index: number;
+  track: CheckboxTrack;
+  /** Option text that follows the box (may be empty for a bare box grid). */
+  label: string;
+  checked: boolean;
+  /** Readable logical glyph: `□` unchecked, `☑` checked. */
+  glyph: '□' | '☑';
+  tableIndex: number;
+  row: number;
+  col: number;
+  /**
+   * Write-back anchor: the `<w:t>` (unicode), `<w:sym>` (sym) or
+   * `<w:checkBox>` / `<w14:checkbox>` (field) element that owns this box.
+   */
+  node: Element | null;
+  /** unicode track — offset of the box character inside the `<w:t>` text. */
+  offset: number;
+  /** sym track — original font name and character code. */
+  font: string;
+  char: string;
+}
+
+/** 一张已经嵌在单元格里的图片（证件照等），供预览实时渲染。 */
+export interface CellImageRef {
+  tableIndex: number;
+  row: number;
+  col: number;
+  /** ZIP 内路径，如 `word/media/uniform_photo_1.png`。 */
+  partPath: string;
+  /** `<wp:extent>` 声明的 EMU 尺寸。 */
+  cx: number;
+  cy: number;
+}
+
 export interface ParsedDocx {
   fileName: string;
   zip: JSZip;
@@ -215,11 +292,35 @@ export interface ParsedDocx {
   tables: TableModel[];
   /** Body-level paragraph texts (table content excluded). */
   paragraphs: string[];
+  /** `<w:p>` elements behind `paragraphs`, same order — the write-back target. */
+  paragraphNodes: Element[];
   /** Paragraphs and tables in document order. */
   blocks: BodyBlock[];
   fonts: string[];
   pageBreaks: PageBreakMark[];
+  /** Real page geometry of the final `<w:sectPr>`. */
+  page: PageGeometry;
+  /** `word/_rels/document.xml.rels`：`rId` → 已解析的 ZIP 内路径。 */
+  relationships: Record<string, string>;
 }
+
+/**
+ * Package-level lossless operations. Every one of them is applied through the
+ * DOM / OPC parts and the result is audited by `verifyPackage()`.
+ */
+export type DocxOperation =
+  /** 删除文末多余空段，只留一个压扁到 1pt 的 `<w:p>`，并剥离无意义分页符。 */
+  | { kind: 'compressTrailingEmptyParagraphs' }
+  /** 接受全部修订：`<w:ins>` 去外壳保留内容，`<w:del>` 整体删除。 */
+  | { kind: 'acceptRevisions' }
+  /** 彻底剥离批注：正文引用、`word/comments.xml`、关系项与 Content_Type。 */
+  | { kind: 'stripComments' }
+  /** 清理模板红字填表说明 / 占位提示。 */
+  | { kind: 'clearRedTemplateHints' }
+  /** 盲审脱敏：正文 / 表格 / 页眉页脚命中词替换为 `***`，并清空 core.xml 作者痕迹。 */
+  | { kind: 'blindDesensitize'; terms: string[] }
+  /** 表外抬头段落原地补填。 */
+  | { kind: 'setParagraphText'; paragraphIndex: number; newText: string };
 
 export interface FieldExtraction {
   key: string;
@@ -250,7 +351,9 @@ export type FixAction =
       col: number;
       newValue: string;
     }
-  | { type: 'rename'; newFileName: string };
+  | { type: 'rename'; newFileName: string }
+  /** Package-level lossless operation (净表 / 脱敏 / 抬头补填). */
+  | { type: 'docxOp'; op: DocxOperation };
 
 /** Where a change came from — shown in the 修改明细对照 panel. */
 export type EditSource =
@@ -259,7 +362,12 @@ export type EditSource =
   | '冲突裁决'
   | '勾选点选'
   | '占位清理'
-  | '日期更新';
+  | '日期更新'
+  | '净表清理'
+  | '盲审脱敏'
+  | '照片贴入'
+  | '表格改字'
+  | '抬头补填';
 
 /** One lossless write-back request addressed by logical cell coordinate. */
 export interface CellEditPatch {
@@ -270,6 +378,11 @@ export interface CellEditPatch {
   /** Field name / label used in the change history. */
   label: string;
   source: EditSource;
+  /**
+   * 三轨勾选框定点改写：命中时忽略 `newValue`，只翻转第 `index` 个勾选框节点，
+   * 原字体（`Wingdings 2` / 表单域）与排版一律保持不变。
+   */
+  checkbox?: { index: number; checked: boolean };
 }
 
 /** One entry of the 逐项修改对照 history. */

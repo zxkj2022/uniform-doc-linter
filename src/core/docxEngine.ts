@@ -21,7 +21,9 @@ import {
   isElement,
   localNameOf,
   parseXml,
+  rAttr,
   serializeXml,
+  setWAttr,
   stripInvalidXmlChars,
   wAttr,
   XML_NS,
@@ -34,11 +36,16 @@ import type {
   BodyBlock,
   CellEditPatch,
   CellModel,
+  CheckboxItem,
+  CheckboxTrack,
+  CellImageRef,
   Diagnostic,
+  DocxOperation,
   EditDiffEntry,
   FieldExtraction,
   FieldRule,
   PageBreakMark,
+  PageGeometry,
   ParsedDocx,
   RowHeightRisk,
   TableModel,
@@ -165,6 +172,107 @@ export class BinaryFormatError extends Error {
 
 
 /* ------------------------------------------------------------------ */
+/* v1.5.1 · 三轨勾选框（Unicode / <w:sym> / 表单域）                    */
+/* ------------------------------------------------------------------ */
+
+export const W14_NS = 'http://schemas.microsoft.com/office/word/2010/wordml';
+
+interface SymCheckboxSpec {
+  /** 读：未选 / 已选的全部字符码（大写，无 0x 前缀）。 */
+  unchecked: readonly string[];
+  checked: readonly string[];
+  /** 写：低位（00xx）与高位（F0xx）两套成对字符码 `[未选, 已选]`。 */
+  low: readonly [string, string];
+  high: readonly [string, string];
+}
+
+/**
+ * 全国真表高频的符号字体勾选框。
+ *  - `Wingdings 2`：未选 `00A3` / `F0A3`，已选 `0052` / `F052` / `0051` / `F051`
+ *  - `Wingdings`  ：未选 `00A8` / `F0A8` / `006F` / `F06F`，已选 `00FE` / `F0FE`
+ */
+const SYM_CHECKBOX: Record<string, SymCheckboxSpec> = {
+  'wingdings 2': {
+    unchecked: ['00A3', 'F0A3'],
+    checked: ['0052', 'F052', '0051', 'F051'],
+    low: ['00A3', '0052'],
+    high: ['F0A3', 'F052'],
+  },
+  wingdings: {
+    unchecked: ['00A8', 'F0A8', '006F', 'F06F'],
+    checked: ['00FE', 'F0FE'],
+    low: ['00A8', '00FE'],
+    high: ['F0A8', 'F0FE'],
+  },
+};
+
+/** Unicode 轨：未选 / 已选字符。 */
+const UNICODE_UNCHECKED = '□';
+const UNICODE_CHECKED = new Set(['☑', '■', '√', '✓', '✔']);
+const UNICODE_BOXES = new Set([UNICODE_UNCHECKED, ...UNICODE_CHECKED]);
+
+function normalizeCharCode(raw: string | null): string {
+  return (raw ?? '').trim().toUpperCase().replace(/^0X/, '');
+}
+
+function symSpecOf(sym: Element): SymCheckboxSpec | null {
+  const font = (wAttr(sym, 'font') ?? '').trim().toLowerCase();
+  return SYM_CHECKBOX[font] ?? null;
+}
+
+/** `checked` / `unchecked` / `null`（不是勾选框符号）。 */
+function symCheckboxState(sym: Element): 'checked' | 'unchecked' | null {
+  const spec = symSpecOf(sym);
+  if (!spec) return null;
+  const char = normalizeCharCode(wAttr(sym, 'char'));
+  if (spec.checked.includes(char)) return 'checked';
+  if (spec.unchecked.includes(char)) return 'unchecked';
+  return null;
+}
+
+/** 写回时保持原字符码的位段（`00xx` 还是 `F0xx`）。 */
+function symTargetChar(sym: Element, checked: boolean): string | null {
+  const spec = symSpecOf(sym);
+  if (!spec) return null;
+  const char = normalizeCharCode(wAttr(sym, 'char'));
+  const pair = char.startsWith('F') ? spec.high : spec.low;
+  return checked ? pair[1] : pair[0];
+}
+
+/** 任意前缀的属性读取（`w14:val` 等）。 */
+function attrByLocalName(el: Element, localName: string): string | null {
+  const attrs = el.attributes;
+  for (let i = 0; i < attrs.length; i += 1) {
+    const attr = attrs.item(i);
+    if (attr && localNameOf(attr) === localName && attr.value !== '') return attr.value;
+  }
+  return null;
+}
+
+function onOffValue(el: Element | null): boolean {
+  if (!el) return false;
+  const raw = attrByLocalName(el, 'val');
+  if (raw === null) return true; // 缺省 val 视为 true
+  return raw === '1' || raw.toLowerCase() === 'true';
+}
+
+/** 旧式表单域 `<w:ffData><w:checkBox>` 的勾选状态。 */
+function legacyCheckboxState(checkBox: Element): boolean {
+  const checked = firstElement(checkBox, 'checked');
+  if (checked) return onOffValue(checked);
+  return onOffValue(firstElement(checkBox, 'default'));
+}
+
+/** 内容控件 `<w14:checkbox>` 的勾选状态。 */
+function sdtCheckboxState(box: Element): boolean {
+  return onOffValue(firstElement(box, 'checked'));
+}
+
+function glyphOf(checked: boolean): '□' | '☑' {
+  return checked ? '☑' : '□';
+}
+
+/* ------------------------------------------------------------------ */
 /* Text extraction                                                     */
 /* ------------------------------------------------------------------ */
 
@@ -182,11 +290,11 @@ const NON_TEXT_TAGS = new Set([
   'lastRenderedPageBreak',
   'del',
   'instrText',
-  'fldChar',
-  'tbl',
-  'txbxContent',
   'drawing',
   'pict',
+  // 嵌套表格与文本框不参与外层单元格文本，避免污染外层矩阵。
+  'tbl',
+  'txbxContent',
 ]);
 
 function collectText(node: Node, out: string[]): void {
@@ -200,6 +308,24 @@ function collectText(node: Node, out: string[]): void {
     }
     if (!isElement(child)) continue;
     const name = localNameOf(child);
+
+    // 勾选框三轨：把符号 / 表单域还原成可读的 □ / ☑。
+    if (name === 'sym') {
+      const state = symCheckboxState(child);
+      if (state) out.push(glyphOf(state === 'checked'));
+      continue;
+    }
+    if (name === 'fldChar' || name === 'fldSimple') {
+      const box = descendantElements(child, 'checkBox')[0];
+      if (box) out.push(glyphOf(legacyCheckboxState(box)));
+      continue;
+    }
+    if (name === 'sdtPr') {
+      const box = descendantElements(child, 'checkbox')[0];
+      if (box) out.push(glyphOf(sdtCheckboxState(box)));
+      continue;
+    }
+
     if (NON_TEXT_TAGS.has(name)) continue;
     if (name === 't') {
       out.push(child.textContent ?? '');
@@ -222,6 +348,22 @@ export function paragraphText(p: Element): string {
   const parts: string[] = [];
   collectText(p, parts);
   return parts.join('');
+}
+
+/**
+ * 深度读取：把嵌套 `<w:tbl>` 与 `<w:txbxContent>` 里的段落也纳入。
+ * 用于占位符 / 红字 / 批注 / 修订 / 关键字段扫描，绝不改动外层矩阵。
+ */
+export function deepParagraphs(root: Element): Element[] {
+  return descendantElements(root, 'p');
+}
+
+/** 深度文本（段落以 `\n` 连接），包含嵌套表格与文本框内容。 */
+export function deepText(root: Element): string {
+  return deepParagraphs(root)
+    .map((p) => paragraphText(p).replace(/\u00a0/g, ' ').trim())
+    .filter((line) => line !== '')
+    .join('\n');
 }
 
 /** Direct paragraphs of a cell (including `<w:sdt><w:sdtContent>` wrappers). */
@@ -262,6 +404,268 @@ export function fontsIn(root: Element): string[] {
 }
 
 /* ------------------------------------------------------------------ */
+/* 勾选框扫描与定点无损改写                                            */
+/* ------------------------------------------------------------------ */
+
+interface RawCheckbox {
+  track: CheckboxTrack;
+  /** 定点写回锚点。 */
+  node: Element;
+  /** unicode 轨：方框字符在 `<w:t>` 文本里的偏移。 */
+  offset: number;
+  font: string;
+  char: string;
+  checked: boolean;
+}
+
+type CheckboxToken =
+  | { type: 'box'; box: RawCheckbox }
+  | { type: 'text'; value: string };
+
+/** 扫描时跳过的子树：删除线修订、属性节点、图形与域指令。 */
+const CHECKBOX_SKIP = new Set([
+  'del',
+  'rPr',
+  'pPr',
+  'tcPr',
+  'trPr',
+  'tblPr',
+  'sectPr',
+  'instrText',
+  'drawing',
+  'pict',
+]);
+
+function scanCheckboxTokens(root: Element): CheckboxToken[] {
+  const tokens: CheckboxToken[] = [];
+  const walk = (node: Node): void => {
+    const children = node.childNodes;
+    for (let i = 0; i < children.length; i += 1) {
+      const child = children.item(i);
+      if (!isElement(child)) continue;
+      const name = localNameOf(child);
+      if (CHECKBOX_SKIP.has(name)) continue;
+
+      if (name === 'sym') {
+        const state = symCheckboxState(child);
+        if (state) {
+          tokens.push({
+            type: 'box',
+            box: {
+              track: 'sym',
+              node: child,
+              offset: 0,
+              font: (wAttr(child, 'font') ?? '').trim(),
+              char: normalizeCharCode(wAttr(child, 'char')),
+              checked: state === 'checked',
+            },
+          });
+        }
+        continue;
+      }
+
+      if (name === 't') {
+        const text = child.textContent ?? '';
+        tokens.push({ type: 'text', value: text });
+        for (let offset = 0; offset < text.length; offset += 1) {
+          const char = text[offset];
+          if (!UNICODE_BOXES.has(char)) continue;
+          tokens.push({
+            type: 'box',
+            box: {
+              track: 'unicode',
+              node: child,
+              offset,
+              font: '',
+              char,
+              checked: UNICODE_CHECKED.has(char),
+            },
+          });
+        }
+        continue;
+      }
+
+      if (name === 'checkBox') {
+        tokens.push({
+          type: 'box',
+          box: {
+            track: 'field',
+            node: child,
+            offset: 0,
+            font: '',
+            char: '',
+            checked: legacyCheckboxState(child),
+          },
+        });
+        continue;
+      }
+
+      if (name === 'checkbox') {
+        tokens.push({
+          type: 'box',
+          box: {
+            track: 'field',
+            node: child,
+            offset: 0,
+            font: '',
+            char: '',
+            checked: sdtCheckboxState(child),
+          },
+        });
+        continue;
+      }
+
+      if (name === 'br' || name === 'cr' || name === 'tab') {
+        tokens.push({ type: 'text', value: '\n' });
+        continue;
+      }
+
+      walk(child);
+    }
+  };
+  walk(root);
+  return tokens;
+}
+
+const BOX_LABEL = /^\s*([^\s□☑■√✓✔\n]*)/;
+
+function rawCheckboxes(root: Element): { boxes: RawCheckbox[]; labels: string[] } {
+  const tokens = scanCheckboxTokens(root);
+  const boxes: RawCheckbox[] = [];
+  const labels: string[] = [];
+  let buffer = '';
+
+  const flush = (): void => {
+    if (boxes.length === 0) return;
+    const match = buffer.match(BOX_LABEL);
+    labels[boxes.length - 1] = match ? match[1] : '';
+    buffer = '';
+  };
+
+  for (const token of tokens) {
+    if (token.type === 'box') {
+      flush();
+      boxes.push(token.box);
+      labels.push('');
+      continue;
+    }
+    if (boxes.length === 0) continue;
+    if (token.value.includes('\n')) {
+      buffer += token.value.slice(0, token.value.indexOf('\n'));
+      flush();
+      buffer = token.value.slice(token.value.indexOf('\n') + 1);
+      continue;
+    }
+    buffer += token.value;
+  }
+  flush();
+  return { boxes, labels };
+}
+
+/** 一个单元格里的全部勾选框（跨三轨，按文档顺序）。 */
+export function scanCellCheckboxes(
+  tc: Element,
+  tableIndex = 0,
+  row = 0,
+  col = 0,
+): CheckboxItem[] {
+  const { boxes, labels } = rawCheckboxes(tc);
+  return boxes.map((box, index) => ({
+    index,
+    track: box.track,
+    label: labels[index] ?? '',
+    checked: box.checked,
+    glyph: glyphOf(box.checked),
+    tableIndex,
+    row,
+    col,
+    node: box.node,
+    offset: box.offset,
+    font: box.font,
+    char: box.char,
+  }));
+}
+
+/** 整份文档的勾选框（跳过纵向合并的续行单元格）。 */
+export function collectCheckboxItems(parsed: ParsedDocx): CheckboxItem[] {
+  const items: CheckboxItem[] = [];
+  for (const table of parsed.tables) {
+    for (const cells of table.rows) {
+      for (const cell of cells) {
+        if (cell.continuation) continue;
+        items.push(...scanCellCheckboxes(cell.tc, table.index, cell.row, cell.col));
+      }
+    }
+  }
+  return items;
+}
+
+function setOnOff(el: Element, value: boolean): void {
+  const text = value ? '1' : '0';
+  const attrs = el.attributes;
+  for (let i = 0; i < attrs.length; i += 1) {
+    const attr = attrs.item(i);
+    if (attr && localNameOf(attr) === 'val') {
+      el.setAttribute(attr.name, text);
+      return;
+    }
+  }
+  if (el.namespaceURI === W14_NS) {
+    el.setAttributeNS(W14_NS, 'w14:val', text);
+    return;
+  }
+  setWAttr(el, 'val', text);
+}
+
+/**
+ * 定点无损改写：只翻转第 `index` 个勾选框节点，原轨道、原字体与排版全部保留。
+ * 返回 `false` 表示该序号不存在。
+ */
+export function applyCheckboxSelectionLossless(
+  tc: Element,
+  index: number,
+  checked: boolean,
+): boolean {
+  const { boxes } = rawCheckboxes(tc);
+  const box = boxes[index];
+  if (!box) return false;
+
+  if (box.track === 'unicode') {
+    const text = box.node.textContent ?? '';
+    const next = `${text.slice(0, box.offset)}${glyphOf(checked)}${text.slice(box.offset + 1)}`;
+    writeTextNode(box.node, next);
+    return true;
+  }
+
+  if (box.track === 'sym') {
+    const target = symTargetChar(box.node, checked);
+    if (!target) return false;
+    setWAttr(box.node, 'char', target);
+    return true;
+  }
+
+  // 表单域 / 内容控件：只改 <w:checked>，不碰字体与域结构。
+  const document = box.node.ownerDocument;
+  if (!document) return false;
+  const existing = firstElement(box.node, 'checked');
+  if (existing) {
+    setOnOff(existing, checked);
+    return true;
+  }
+  const created = box.node.namespaceURI === W14_NS
+    ? document.createElementNS(W14_NS, 'w14:checked')
+    : createW(document, 'checked');
+  setOnOff(created, checked);
+  const fallback = firstElement(box.node, 'default');
+  if (fallback && fallback.nextSibling) {
+    box.node.insertBefore(created, fallback.nextSibling);
+  } else {
+    box.node.appendChild(created);
+  }
+  return true;
+}
+
+/* ------------------------------------------------------------------ */
 /* Table matrix reconstruction                                         */
 /* ------------------------------------------------------------------ */
 
@@ -286,15 +690,61 @@ function cellProperties(tc: Element): Element | null {
 }
 
 /* ------------------------------------------------------------------ */
+/* Page geometry (`<w:sectPr>`)                                        */
+/* ------------------------------------------------------------------ */
+
+/** A4 portrait — Word's default when a document declares no `<w:sectPr>`. */
+const DEFAULT_PAGE_WIDTH = 11906;
+const DEFAULT_PAGE_HEIGHT = 16838;
+const DEFAULT_PAGE_MARGIN = 1440;
+
+/** 单元格边距兜底：OOXML 规定左右各 108 twips，上下为 0。 */
+const DEFAULT_CELL_MARGIN = { left: 108, right: 108, top: 0, bottom: 0 } as const;
+
+/** `w:type="pct"` 的数值单位是「百分之一的五十倍」（5000 = 100%）。 */
+const PCT_FULL = 5000;
+
+export function readPageGeometry(document: Document): PageGeometry {
+  const root = document.documentElement;
+  const body = root ? descendantElements(root, 'body')[0] : undefined;
+  const sections = body ? descendantElements(body, 'sectPr') : [];
+  const sectPr = sections[sections.length - 1] ?? null;
+  const pgSz = sectPr ? firstElement(sectPr, 'pgSz') : null;
+  const pgMar = sectPr ? firstElement(sectPr, 'pgMar') : null;
+
+  let widthTwips = intAttr(pgSz, 'w') || DEFAULT_PAGE_WIDTH;
+  let heightTwips = intAttr(pgSz, 'h') || DEFAULT_PAGE_HEIGHT;
+  const landscape = wAttr(pgSz, 'orient') === 'landscape';
+  if (landscape && widthTwips < heightTwips) {
+    [widthTwips, heightTwips] = [heightTwips, widthTwips];
+  }
+
+  const marginLeft = pgMar ? intAttr(pgMar, 'left') || DEFAULT_PAGE_MARGIN : DEFAULT_PAGE_MARGIN;
+  const marginRight = pgMar ? intAttr(pgMar, 'right') || DEFAULT_PAGE_MARGIN : DEFAULT_PAGE_MARGIN;
+  const marginTop = pgMar ? intAttr(pgMar, 'top') || DEFAULT_PAGE_MARGIN : DEFAULT_PAGE_MARGIN;
+  const marginBottom = pgMar
+    ? intAttr(pgMar, 'bottom') || DEFAULT_PAGE_MARGIN
+    : DEFAULT_PAGE_MARGIN;
+
+  return {
+    widthTwips,
+    heightTwips,
+    orientation: landscape ? 'landscape' : 'portrait',
+    marginLeft,
+    marginRight,
+    marginTop,
+    marginBottom,
+    usableWidthTwips: Math.max(1440, widthTwips - marginLeft - marginRight),
+    usableHeightTwips: Math.max(1440, heightTwips - marginTop - marginBottom),
+  };
+}
+
+/* ------------------------------------------------------------------ */
 /* Fixed row height estimation                                         */
 /* ------------------------------------------------------------------ */
 
 /** Word's default body size (小四 / 10.5 pt) when a run declares no `w:sz`. */
 const DEFAULT_FONT_HALF_POINTS = 21;
-/** Left + right cell padding assumed when a table declares no explicit margin. */
-const CELL_PADDING_TWIPS = 120;
-/** Top + bottom cell padding assumed when a table declares no explicit margin. */
-const CELL_VERTICAL_PADDING_TWIPS = 80;
 /** Only flag a row when the estimate clearly exceeds the locked height. */
 const CLIP_SAFETY_FACTOR = 1.2;
 
@@ -344,22 +794,84 @@ function paragraphHeightTwips(p: Element, usableTwips: number): number {
   return lines * lineTwips + before + after;
 }
 
+interface CellMargins {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+function marginOf(mar: Element | null, side: string): number | null {
+  if (!mar) return null;
+  const el = firstElement(mar, side);
+  if (!el) return null;
+  const value = intAttr(el, 'w');
+  return value >= 0 ? value : null;
+}
+
+/**
+ * 单元格真实边距，按 OOXML 继承顺序读取：
+ * `<w:tcPr><w:tcMar>` → `<w:tblPr><w:tblCellMar>` → 兜底（左右各 108 twips）。
+ */
+export function cellMarginsOf(tc: Element, tbl: Element): CellMargins {
+  const tcPr = cellProperties(tc);
+  const tcMar = tcPr ? firstElement(tcPr, 'tcMar') : null;
+  const tblPr = firstElement(tbl, 'tblPr');
+  const tblCellMar = tblPr ? firstElement(tblPr, 'tblCellMar') : null;
+  const pick = (side: keyof CellMargins): number =>
+    marginOf(tcMar, side) ?? marginOf(tblCellMar, side) ?? DEFAULT_CELL_MARGIN[side];
+  return { left: pick('left'), right: pick('right'), top: pick('top'), bottom: pick('bottom') };
+}
+
 /** Minimum height a cell needs so that none of its text is clipped. */
-function cellRequiredTwips(tc: Element, widthTwips: number): number {
-  const usable = Math.max(240, widthTwips - CELL_PADDING_TWIPS);
-  let total = CELL_VERTICAL_PADDING_TWIPS;
+function cellRequiredTwips(tc: Element, widthTwips: number, margins: CellMargins): number {
+  const usable = Math.max(240, widthTwips - margins.left - margins.right);
+  let total = margins.top + margins.bottom;
   for (const p of cellParagraphs(tc)) total += paragraphHeightTwips(p, usable);
   return total;
 }
 
-function cellWidthTwips(tc: Element, colWidths: number[], col: number, span: number): number {
+/** 表格总宽：`tblW`（dxa / pct）→ `tblGrid` 合计 → 页面可用宽度。 */
+export function tableWidthTwips(tbl: Element, page: PageGeometry): number {
+  const tblPr = firstElement(tbl, 'tblPr');
+  const tblW = tblPr ? firstElement(tblPr, 'tblW') : null;
+  if (tblW) {
+    const type = wAttr(tblW, 'type') ?? 'dxa';
+    const value = intAttr(tblW, 'w');
+    if (type === 'dxa' && value > 0) return value;
+    if (type === 'pct' && value > 0) {
+      return Math.round((value / PCT_FULL) * page.usableWidthTwips);
+    }
+  }
+  const tblGrid = firstElement(tbl, 'tblGrid');
+  const gridCols = tblGrid ? childElements(tblGrid, 'gridCol') : [];
+  const sum = gridCols.reduce((total, col) => total + intAttr(col, 'w'), 0);
+  if (sum > 0) return sum;
+  return page.usableWidthTwips;
+}
+
+/** 单元格宽度：`tcW`（dxa / pct）→ `tblGrid` 片段 → 表格均分。 */
+function cellWidthTwips(
+  tc: Element,
+  colWidths: number[],
+  col: number,
+  span: number,
+  tableWidth: number,
+): number {
   const tcPr = cellProperties(tc);
   const tcW = tcPr ? firstElement(tcPr, 'tcW') : null;
-  if (tcW && (wAttr(tcW, 'type') ?? 'dxa') === 'dxa') {
+  if (tcW) {
+    const type = wAttr(tcW, 'type') ?? 'dxa';
     const declared = intAttr(tcW, 'w');
-    if (declared > 0) return declared;
+    if (type === 'dxa' && declared > 0) return declared;
+    if (type === 'pct' && declared > 0) {
+      return Math.round((declared / PCT_FULL) * tableWidth);
+    }
   }
-  return colWidths.slice(col, col + span).reduce((sum, width) => sum + width, 0);
+  const fromGrid = colWidths.slice(col, col + span).reduce((sum, width) => sum + width, 0);
+  if (fromGrid > 0) return fromGrid;
+  const columns = Math.max(1, colWidths.length);
+  return Math.round((tableWidth / columns) * span);
 }
 
 /**
@@ -368,8 +880,10 @@ function cellWidthTwips(tc: Element, colWidths: number[], col: number, span: num
  */
 function findRowHeightRisks(
   tr: Element,
+  tbl: Element,
   rowCells: CellModel[],
   colWidths: number[],
+  tableWidth: number,
   row: number,
 ): RowHeightRisk[] {
   const trPr = firstElement(tr, 'trPr');
@@ -382,8 +896,8 @@ function findRowHeightRisks(
   let worst: RowHeightRisk | null = null;
   for (const cell of rowCells) {
     if (cell.continuation) continue;
-    const width = cellWidthTwips(cell.tc, colWidths, cell.col - 1, cell.colSpan);
-    const required = cellRequiredTwips(cell.tc, width);
+    const width = cellWidthTwips(cell.tc, colWidths, cell.col - 1, cell.colSpan, tableWidth);
+    const required = cellRequiredTwips(cell.tc, width, cellMarginsOf(cell.tc, tbl));
     if (!worst || required > worst.requiredTwips) {
       worst = {
         row,
@@ -399,10 +913,16 @@ function findRowHeightRisks(
   return [worst];
 }
 
-function buildTable(tbl: Element, index: number, cellIndex: Map<Element, CellModel>): TableModel {
+function buildTable(
+  tbl: Element,
+  index: number,
+  cellIndex: Map<Element, CellModel>,
+  page: PageGeometry,
+): TableModel {
   const tblGrid = firstElement(tbl, 'tblGrid');
   const gridCols = tblGrid ? childElements(tblGrid, 'gridCol') : [];
   const colWidths = gridCols.map((col) => intAttr(col, 'w'));
+  const tableWidth = tableWidthTwips(tbl, page);
   const gridColCount = gridCols.length;
   const rowElements = childElements(tbl, 'tr');
   const rows: CellModel[][] = [];
@@ -453,7 +973,9 @@ function buildTable(tbl: Element, index: number, cellIndex: Map<Element, CellMod
 
     const gridAfter = childInt(trPr, 'gridAfter');
     columnCount = Math.max(columnCount, col + gridAfter, rowMatrix.length);
-    rowHeightRisks.push(...findRowHeightRisks(tr, rowCells, colWidths, rowOffset + 1));
+    rowHeightRisks.push(
+      ...findRowHeightRisks(tr, tbl, rowCells, colWidths, tableWidth, rowOffset + 1),
+    );
     rows.push(rowCells);
     matrix.push(rowMatrix);
   });
@@ -538,11 +1060,15 @@ export async function parseDocx(
   if (!body) throw new Error('文档缺少 <w:body> 主体结构');
 
   const cellIndex = new Map<Element, CellModel>();
-  const tables = descendantElements(body, 'tbl').map((tbl, i) => buildTable(tbl, i + 1, cellIndex));
+  const page = readPageGeometry(document);
+  const tables = descendantElements(body, 'tbl').map((tbl, i) =>
+    buildTable(tbl, i + 1, cellIndex, page),
+  );
   const tableIndexByEl = new Map<Element, number>();
   tables.forEach((table) => tableIndexByEl.set(table.tbl, table.index));
 
   const paragraphs: string[] = [];
+  const paragraphNodes: Element[] = [];
   const blocks: BodyBlock[] = [];
   for (const child of childElements(body)) {
     const name = localNameOf(child);
@@ -550,6 +1076,7 @@ export async function parseDocx(
       const text = paragraphText(child).replace(/\u00a0/g, ' ').trim();
       if (!text) continue;
       paragraphs.push(text);
+      paragraphNodes.push(child);
       blocks.push({ kind: 'paragraph', text });
       continue;
     }
@@ -576,15 +1103,27 @@ export async function parseDocx(
     }
   }
 
+  const relationships: Record<string, string> = {};
+  const relsPart = zip.file(DOCUMENT_RELS_PART);
+  if (relsPart) {
+    for (const [id, target] of relationshipTargets(await relsPart.async('string'))) {
+      if (target.startsWith('http') || target.startsWith('mailto:')) continue;
+      relationships[id] = resolveRelPath(target);
+    }
+  }
+
   return {
     fileName,
     zip,
     document,
     tables,
     paragraphs,
+    paragraphNodes,
     blocks,
     fonts: [...fontSet].sort((a, b) => a.localeCompare(b, 'zh-Hans-CN')),
     pageBreaks: collectPageBreaks(body, tables, cellIndex),
+    page,
+    relationships,
   };
 }
 
@@ -706,6 +1245,36 @@ export function extractFields(
       fonts: valueCell.fonts,
     };
   }
+
+  // 表外抬头段 / 单格内联冒号键值兜底：表格里没找到的字段，从已填的抬头槽位补齐。
+  const missing = fields.filter((field) => result[field.key] === undefined);
+  if (missing.length > 0) {
+    const slots = scanOuterHeaderSlots(parsed).filter((slot) => slot.filled);
+    if (slots.length > 0) {
+      const aliasToField = new Map<string, FieldRule>();
+      for (const field of missing) {
+        aliasToField.set(normalizeLabel(field.label), field);
+        for (const alias of field.aliases) aliasToField.set(normalizeLabel(alias), field);
+      }
+      for (const slot of slots) {
+        const field = matchLabel(slot.label, aliasToField);
+        if (!field || result[field.key]) continue;
+        const isCell = slot.kind === 'inlineCell';
+        result[field.key] = {
+          key: field.key,
+          label: field.label,
+          value: slot.value,
+          coordinate: isCell ? coordinateLabel(slot.tableIndex, slot.row, slot.col) : '表外抬头',
+          tableIndex: slot.tableIndex,
+          row: slot.row,
+          col: slot.col,
+          tc: isCell ? slot.element : null,
+          fonts: [],
+        };
+      }
+    }
+  }
+
   return result;
 }
 
@@ -881,10 +1450,13 @@ export function findCellByCoordinate(
 /* Photo cell probe                                                    */
 /* ------------------------------------------------------------------ */
 
-/** 标签 / 提示文字命中即视为证件照格。 */
-const PHOTO_LABEL = /照片|寸照|证件照|近照|免冠[^。\n]{0,4}照/;
-/** 还没被照片替换掉的模板提示语。 */
-const PHOTO_RESIDUAL = /粘贴[^。\n]{0,10}照|此处[^。\n]{0,8}贴|贴[^。\n]{0,6}照片|请贴/;
+/** 标签 / 提示文字命中即视为证件照格（覆盖全国真表高频写法）。 */
+const PHOTO_LABEL =
+  /照片|相片|寸照|证件照|近照|免冠[^。\n]{0,4}照|贴照片处|电子照片|1寸彩色照片|一寸证件照/;
+/** 还没被照片替换掉的模板提示语 / 占位文字。 */
+export const PHOTO_PLACEHOLDER_TEXT =
+  /贴照片处|粘贴[^。\n]{0,10}照|请贴[^。\n]{0,8}照|此处[^。\n]{0,8}贴|贴[^。\n]{0,6}照片|一寸免冠[^。\n]{0,8}照|近期免冠[^。\n]{0,8}照|正面免冠[^。\n]{0,8}照|1寸彩色照片|一寸证件照|近期二寸[^。\n]{0,6}照|二寸[^。\n]{0,6}照/;
+const PHOTO_RESIDUAL = PHOTO_PLACEHOLDER_TEXT;
 
 export interface PhotoCellProbe {
   tableIndex: number;
@@ -948,6 +1520,44 @@ export function probePhotoCells(parsed: ParsedDocx): PhotoCellProbe[] {
   return probes;
 }
 
+/**
+ * 单元格里已经嵌入的图片（`a:blip r:embed` → 关系 → ZIP 部件），
+ * 供左侧预览实时渲染贴入的证件照缩略图。
+ */
+export function probeCellImages(parsed: ParsedDocx): CellImageRef[] {
+  const refs: CellImageRef[] = [];
+  for (const table of parsed.tables) {
+    for (const cells of table.rows) {
+      for (const cell of cells) {
+        if (cell.continuation) continue;
+        for (const blip of descendantElements(cell.tc, 'blip')) {
+          const id = rAttr(blip, 'embed');
+          if (!id) continue;
+          const partPath = parsed.relationships[id];
+          if (!partPath || !parsed.zip.file(partPath)) continue;
+          const drawing = closestElement(blip.parentNode, 'drawing') ?? closestElement(blip.parentNode, 'pict');
+          let cx = 0;
+          let cy = 0;
+          if (drawing) {
+            const extent = descendantElements(drawing, 'extent')[0];
+            cx = Number.parseInt(extent?.getAttribute('cx') ?? '', 10) || 0;
+            cy = Number.parseInt(extent?.getAttribute('cy') ?? '', 10) || 0;
+          }
+          refs.push({
+            tableIndex: table.index,
+            row: cell.row,
+            col: cell.col,
+            partPath,
+            cx,
+            cy,
+          });
+        }
+      }
+    }
+  }
+  return refs;
+}
+
 /* ------------------------------------------------------------------ */
 /* Lossless, coordinate-addressed write-back                           */
 /* ------------------------------------------------------------------ */
@@ -983,6 +1593,27 @@ export async function applyCellEditsLosslessDetailed(
   for (const edit of edits) {
     const cell = findCellByCoordinate(parsed, edit.tableIndex, edit.row, edit.col);
     if (!cell) continue;
+
+    if (edit.checkbox) {
+      const before = cellText(cell.tc);
+      const changed = applyCheckboxSelectionLossless(
+        cell.tc,
+        edit.checkbox.index,
+        edit.checkbox.checked,
+      );
+      if (!changed) continue;
+      const after = cellText(cell.tc);
+      if (before === after) continue;
+      diffs.push({
+        field: edit.label,
+        coordinate: coordinateLabel(edit.tableIndex, edit.row, edit.col),
+        before,
+        after,
+        source: edit.source,
+      });
+      continue;
+    }
+
     const before = cellText(cell.tc);
     if (before === edit.newValue) continue;
     setCellText(cell.tc, edit.newValue);
@@ -1189,6 +1820,948 @@ export async function verifyPackage(bytes: Uint8Array | ArrayBuffer): Promise<st
   }
 
   return problems;
+}
+
+/* ------------------------------------------------------------------ */
+/* v1.5.1 · 包级打开 / 写回                                            */
+/* ------------------------------------------------------------------ */
+
+export interface DocxPackage {
+  zip: JSZip;
+  document: Document;
+  body: Element;
+}
+
+export async function openDocxPackage(input: ArrayBuffer | Uint8Array): Promise<DocxPackage> {
+  const zip = await JSZip.loadAsync(input);
+  const part = zip.file(DOCUMENT_PART);
+  if (!part) throw new Error('文件缺少 word/document.xml，不是合法的 Word 文档');
+  const document = parseXml(await part.async('string'));
+  const body = descendantElements(document.documentElement, 'body')[0];
+  if (!body) throw new Error('文档缺少 <w:body> 主体结构');
+  return { zip, document, body };
+}
+
+export async function writeDocxPackage(pkg: DocxPackage): Promise<Uint8Array> {
+  pkg.zip.file(DOCUMENT_PART, serializeDocumentXml(pkg.document));
+  return pkg.zip.generateAsync({
+    type: 'uint8array',
+    compression: 'DEFLATE',
+    compressionOptions: { level: 6 },
+    mimeType: DOCX_MIME,
+  });
+}
+
+/** 正文之外、可能携带正文级内容的部件（页眉 / 页脚 / 脚注 / 批注）。 */
+function textPartNames(zip: JSZip): string[] {
+  return Object.keys(zip.files)
+    .filter((name) => !zip.files[name].dir)
+    .filter((name) => /^word\/(header|footer)\d*\.xml$/.test(name) || name === 'word/comments.xml')
+    .sort();
+}
+
+const P_PR_ORDER = [
+  'pStyle', 'keepNext', 'keepLines', 'pageBreakBefore', 'numPr', 'pBdr', 'shd',
+  'tabs', 'spacing', 'ind', 'jc', 'rPr', 'sectPr',
+];
+const R_PR_ORDER = [
+  'rStyle', 'rFonts', 'b', 'bCs', 'i', 'iCs', 'caps', 'smallCaps', 'strike',
+  'color', 'spacing', 'sz', 'szCs', 'highlight', 'u', 'shd', 'vertAlign',
+];
+
+/** 按 XSD 子元素顺序插入，避免 Word 报「内容有问题」。 */
+function insertOrdered(parent: Element, child: Element, order: readonly string[]): void {
+  const target = order.indexOf(localNameOf(child));
+  for (const existing of childElements(parent)) {
+    const index = order.indexOf(localNameOf(existing));
+    if (index > target) {
+      parent.insertBefore(child, existing);
+      return;
+    }
+  }
+  parent.appendChild(child);
+}
+
+function ensureChild(parent: Element, localName: string, order: readonly string[]): Element {
+  const existing = firstElement(parent, localName);
+  if (existing) return existing;
+  const document = parent.ownerDocument;
+  if (!document) throw new Error('节点缺少所属文档，无法写回');
+  const created = createW(document, localName);
+  insertOrdered(parent, created, order);
+  return created;
+}
+
+function setFontSize(rPr: Element, halfPoints: number): void {
+  setWAttr(ensureChild(rPr, 'sz', R_PR_ORDER), 'val', String(halfPoints));
+  setWAttr(ensureChild(rPr, 'szCs', R_PR_ORDER), 'val', String(halfPoints));
+}
+
+/** 把一个段落压扁到 1pt：行距 exact 20 twips、段前段后 0、字号 2 half-points。 */
+function squashParagraphToOnePoint(p: Element): void {
+  const document = p.ownerDocument;
+  if (!document) return;
+  let pPr = firstElement(p, 'pPr');
+  if (!pPr) {
+    pPr = createW(document, 'pPr');
+    p.insertBefore(pPr, p.firstChild);
+  }
+  const spacing = ensureChild(pPr, 'spacing', P_PR_ORDER);
+  setWAttr(spacing, 'before', '0');
+  setWAttr(spacing, 'after', '0');
+  setWAttr(spacing, 'line', '20');
+  setWAttr(spacing, 'lineRule', 'exact');
+  setFontSize(ensureChild(pPr, 'rPr', P_PR_ORDER), 2);
+  for (const run of childElements(p, 'r')) {
+    let rPr = firstElement(run, 'rPr');
+    if (!rPr) {
+      rPr = createW(document, 'rPr');
+      run.insertBefore(rPr, run.firstChild);
+    }
+    setFontSize(rPr, 2);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 净表黑科技 · 探测                                                   */
+/* ------------------------------------------------------------------ */
+
+function isBlankParagraph(p: Element): boolean {
+  if (paragraphText(p).replace(/[\u00a0\u3000]/g, ' ').trim() !== '') return false;
+  for (const name of ['drawing', 'pict', 'sym', 'checkBox', 'checkbox']) {
+    if (descendantElements(p, name).length > 0) return false;
+  }
+  return true;
+}
+
+export interface TrailingEmptyProbe {
+  /** 正文末尾（最后一个 `<w:tbl>` 之后）连续的空段落。 */
+  paragraphs: Element[];
+  /** 这些段落里无意义的分页符数量。 */
+  pageBreaks: number;
+}
+
+/** 文末隐藏空行 / 无意义分页符——多打一张白纸的头号元凶。 */
+export function probeTrailingEmptyParagraphs(body: Element): TrailingEmptyProbe {
+  const children = childElements(body);
+  let lastTable = -1;
+  children.forEach((child, index) => {
+    if (localNameOf(child) === 'tbl') lastTable = index;
+  });
+
+  const paragraphs: Element[] = [];
+  for (let i = children.length - 1; i > lastTable; i -= 1) {
+    const child = children[i];
+    const name = localNameOf(child);
+    if (name === 'sectPr') continue;
+    if (name !== 'p') break;
+    if (!isBlankParagraph(child)) break;
+    paragraphs.unshift(child);
+  }
+
+  const pageBreaks = paragraphs.reduce(
+    (sum, p) =>
+      sum + descendantElements(p, 'br').filter((br) => wAttr(br, 'type') === 'page').length,
+    0,
+  );
+  return { paragraphs, pageBreaks };
+}
+
+export interface RevisionProbe {
+  insertions: number;
+  deletions: number;
+}
+
+export function probeRevisions(body: Element): RevisionProbe {
+  return {
+    insertions: descendantElements(body, 'ins').length,
+    deletions: descendantElements(body, 'del').length,
+  };
+}
+
+const COMMENT_MARKERS = ['commentRangeStart', 'commentRangeEnd', 'commentReference'];
+
+export interface CommentProbe {
+  hasPart: boolean;
+  /** 正文 / 页眉页脚里的批注引用与范围标记总数。 */
+  markers: number;
+}
+
+export async function probeComments(zip: JSZip): Promise<CommentProbe> {
+  const hasPart = !!zip.file('word/comments.xml');
+  let markers = 0;
+  const parts = [DOCUMENT_PART, ...textPartNames(zip).filter((name) => name !== 'word/comments.xml')];
+  for (const name of parts) {
+    const file = zip.file(name);
+    if (!file) continue;
+    let doc: Document;
+    try {
+      doc = parseXml(await file.async('string'));
+    } catch {
+      continue;
+    }
+    for (const marker of COMMENT_MARKERS) {
+      markers += descendantElements(doc.documentElement, marker).length;
+    }
+  }
+  return { hasPart, markers };
+}
+
+/** 模板红字填表说明关键词。 */
+const RED_HINT_KEYWORDS =
+  /填表说明|按实际情况填写|如[：:]|例[：:]|XX年X月|XXXX年X月|×××|请删除|不超过.*字/;
+
+function isRedColor(value: string | null): boolean {
+  if (!value) return false;
+  const hex = value.trim().replace(/^#/, '');
+  if (!/^[0-9a-fA-F]{6}$/.test(hex)) return false;
+  const r = Number.parseInt(hex.slice(0, 2), 16);
+  const g = Number.parseInt(hex.slice(2, 4), 16);
+  const b = Number.parseInt(hex.slice(4, 6), 16);
+  return r >= 150 && g <= 90 && b <= 90;
+}
+
+export interface RedHintHit {
+  text: string;
+  runs: Element[];
+  paragraph: Element;
+}
+
+function redRunsOf(p: Element): Element[] {
+  const runs: Element[] = [];
+  for (const run of descendantElements(p, 'r')) {
+    if (closestElement(run.parentNode, 'del')) continue;
+    const rPr = firstElement(run, 'rPr');
+    const color = rPr ? firstElement(rPr, 'color') : null;
+    if (!isRedColor(color ? wAttr(color, 'val') : null)) continue;
+    runs.push(run);
+  }
+  return runs;
+}
+
+/** 红系字体 + 说明/占位关键词 = 模板填表说明没删干净。 */
+export function probeRedTemplateHints(body: Element): RedHintHit[] {
+  const hits: RedHintHit[] = [];
+  for (const p of descendantElements(body, 'p')) {
+    const runs = redRunsOf(p);
+    if (runs.length === 0) continue;
+    const text = runs.map((run) => paragraphText(run)).join('').trim();
+    if (text === '' || !RED_HINT_KEYWORDS.test(text)) continue;
+    hits.push({ text, runs, paragraph: p });
+  }
+  return hits;
+}
+
+/* ------------------------------------------------------------------ */
+/* 净表黑科技 · 一键无损执行                                           */
+/* ------------------------------------------------------------------ */
+
+function unwrapElement(el: Element): void {
+  const parent = el.parentNode;
+  if (!parent) return;
+  while (el.firstChild) parent.insertBefore(el.firstChild, el);
+  parent.removeChild(el);
+}
+
+function acceptRevisionsIn(root: Element): number {
+  let count = 0;
+  for (const del of descendantElements(root, 'del')) {
+    del.parentNode?.removeChild(del);
+    count += 1;
+  }
+  for (const ins of descendantElements(root, 'ins')) {
+    unwrapElement(ins);
+    count += 1;
+  }
+  return count;
+}
+
+function clearRedHintsIn(root: Element): number {
+  let count = 0;
+  for (const hit of probeRedTemplateHints(root)) {
+    for (const run of hit.runs) {
+      run.parentNode?.removeChild(run);
+      count += 1;
+    }
+  }
+  return count;
+}
+
+async function stripCommentsFromPackage(pkg: DocxPackage): Promise<number> {
+  let removed = 0;
+
+  const stripIn = (root: Element): void => {
+    for (const marker of COMMENT_MARKERS) {
+      for (const el of descendantElements(root, marker)) {
+        el.parentNode?.removeChild(el);
+        removed += 1;
+      }
+    }
+  };
+
+  stripIn(pkg.body);
+  for (const name of textPartNames(pkg.zip)) {
+    if (name === 'word/comments.xml') continue;
+    const file = pkg.zip.file(name);
+    if (!file) continue;
+    let doc: Document;
+    try {
+      doc = parseXml(await file.async('string'));
+    } catch {
+      continue;
+    }
+    stripIn(doc.documentElement);
+    pkg.zip.file(name, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n${serializeXml(doc)}`);
+  }
+
+  // 删除 comments 系列部件。
+  const commentParts = Object.keys(pkg.zip.files).filter(
+    (name) => !pkg.zip.files[name].dir && /^word\/comments.*\.xml$/i.test(name),
+  );
+  for (const name of commentParts) {
+    pkg.zip.remove(name);
+    removed += 1;
+  }
+
+  // 关系项：任何指向 comments 的关系都删掉。
+  const relsNames = Object.keys(pkg.zip.files).filter(
+    (name) => !pkg.zip.files[name].dir && /^word\/_rels\/.*\.rels$/.test(name),
+  );
+  for (const name of relsNames) {
+    const file = pkg.zip.file(name);
+    if (!file) continue;
+    const doc = parseXml(await file.async('string'));
+    let changed = false;
+    for (const rel of descendantElements(doc.documentElement, 'Relationship')) {
+      const type = rel.getAttribute('Type') ?? '';
+      const target = rel.getAttribute('Target') ?? '';
+      if (!/comments/i.test(type) && !/comments/i.test(target)) continue;
+      rel.parentNode?.removeChild(rel);
+      changed = true;
+    }
+    if (changed) {
+      pkg.zip.file(
+        name,
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n${serializeXml(doc)}`,
+      );
+    }
+  }
+
+  // Content_Types：移除 comments 的 Override。
+  const typesFile = pkg.zip.file('[Content_Types].xml');
+  if (typesFile) {
+    const doc = parseXml(await typesFile.async('string'));
+    let changed = false;
+    for (const override of descendantElements(doc.documentElement, 'Override')) {
+      const partName = override.getAttribute('PartName') ?? '';
+      if (!/^\/word\/comments/i.test(partName)) continue;
+      override.parentNode?.removeChild(override);
+      changed = true;
+    }
+    if (changed) {
+      pkg.zip.file(
+        '[Content_Types].xml',
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n${serializeXml(doc)}`,
+      );
+    }
+  }
+
+  return removed;
+}
+
+export interface DocxOperationOutcome {
+  buffer: ArrayBuffer;
+  applied: AppliedFix[];
+}
+
+/**
+ * 包级无损操作统一入口。任何操作都只改必要的 XML 节点 / OPC 部件，
+ * 输出前强制过 `verifyPackage()`，未触碰部件保持字节一致。
+ */
+export async function applyDocxOperations(
+  buffer: ArrayBuffer,
+  ops: DocxOperation[],
+): Promise<DocxOperationOutcome> {
+  const pkg = await openDocxPackage(buffer);
+  const applied: AppliedFix[] = [];
+
+  for (const op of ops) {
+    switch (op.kind) {
+      case 'compressTrailingEmptyParagraphs': {
+        const { paragraphs } = probeTrailingEmptyParagraphs(pkg.body);
+        if (paragraphs.length === 0) break;
+        const keep = paragraphs[paragraphs.length - 1];
+        let removed = 0;
+        for (const p of paragraphs.slice(0, -1)) {
+          p.parentNode?.removeChild(p);
+          removed += 1;
+        }
+        for (const br of descendantElements(keep, 'br')) {
+          if (wAttr(br, 'type') === 'page') br.parentNode?.removeChild(br);
+        }
+        squashParagraphToOnePoint(keep);
+        applied.push({
+          code: 'TRAILING_EMPTY_PARAGRAPHS',
+          title: '文末隐藏空行',
+          coordinate: '',
+          before: `${paragraphs.length} 个空段落`,
+          after: `保留 1 个并压扁至 1pt（删除 ${removed} 个）`,
+        });
+        break;
+      }
+
+      case 'acceptRevisions': {
+        const count = acceptRevisionsIn(pkg.body);
+        for (const name of textPartNames(pkg.zip)) {
+          if (name === 'word/comments.xml') continue;
+          const file = pkg.zip.file(name);
+          if (!file) continue;
+          const doc = parseXml(await file.async('string'));
+          if (acceptRevisionsIn(doc.documentElement) === 0) continue;
+          pkg.zip.file(
+            name,
+            `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n${serializeXml(doc)}`,
+          );
+        }
+        if (count > 0) {
+          applied.push({
+            code: 'TRACK_CHANGES_UNACCEPTED',
+            title: '修订痕迹',
+            coordinate: '',
+            before: `${count} 处修订记录`,
+            after: '已全部接受（保留插入内容、删除删除内容）',
+          });
+        }
+        break;
+      }
+
+      case 'stripComments': {
+        const count = await stripCommentsFromPackage(pkg);
+        if (count > 0) {
+          applied.push({
+            code: 'COMMENTS_RESIDUAL',
+            title: '残留批注',
+            coordinate: '',
+            before: `${count} 处批注引用 / 部件`,
+            after: '批注、关系项与 Content_Type 已彻底剥离',
+          });
+        }
+        break;
+      }
+
+      case 'clearRedTemplateHints': {
+        let count = clearRedHintsIn(pkg.body);
+        for (const name of textPartNames(pkg.zip)) {
+          if (name === 'word/comments.xml') continue;
+          const file = pkg.zip.file(name);
+          if (!file) continue;
+          const doc = parseXml(await file.async('string'));
+          if (clearRedHintsIn(doc.documentElement) === 0) continue;
+          count += 1;
+          pkg.zip.file(
+            name,
+            `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n${serializeXml(doc)}`,
+          );
+        }
+        if (count > 0) {
+          applied.push({
+            code: 'RED_TEMPLATE_HINT_RESIDUAL',
+            title: '模板红字填表说明',
+            coordinate: '',
+            before: `${count} 处红字说明`,
+            after: '已无损清理',
+          });
+        }
+        break;
+      }
+
+      case 'blindDesensitize': {
+        const terms = normalizeBlindTerms(op.terms);
+        if (terms.length === 0) break;
+        const count = await blindDesensitizePackage(pkg, terms);
+        applied.push({
+          code: 'BLIND_REVIEW_LEAK',
+          title: '盲审脱敏',
+          coordinate: '',
+          before: `${terms.length} 个敏感词`,
+          after: `正文 / 表格 / 页眉页脚替换为 ***（${count} 处），作者元数据已清空`,
+        });
+        break;
+      }
+
+      case 'setParagraphText': {
+        const paragraphs = bodyParagraphs(pkg.body);
+        const target = paragraphs[op.paragraphIndex];
+        if (!target) break;
+        const before = paragraphText(target).replace(/\u00a0/g, ' ').trim();
+        if (before === op.newText) break;
+        setParagraphText(target, op.newText);
+        applied.push({
+          code: 'OUTER_HEADER_UNFILLED',
+          title: '表外抬头',
+          coordinate: '',
+          before,
+          after: op.newText,
+        });
+        break;
+      }
+    }
+  }
+
+  const bytes = await writeDocxPackage(pkg);
+  const problems = await verifyPackage(bytes);
+  if (problems.length > 0) {
+    throw new Error(`写回后包结构校验未通过：${problems.join('；')}`);
+  }
+  return { buffer: toArrayBuffer(bytes), applied };
+}
+
+/* ------------------------------------------------------------------ */
+/* 表外抬头段落 & 单格内联键值                                         */
+/* ------------------------------------------------------------------ */
+
+/** 与 `parseDocx().paragraphs` 完全一致的正文段落序列（非空段落）。 */
+export function bodyParagraphs(body: Element): Element[] {
+  return childElements(body)
+    .filter((child) => localNameOf(child) === 'p')
+    .filter((child) => paragraphText(child).replace(/\u00a0/g, ' ').trim() !== '');
+}
+
+/** 只改 `<w:t>`，保留段落与 run 的全部格式。 */
+export function setParagraphText(p: Element, text: string): void {
+  const document = p.ownerDocument;
+  if (!document) throw new Error('段落缺少所属文档，无法写回');
+  const textNodes = descendantElements(p, 't');
+  if (textNodes.length > 0) {
+    writeTextNode(textNodes[0], text);
+    for (const extra of textNodes.slice(1)) writeTextNode(extra, '');
+    return;
+  }
+  const run = createW(document, 'r');
+  const pPr = firstElement(p, 'pPr');
+  const markProps = pPr ? firstElement(pPr, 'rPr') : null;
+  if (markProps) run.appendChild(markProps.cloneNode(true) as Element);
+  appendTextWithBreaks(run, document, text);
+  if (pPr && pPr.nextSibling) p.insertBefore(run, pPr.nextSibling);
+  else p.appendChild(run);
+}
+
+export interface OuterHeaderSlot {
+  kind: 'paragraph' | 'inlineCell';
+  label: string;
+  value: string;
+  filled: boolean;
+  /** 原始文本（段落全文或单元格全文），供原地补填时预填。 */
+  raw: string;
+  /** `paragraph` 轨：正文段落序号。 */
+  paragraphIndex: number;
+  /** `inlineCell` 轨：单元格坐标。 */
+  tableIndex: number;
+  row: number;
+  col: number;
+  element: Element;
+}
+
+const OUTER_LABEL_VALUE = /([\u4e00-\u9fa5A-Za-z（）()]{2,12})\s*[：:]\s*([^：:\n]*)/g;
+const OUTER_LABEL_UNDERLINE = /([\u4e00-\u9fa5A-Za-z]{2,12})\s*_{2,}/g;
+
+function isBlankSlotValue(value: string): boolean {
+  const flat = value.replace(/[\u00a0\u3000]/g, ' ').trim();
+  if (flat === '') return true;
+  if (/_{2,}/.test(flat)) return true;
+  // 年月日之间没有任何数字 = 还没填。
+  return /年\s*月\s*日/.test(flat) || /^\s*年\s*月\s*$/.test(flat);
+}
+
+function slotsOfText(text: string): { label: string; value: string }[] {
+  const out: { label: string; value: string }[] = [];
+  const seen = new Set<string>();
+  for (const match of text.matchAll(OUTER_LABEL_VALUE)) {
+    const label = match[1].trim();
+    const value = match[2].trim();
+    if (!seen.has(label)) {
+      seen.add(label);
+      out.push({ label, value });
+    }
+  }
+  for (const match of text.matchAll(OUTER_LABEL_UNDERLINE)) {
+    const label = match[1].trim();
+    if (seen.has(label)) continue;
+    seen.add(label);
+    out.push({ label, value: '' });
+  }
+  return out;
+}
+
+/**
+ * 表外抬头段（顶层 `<w:tbl>` 之外）与表格单格内联冒号写法的「标签 → 值」槽位。
+ * 已填内容用于字段提取兜底，残留 `___` / 空白年月日的槽位报 `OUTER_HEADER_UNFILLED`。
+ */
+export function scanOuterHeaderSlots(parsed: ParsedDocx): OuterHeaderSlot[] {
+  const slots: OuterHeaderSlot[] = [];
+
+  parsed.paragraphNodes.forEach((node, index) => {
+    const text = paragraphText(node).replace(/\u00a0/g, ' ').trim();
+    for (const slot of slotsOfText(text)) {
+      slots.push({
+        kind: 'paragraph',
+        label: slot.label,
+        value: slot.value,
+        filled: !isBlankSlotValue(slot.value),
+        raw: text,
+        paragraphIndex: index,
+        tableIndex: 0,
+        row: 0,
+        col: 0,
+        element: node,
+      });
+    }
+  });
+
+  for (const table of parsed.tables) {
+    for (const cells of table.rows) {
+      for (const cell of cells) {
+        if (cell.continuation) continue;
+        const text = cell.text.trim();
+        if (!text.includes('：') && !text.includes(':')) continue;
+        if (text.includes('\n')) continue;
+        for (const slot of slotsOfText(text)) {
+          slots.push({
+            kind: 'inlineCell',
+            label: slot.label,
+            value: slot.value,
+            filled: !isBlankSlotValue(slot.value),
+            raw: text,
+            paragraphIndex: -1,
+            tableIndex: table.index,
+            row: cell.row,
+            col: cell.col,
+            element: cell.tc,
+          });
+        }
+      }
+    }
+  }
+
+  return slots;
+}
+
+/* ------------------------------------------------------------------ */
+/* 纵向多行明细子表                                                    */
+/* ------------------------------------------------------------------ */
+
+export type DetailTableKind = 'family' | 'team' | 'resume' | 'budget';
+
+export interface DetailColumn {
+  col: number;
+  label: string;
+}
+
+export interface DetailRow {
+  row: number;
+  cells: { col: number; label: string; text: string; tc: Element }[];
+}
+
+export interface DetailTableInfo {
+  tableIndex: number;
+  kind: DetailTableKind;
+  /** 表头行（1 起）。 */
+  headerRow: number;
+  columns: DetailColumn[];
+  dataRows: DetailRow[];
+  /** 合计 / 总计行（1 起），没有则为 null。 */
+  totalRow: number | null;
+}
+
+const DETAIL_HEADER_HINT =
+  /家庭成员|家庭主要成员|称谓|与本人关系|团队成员|项目成员|成员姓名|小组成员|个人简历|学习经历|工作经历|起止时间|起止年月|金额|预算|经费/;
+const DETAIL_TOTAL_ROW = /合计|总计|小计/;
+
+function detectDetailKind(labels: string[]): DetailTableKind | null {
+  const joined = labels.join('|');
+  if (/家庭成员|家庭主要成员|称谓|与本人关系/.test(joined)) return 'family';
+  if (/团队成员|项目成员|成员姓名|小组成员/.test(joined)) return 'team';
+  if (/个人简历|学习经历|工作经历|起止时间|起止年月/.test(joined)) return 'resume';
+  if (/金额|预算|经费/.test(joined)) return 'budget';
+  return null;
+}
+
+/** 识别「家庭成员 / 团队成员 / 个人简历 / 经费预算」这类纵向多行明细子表。 */
+export function findDetailTables(parsed: ParsedDocx): DetailTableInfo[] {
+  const out: DetailTableInfo[] = [];
+
+  for (const table of parsed.tables) {
+    if (table.rows.length < 3 || table.columnCount < 2) continue;
+
+    let headerRow = -1;
+    for (let r = 0; r < Math.min(4, table.rows.length); r += 1) {
+      const labels = table.rows[r]
+        .filter((cell) => !cell.continuation)
+        .map((cell) => cell.text.trim())
+        .filter((text) => text !== '');
+      if (labels.length >= 2 && labels.some((text) => DETAIL_HEADER_HINT.test(text))) {
+        headerRow = r + 1;
+        break;
+      }
+    }
+    if (headerRow === -1) continue;
+
+    const columns: DetailColumn[] = table.rows[headerRow - 1]
+      .filter((cell) => !cell.continuation)
+      .map((cell) => ({ col: cell.col, label: cell.text.trim() }));
+
+    const kind = detectDetailKind(columns.map((column) => column.label));
+    if (!kind) continue;
+
+    let totalRow: number | null = null;
+    const dataRows: DetailRow[] = [];
+    for (let r = headerRow; r < table.rows.length; r += 1) {
+      const cells = table.rows[r].filter((cell) => !cell.continuation);
+      const texts = cells.map((cell) => cell.text.trim());
+      if (texts.every((text) => text === '')) continue;
+      if (texts.some((text) => DETAIL_TOTAL_ROW.test(text))) {
+        totalRow = r + 1;
+        continue;
+      }
+      dataRows.push({
+        row: r + 1,
+        cells: cells.map((cell) => ({
+          col: cell.col,
+          label: columns.find((column) => column.col === cell.col)?.label ?? '',
+          text: cell.text.trim(),
+          tc: cell.tc,
+        })),
+      });
+    }
+
+    if (dataRows.length === 0) continue;
+    out.push({ tableIndex: table.index, kind, headerRow, columns, dataRows, totalRow });
+  }
+
+  return out;
+}
+
+/* ------------------------------------------------------------------ */
+/* 盲审脱敏                                                            */
+/* ------------------------------------------------------------------ */
+
+export type BlindLeakWhere = 'body' | 'table' | 'header' | 'footer' | 'comment' | 'core';
+
+export interface BlindLeak {
+  part: string;
+  where: BlindLeakWhere;
+  term: string;
+  snippet: string;
+  /** `Table 2` / 空串。 */
+  coordinate: string;
+}
+
+export function normalizeBlindTerms(terms: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const raw of terms) {
+    const term = raw.trim();
+    if (term.length < 2) continue;
+    if (out.includes(term)) continue;
+    out.push(term);
+  }
+  return out;
+}
+
+function maskText(text: string, terms: readonly string[]): string {
+  let out = text;
+  for (const term of terms) out = out.split(term).join('***');
+  return out;
+}
+
+function maskParagraph(p: Element, terms: readonly string[]): number {
+  const nodes = descendantElements(p, 't');
+  if (nodes.length === 0) return 0;
+  const full = nodes.map((node) => node.textContent ?? '').join('');
+  if (!terms.some((term) => full.includes(term))) return 0;
+
+  const perNode = nodes.map((node) => maskText(node.textContent ?? '', terms));
+  if (!terms.some((term) => perNode.join('').includes(term))) {
+    let changed = 0;
+    nodes.forEach((node, index) => {
+      if (perNode[index] === (node.textContent ?? '')) return;
+      writeTextNode(node, perNode[index]);
+      changed += 1;
+    });
+    return changed;
+  }
+
+  // 敏感词被 Word 拆到了多个 run：按技能规范合并进第一个 <w:t>，保留首 run 格式。
+  writeTextNode(nodes[0], maskText(full, terms));
+  for (const extra of nodes.slice(1)) writeTextNode(extra, '');
+  return 1;
+}
+
+const CORE_AUTHOR_TAGS = ['creator', 'lastModifiedBy'];
+
+function coreAuthorNodes(doc: Document): Element[] {
+  const out: Element[] = [];
+  for (const tag of CORE_AUTHOR_TAGS) {
+    for (const el of descendantElements(doc.documentElement, tag)) out.push(el);
+  }
+  return out;
+}
+
+function whereOfPart(name: string): BlindLeakWhere {
+  if (name.startsWith('word/header')) return 'header';
+  if (name.startsWith('word/footer')) return 'footer';
+  if (name === 'word/comments.xml') return 'comment';
+  if (name === 'docProps/core.xml') return 'core';
+  return 'body';
+}
+
+/** 全文档盲审泄露扫描：正文 / 表格 / 页眉页脚 / 批注 / core.xml 作者痕迹。 */
+export async function scanBlindLeaks(
+  input: ArrayBuffer | Uint8Array | JSZip,
+  terms: readonly string[],
+): Promise<BlindLeak[]> {
+  const clean = normalizeBlindTerms(terms);
+  if (clean.length === 0) return [];
+
+  const zip = input instanceof JSZip ? input : await JSZip.loadAsync(input);
+  const leaks: BlindLeak[] = [];
+
+  const parts = [
+    DOCUMENT_PART,
+    ...textPartNames(zip),
+    ...(zip.file('docProps/core.xml') ? ['docProps/core.xml'] : []),
+  ];
+
+  for (const name of parts) {
+    const file = zip.file(name);
+    if (!file) continue;
+    let doc: Document;
+    try {
+      doc = parseXml(await file.async('string'));
+    } catch {
+      continue;
+    }
+    const root = doc.documentElement;
+    if (!root) continue;
+
+    if (name === 'docProps/core.xml') {
+      for (const node of coreAuthorNodes(doc)) {
+        const value = (node.textContent ?? '').trim();
+        const hit = clean.find((term) => value.includes(term));
+        if (!hit) continue;
+        leaks.push({ part: name, where: 'core', term: hit, snippet: value, coordinate: '' });
+      }
+      continue;
+    }
+
+    const tableIndexByEl = new Map<Element, number>();
+    if (name === DOCUMENT_PART) {
+      const body = descendantElements(root, 'body')[0];
+      if (body) descendantElements(body, 'tbl').forEach((tbl, i) => tableIndexByEl.set(tbl, i + 1));
+    }
+
+    for (const p of descendantElements(root, 'p')) {
+      const text = paragraphText(p);
+      if (!text) continue;
+      for (const term of clean) {
+        if (!text.includes(term)) continue;
+        const tbl = name === DOCUMENT_PART ? closestElement(p.parentNode, 'tbl') : null;
+        const index = tbl ? tableIndexByEl.get(tbl) : undefined;
+        leaks.push({
+          part: name,
+          where: tbl ? 'table' : whereOfPart(name),
+          term,
+          snippet: text.length > 60 ? `${text.slice(0, 60)}…` : text,
+          coordinate: index ? `Table ${index}` : '',
+        });
+      }
+    }
+  }
+
+  return leaks;
+}
+
+async function blindDesensitizePackage(pkg: DocxPackage, terms: string[]): Promise<number> {
+  let count = 0;
+
+  const maskIn = (root: Element): number => {
+    let changed = 0;
+    for (const p of descendantElements(root, 'p')) changed += maskParagraph(p, terms);
+    return changed;
+  };
+
+  count += maskIn(pkg.body);
+
+  for (const name of textPartNames(pkg.zip)) {
+    const file = pkg.zip.file(name);
+    if (!file) continue;
+    const doc = parseXml(await file.async('string'));
+    if (maskIn(doc.documentElement) === 0) continue;
+    pkg.zip.file(
+      name,
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n${serializeXml(doc)}`,
+    );
+    count += 1;
+  }
+
+  const coreFile = pkg.zip.file('docProps/core.xml');
+  if (coreFile) {
+    const doc = parseXml(await coreFile.async('string'));
+    let changed = false;
+    for (const node of coreAuthorNodes(doc)) {
+      if ((node.textContent ?? '').trim() === '') continue;
+      node.textContent = '';
+      changed = true;
+      count += 1;
+    }
+    if (changed) {
+      pkg.zip.file(
+        'docProps/core.xml',
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n${serializeXml(doc)}`,
+      );
+    }
+  }
+
+  return count;
+}
+
+/* ------------------------------------------------------------------ */
+/* 单元格净尺寸（证件照防撑爆用）                                      */
+/* ------------------------------------------------------------------ */
+
+export interface CellNetBox {
+  /** 净宽（twips），已扣掉单元格左右边距。 */
+  widthTwips: number;
+  /** 行高（twips），未声明行高时为 null。 */
+  heightTwips: number | null;
+  margins: CellMargins;
+}
+
+/** 目标单元格的净宽与行高上限，供证件照等比锁死尺寸。 */
+export function cellNetBoxTwips(
+  parsed: ParsedDocx,
+  tableIndex: number,
+  row: number,
+  col: number,
+): CellNetBox | null {
+  const table = parsed.tables.find((item) => item.index === tableIndex);
+  if (!table) return null;
+  const cell = table.rows[row - 1]?.find((item) => !item.continuation && item.col === col);
+  if (!cell) return null;
+
+  const tableWidth = tableWidthTwips(table.tbl, parsed.page);
+  const margins = cellMarginsOf(cell.tc, table.tbl);
+  const width = cellWidthTwips(cell.tc, table.colWidths, cell.col - 1, cell.colSpan, tableWidth);
+
+  const tr = closestElement(cell.tc.parentNode, 'tr');
+  const trPr = tr ? firstElement(tr, 'trPr') : null;
+  const trHeight = trPr ? firstElement(trPr, 'trHeight') : null;
+  const declared = trHeight ? intAttr(trHeight, 'val') : 0;
+
+  return {
+    widthTwips: Math.max(240, width - margins.left - margins.right),
+    heightTwips: declared > 0 ? Math.max(240, declared - margins.top - margins.bottom) : null,
+    margins,
+  };
 }
 
 

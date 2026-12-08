@@ -124,10 +124,10 @@ function buildMinimalPdf(pageTexts: string[]): Uint8Array {
 
 const templates = await generateAllBlankTemplates();
 
-describe('v1.5 · 6 大场景标准干净空表', () => {
-  it('恰好覆盖 6 大高校场景', () => {
-    expect(BLANK_TEMPLATES).toHaveLength(6);
-    expect(templates).toHaveLength(6);
+describe('v1.5 · 9 大场景标准干净空表', () => {
+  it('恰好覆盖 9 大高校场景', () => {
+    expect(BLANK_TEMPLATES).toHaveLength(9);
+    expect(templates).toHaveLength(9);
     expect(BLANK_TEMPLATES.map((meta) => meta.scenario)).toEqual([
       '奖助学金申请表',
       '家庭经济困难认定表',
@@ -135,6 +135,9 @@ describe('v1.5 · 6 大场景标准干净空表', () => {
       '入党 / 推优考察表',
       '毕业生登记与就业推荐表',
       '毕业实习与大创申报表',
+      '毕业论文（设计）全流程表',
+      '盲审表强制脱敏专检',
+      '教务与学籍异动申请表',
     ]);
   });
 
@@ -196,9 +199,11 @@ describe('v1.5 · 6 大场景标准干净空表', () => {
       const preset = getPresetById(template.meta.presetId);
       const parsed = await parseDocx(template.bytes, template.fileName);
       const fields = extractFields(parsed, preset!.pack.fields);
-      const name = fields.name;
-      expect(name, template.meta.scenario).toBeTruthy();
-      expect(name.coordinate.length).toBeGreaterThan(0);
+      // 盲审表刻意不含姓名 / 学号，改为校验该场景的首个必填字段。
+      const key = preset!.pack.fields.find((field) => field.required)?.key ?? 'name';
+      const first = fields[key];
+      expect(first, template.meta.scenario).toBeTruthy();
+      expect(first.coordinate.length).toBeGreaterThan(0);
     }
   });
 
@@ -215,8 +220,8 @@ describe('v1.5 · 6 大场景标准干净空表', () => {
 /* ------------------------------------------------------------------ */
 
 describe('v1.5 · 填表避坑图鉴与写作骨架', () => {
-  it('6 大场景各有 5 个避坑点与 2 套写作骨架', () => {
-    expect(SCENARIO_GUIDES).toHaveLength(6);
+  it('9 大场景各有 5 个避坑点与 2 套写作骨架', () => {
+    expect(SCENARIO_GUIDES).toHaveLength(9);
     for (const guide of SCENARIO_GUIDES) {
       expect(guide.pitfalls, guide.scenario).toHaveLength(5);
       expect(guide.skeletons, guide.scenario).toHaveLength(2);

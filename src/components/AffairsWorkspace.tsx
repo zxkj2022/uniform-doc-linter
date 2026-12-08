@@ -15,13 +15,17 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  auditBatchCrossFiles,
   computeStats,
+  crossRiskMemberIds,
   downloadBlob,
   expandZip,
   extractNameFromFileName,
   type BatchItem,
   type RawFile,
 } from '../core/batch';
+import { SENSITIVE_ID_LABEL } from '../core/crossFileAudit';
+import type { ReviewMember } from './BatchWorkspace';
 import { downloadAuditCsv } from '../core/csvExport';
 import { describeTemplate, resolveNaming } from '../core/fileNaming';
 import { humanizeDiagnostic } from '../core/humanize';
@@ -53,6 +57,8 @@ interface AffairsWorkspaceProps {
   onPresetChange: (presetId: string) => void;
   /** 从终审列表点进单人自查。 */
   onInspect: (source: SourceFile) => void;
+  /** 进入「逐份键盘快审流」。 */
+  onStartReview?: (members: ReviewMember[], index: number) => void;
   /** 一键载入演示数据。 */
   onLoadDemoFiles: () => Promise<RawFile[]>;
 }
@@ -110,6 +116,7 @@ export function AffairsWorkspace({
   onResetToPreset,
   onPresetChange,
   onInspect,
+  onStartReview,
   onLoadDemoFiles,
 }: AffairsWorkspaceProps) {
   const { masked } = usePrivacyMask();
@@ -261,6 +268,19 @@ export function AffairsWorkspace({
 
   const { items, busy } = useBatch(files, pack);
   const stats = useMemo(() => computeStats(items), [items]);
+
+  /** 跨文件撞号 + 理由雷同风控（纯前端本地比对）。 */
+  const crossAudit = useMemo(() => auditBatchCrossFiles(items), [items]);
+  const crossRisk = useMemo(() => crossRiskMemberIds(crossAudit), [crossAudit]);
+  const reviewMembers = useMemo<ReviewMember[]>(
+    () =>
+      items.map((item) => ({
+        fileName: item.fileName,
+        bytes: item.bytes,
+        passed: item.result?.passed ?? false,
+      })),
+    [items],
+  );
 
   /** 展示层脱敏副本：仅用于终审明细列表；导出与修复始终走真实 `items`。 */
   const displayItems = useMemo<BatchItem[]>(() => {
@@ -739,6 +759,23 @@ export function AffairsWorkspace({
 
             <div className="mt-5">
               <h3 className="text-xs font-semibold text-ink">终审明细</h3>
+              {(crossAudit.collisions.length > 0 || crossAudit.plagiarism.length > 0) && (
+                <div className="mt-2 space-y-1.5 rounded-2xl border border-error/30 bg-error/5 px-3 py-2 text-2xs">
+                  <p className="font-medium text-error">跨文件风险警示（纯本地比对）</p>
+                  {crossAudit.collisions.map((collision) => (
+                    <p key={`${collision.kind}-${collision.value}`} className="break-all text-muted">
+                      撞号 · {SENSITIVE_ID_LABEL[collision.kind]} {collision.value}：
+                      {collision.members.map((member) => member.name || member.fileName).join(' / ')}
+                    </p>
+                  ))}
+                  {crossAudit.plagiarism.map((pair) => (
+                    <p key={`${pair.a.id}-${pair.b.id}`} className="break-all text-muted">
+                      雷同 · {pair.a.name || pair.a.fileName} ↔ {pair.b.name || pair.b.fileName}{' '}
+                      相似度 {Math.round(pair.similarity * 100)}%
+                    </p>
+                  ))}
+                </div>
+              )}
               <ul className="mt-2 divide-y divide-line rounded-2xl border border-line">
                 {displayItems.map((item) => {
                   const result = item.result;
@@ -753,6 +790,16 @@ export function AffairsWorkspace({
                     >
                       <span className="text-sm font-medium text-ink">{name}</span>
                       <span className="truncate font-mono text-2xs text-muted">{item.fileName}</span>
+                      {crossRisk.collisions.has(item.id) && (
+                        <span className="rounded-full bg-error/10 px-2 py-0.5 text-2xs text-error">
+                          撞号
+                        </span>
+                      )}
+                      {crossRisk.plagiarism.has(item.id) && (
+                        <span className="rounded-full bg-warning/10 px-2 py-0.5 text-2xs text-warning">
+                          雷同
+                        </span>
+                      )}
                       <span className="tabular ml-auto font-mono text-2xs text-ink">
                         {result ? `${result.score} 分` : '—'}
                       </span>
@@ -767,12 +814,23 @@ export function AffairsWorkspace({
                       </span>
                       <button
                         type="button"
-                        onClick={() =>
-                          onInspect({ fileName: item.fileName, bytes: item.bytes, origin: 'batch' })
-                        }
+                        onClick={() => {
+                          if (!onStartReview) {
+                            onInspect({
+                              fileName: item.fileName,
+                              bytes: item.bytes,
+                              origin: 'batch',
+                            });
+                            return;
+                          }
+                          const index = reviewMembers.findIndex(
+                            (member) => member.fileName === item.fileName,
+                          );
+                          onStartReview(reviewMembers, index === -1 ? 0 : index);
+                        }}
                         className="rounded-full border border-line px-2.5 py-1 text-2xs font-medium text-ink transition-colors duration-150 hover:border-accent/40 hover:bg-accent/[0.04]"
                       >
-                        查看
+                        {onStartReview ? '连审' : '查看'}
                       </button>
                     </li>
                   );

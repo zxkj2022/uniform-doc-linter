@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Check,
@@ -14,6 +14,11 @@ import {
   Wrench,
 } from 'lucide-react';
 import { SCENARIO_MATRIX, type MatrixTone } from '../rules/presets';
+import {
+  SCENARIO_GROUPS,
+  scenarioGroupOfPreset,
+  type ScenarioGroupId,
+} from '../core/templateGenerator';
 
 /* ------------------------------------------------------------------ */
 /* 演示窗数据：4 处典型翻车，5 秒看懂价值                               */
@@ -106,6 +111,14 @@ export function LandingView({
 }: LandingViewProps) {
   const [stage, setStage] = useState<'before' | 'after'>('before');
   const [autoPlay, setAutoPlay] = useState(true);
+  const [group, setGroup] = useState<ScenarioGroupId | 'all'>('all');
+  const matrix = useMemo(
+    () =>
+      group === 'all'
+        ? SCENARIO_MATRIX
+        : SCENARIO_MATRIX.filter((entry) => scenarioGroupOfPreset(entry.presetId) === group),
+    [group],
+  );
 
   // 自动轮播只是「先看翻车、再看秒修」的引导；用户一旦手动切换就停。
   useEffect(() => {
@@ -408,12 +421,12 @@ export function LandingView({
         </div>
       </section>
 
-      {/* ---------------- 第 3 屏：大一到大四 6 大表格矩阵 ---------------- */}
+      {/* ---------------- 第 3 屏：大一到大四 9 大表格矩阵 ---------------- */}
       <section aria-label="大一到大四表格矩阵" className="py-10 sm:py-14">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h2 className="text-xl font-semibold tracking-tight text-ink sm:text-2xl">
-              大一到大四 · 6 张最常翻车的表
+              大一到大四 · 9 张最常翻车的表
             </h2>
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted">
               点哪张就自动切换到对应的检查标准，直接进入体检，不用再找下拉菜单。
@@ -422,7 +435,7 @@ export function LandingView({
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-2xs text-muted">
               <Grid3x3 className="h-3.5 w-3.5 text-accent" strokeWidth={1.75} aria-hidden />
-              6 套规则预设 · 实时切换
+              9 套规则预设 · 实时切换
             </span>
             <button
               type="button"
@@ -435,8 +448,38 @@ export function LandingView({
           </div>
         </div>
 
+        <div className="mt-4 flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            aria-pressed={group === 'all'}
+            onClick={() => setGroup('all')}
+            className={`rounded-full border px-2.5 py-1 text-2xs font-medium transition-colors duration-150 ${
+              group === 'all'
+                ? 'border-accent/50 bg-accent/[0.08] text-accent'
+                : 'border-line bg-surface text-muted hover:text-ink'
+            }`}
+          >
+            全部 9 类
+          </button>
+          {SCENARIO_GROUPS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              aria-pressed={group === item.id}
+              onClick={() => setGroup(item.id)}
+              className={`rounded-full border px-2.5 py-1 text-2xs font-medium transition-colors duration-150 ${
+                group === item.id
+                  ? 'border-accent/50 bg-accent/[0.08] text-accent'
+                  : 'border-line bg-surface text-muted hover:text-ink'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
         <ul className="mt-7 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {SCENARIO_MATRIX.map((entry) => {
+          {matrix.map((entry) => {
             const tone = TONE[entry.tone];
             return (
               <li key={entry.presetId}>

@@ -9,7 +9,22 @@
  * The engine is pure data-in / data-out: it never guesses, never calls out to
  * a network service, and every finding carries its own evidence.
  */
-import { coordinateLabel, extractFields, findLabelCells, probePhotoCells } from './docxEngine';
+import {
+  coordinateLabel,
+  extractFields,
+  findDetailTables,
+  findLabelCells,
+  normalizeBlindTerms,
+  probeComments,
+  probePhotoCells,
+  probeRedTemplateHints,
+  probeRevisions,
+  probeTrailingEmptyParagraphs,
+  scanBlindLeaks,
+  scanOuterHeaderSlots,
+  type BlindLeak,
+} from './docxEngine';
+import { descendantElements } from './dom';
 import {
   describeTemplate,
   FILE_NAME_SEPARATORS,
@@ -1301,6 +1316,669 @@ function checkTimeline(pack: RulePack, parsed: ParsedDocx, out: DiagnosticCollec
 }
 
 /* ------------------------------------------------------------------ */
+/* v1.5.1 · 净表黑科技 / 复杂结构 / 场景深度校验                        */
+/* ------------------------------------------------------------------ */
+
+function bodyOf(parsed: ParsedDocx): Element | null {
+  const root = parsed.document.documentElement;
+  if (!root) return null;
+  return descendantElements(root, 'body')[0] ?? null;
+}
+
+/** 文末隐藏空行 / 未接受修订 / 模板红字说明——提交前必须净表。 */
+function checkCleanTable(parsed: ParsedDocx, out: DiagnosticCollector): void {
+  const body = bodyOf(parsed);
+  if (!body) return;
+
+  const trailing = probeTrailingEmptyParagraphs(body);
+  if (trailing.paragraphs.length >= 2 || trailing.pageBreaks > 0) {
+    out.add({
+      code: 'TRAILING_EMPTY_PARAGRAPHS',
+      layer: 'layout',
+      severity: 'warning',
+      title: '文末隐藏空行',
+      coordinate: '',
+      originalValue: `${trailing.paragraphs.length} 个空段落${
+        trailing.pageBreaks > 0 ? ` + ${trailing.pageBreaks} 个分页符` : ''
+      }`,
+      expected: '文末只保留一个压扁到 1pt 的段落',
+      message: `正文末尾有 ${trailing.paragraphs.length} 个空段落${
+        trailing.pageBreaks > 0 ? '，还带着无意义的分页符' : ''
+      }，打印时会多出一张白纸`,
+      autoFixable: true,
+      fix: { type: 'docxOp', op: { kind: 'compressTrailingEmptyParagraphs' } },
+    });
+  }
+
+  const revisions = probeRevisions(body);
+  const revisionCount = revisions.insertions + revisions.deletions;
+  if (revisionCount > 0) {
+    out.add({
+      code: 'TRACK_CHANGES_UNACCEPTED',
+      layer: 'layout',
+      severity: 'error',
+      title: '修订痕迹未接受',
+      coordinate: '',
+      originalValue: `插入 ${revisions.insertions} 处 / 删除 ${revisions.deletions} 处`,
+      expected: '文档中不含任何未接受的修订',
+      message: `文档里还留着 ${revisionCount} 处修订记录，老师能看到你删掉的内容`,
+      autoFixable: true,
+      fix: { type: 'docxOp', op: { kind: 'acceptRevisions' } },
+    });
+  }
+
+  const redHits = probeRedTemplateHints(body);
+  if (redHits.length > 0) {
+    out.add({
+      code: 'RED_TEMPLATE_HINT_RESIDUAL',
+      layer: 'layout',
+      severity: 'warning',
+      title: '模板红字填表说明',
+      coordinate: '',
+      originalValue: redHits.map((hit) => hit.text).join('；').slice(0, 60),
+      expected: '正文与填表区不含模板红字说明',
+      message: `还有 ${redHits.length} 处红字填表说明没删干净`,
+      autoFixable: true,
+      fix: { type: 'docxOp', op: { kind: 'clearRedTemplateHints' } },
+    });
+  }
+}
+
+/** 表外抬头段 & 单格内联冒号键值里的空槽。 */
+function checkOuterHeader(parsed: ParsedDocx, out: DiagnosticCollector): void {
+  const seen = new Set<string>();
+  for (const slot of scanOuterHeaderSlots(parsed)) {
+    if (slot.filled) continue;
+    const key = `${slot.kind}|${slot.paragraphIndex}|${slot.tableIndex}|${slot.row}|${slot.col}|${slot.label}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const isCell = slot.kind === 'inlineCell';
+    out.add({
+      code: 'OUTER_HEADER_UNFILLED',
+      layer: 'field',
+      severity: 'warning',
+      title: `表外抬头 · ${slot.label}`,
+      coordinate: isCell ? coordinateLabel(slot.tableIndex, slot.row, slot.col) : '',
+      location: isCell
+        ? { tableIndex: slot.tableIndex, row: slot.row, col: slot.col }
+        : undefined,
+      originalValue: slot.raw,
+      expected: `补全「${slot.label}」`,
+      message: `「${slot.label}」还没填（残留下划线或空白年月日）`,
+      autoFixable: false,
+      fix: isCell
+        ? undefined
+        : {
+            type: 'docxOp',
+            op: { kind: 'setParagraphText', paragraphIndex: slot.paragraphIndex, newText: '' },
+          },
+    });
+  }
+}
+
+const KEY_COLUMN_SKIP = /备注|说明|意见|签字|盖章|照片|序号/;
+const TIMELINE_COLUMN = /起止时间|起止年月|起止日期|在校时间|工作时间|时间/;
+const AMOUNT_COLUMN = /金额|预算|经费|支出|收入/;
+const TEAM_ID_COLUMN = /学号/;
+
+const DETAIL_KIND_LABEL: Record<string, string> = {
+  family: '家庭成员',
+  team: '团队成员',
+  resume: '个人简历',
+  budget: '经费预算',
+};
+
+interface MonthPoint {
+  year: number;
+  month: number;
+}
+
+const MONTH_TOKEN = /(\d{4})\s*[.年\-/]\s*(\d{1,2})/g;
+
+function parseMonthPoints(raw: string): MonthPoint[] {
+  const points: MonthPoint[] = [];
+  for (const match of raw.matchAll(MONTH_TOKEN)) {
+    const year = Number.parseInt(match[1], 10);
+    const month = Number.parseInt(match[2], 10);
+    if (month >= 1 && month <= 12) points.push({ year, month });
+  }
+  return points;
+}
+
+function monthIndexOf(point: MonthPoint): number {
+  return point.year * 12 + point.month;
+}
+
+function parseAmount(raw: string): number | null {
+  const cleaned = raw.replace(/[¥￥元,，\s]/g, '');
+  if (!/^-?\d+(\.\d+)?$/.test(cleaned)) return null;
+  return Number.parseFloat(cleaned);
+}
+
+function formatAmount(value: number): string {
+  return String(Math.round(value * 100) / 100);
+}
+
+/** 纵向多行明细子表：半截记录 / 团队学号 / 简历断档 / 预算加总。 */
+function checkDetailTables(
+  parsed: ParsedDocx,
+  pack: RulePack,
+  out: DiagnosticCollector,
+): void {
+  for (const detail of findDetailTables(parsed)) {
+    const table = parsed.tables.find((item) => item.index === detail.tableIndex);
+    if (!table) continue;
+    const kindLabel = DETAIL_KIND_LABEL[detail.kind] ?? '明细';
+
+    const keyColumns = detail.columns.filter(
+      (column) => column.label !== '' && !KEY_COLUMN_SKIP.test(column.label),
+    );
+
+    for (const row of detail.dataRows) {
+      const first = row.cells[0];
+      if (!first || first.text === '') continue;
+      const blank = row.cells.find(
+        (cell) => cell.text === '' && keyColumns.some((column) => column.col === cell.col),
+      );
+      if (!blank) continue;
+      out.add({
+        code: 'SUBTABLE_ROW_INCOMPLETE',
+        layer: 'field',
+        severity: 'warning',
+        title: `${kindLabel}明细`,
+        coordinate: coordinateLabel(detail.tableIndex, row.row, blank.col),
+        location: { tableIndex: detail.tableIndex, row: row.row, col: blank.col },
+        originalValue: blank.label || '（空）',
+        expected: `补全「${blank.label || '该列'}」`,
+        message: `${kindLabel}第 ${row.row} 行「${first.text}」的「${blank.label || '关键列'}」还空着`,
+        autoFixable: false,
+      });
+    }
+
+    if (detail.kind === 'team') {
+      const idColumn = detail.columns.find((column) => TEAM_ID_COLUMN.test(column.label));
+      if (idColumn) {
+        const idPattern = new RegExp(
+          `^\\d{${pack.studentId.minDigits},${pack.studentId.maxDigits}}$`,
+        );
+        for (const row of detail.dataRows) {
+          const cell = row.cells.find((item) => item.col === idColumn.col);
+          if (!cell || cell.text === '') continue;
+          if (idPattern.test(cell.text.replace(/\s/g, ''))) continue;
+          out.add({
+            code: 'STUDENT_ID_INVALID',
+            layer: 'field',
+            severity: 'error',
+            title: '团队成员学号',
+            coordinate: coordinateLabel(detail.tableIndex, row.row, cell.col),
+            location: { tableIndex: detail.tableIndex, row: row.row, col: cell.col },
+            originalValue: cell.text,
+            expected: pack.studentId.patternDescription,
+            message: `团队成员学号「${cell.text}」不是 ${pack.studentId.patternDescription}`,
+            autoFixable: false,
+          });
+        }
+      }
+    }
+
+    if (detail.kind === 'resume') {
+      const timeColumn = detail.columns.find((column) => TIMELINE_COLUMN.test(column.label));
+      if (timeColumn) {
+        const records = detail.dataRows
+          .map((row) => {
+            const cell = row.cells.find((item) => item.col === timeColumn.col);
+            const points = cell ? parseMonthPoints(cell.text) : [];
+            if (points.length === 0) return null;
+            return {
+              row: row.row,
+              start: points[0],
+              end: points.length > 1 ? points[points.length - 1] : null,
+            };
+          })
+          .filter((item): item is { row: number; start: MonthPoint; end: MonthPoint | null } => item !== null)
+          .sort((a, b) => monthIndexOf(a.start) - monthIndexOf(b.start));
+
+        for (let i = 1; i < records.length; i += 1) {
+          const previous = records[i - 1];
+          const current = records[i];
+          if (!previous.end) continue;
+          const gap = monthIndexOf(current.start) - monthIndexOf(previous.end);
+          if (gap <= 4) continue;
+          out.add({
+            code: 'TIMELINE_GAP_WARNING',
+            layer: 'field',
+            severity: 'warning',
+            title: '简历时间断档',
+            coordinate: coordinateLabel(detail.tableIndex, current.row, timeColumn.col),
+            location: { tableIndex: detail.tableIndex, row: current.row, col: timeColumn.col },
+            originalValue: `${previous.end.year}.${String(previous.end.month).padStart(2, '0')} → ${
+              current.start.year
+            }.${String(current.start.month).padStart(2, '0')}`,
+            expected: '相邻经历间隔不超过 4 个月',
+            message: `第 ${previous.row} 行与第 ${current.row} 行之间断档 ${gap} 个月`,
+            autoFixable: false,
+          });
+        }
+      }
+    }
+
+    if (detail.kind === 'budget' && detail.totalRow !== null) {
+      const amountColumn = detail.columns.find((column) => AMOUNT_COLUMN.test(column.label));
+      const totalCell = amountColumn
+        ? table.rows[detail.totalRow - 1]?.find(
+            (cell) => !cell.continuation && cell.col === amountColumn.col,
+          )
+        : undefined;
+      if (!amountColumn || !totalCell) continue;
+
+      const sum = detail.dataRows.reduce((total, row) => {
+        const cell = row.cells.find((item) => item.col === amountColumn.col);
+        const value = cell ? parseAmount(cell.text) : null;
+        return value === null ? total : total + value;
+      }, 0);
+      const declared = parseAmount(totalCell.text);
+      if (declared === null || Math.abs(sum - declared) <= 0.01) continue;
+
+      out.add({
+        code: 'BUDGET_SUM_MISMATCH',
+        layer: 'field',
+        severity: 'error',
+        title: '经费合计',
+        coordinate: coordinateLabel(detail.tableIndex, detail.totalRow, amountColumn.col),
+        location: { tableIndex: detail.tableIndex, row: detail.totalRow, col: amountColumn.col },
+        originalValue: totalCell.text,
+        expected: formatAmount(sum),
+        message: `分项加总为 ${formatAmount(sum)}，与合计行「${totalCell.text}」不一致`,
+        autoFixable: true,
+        fix: {
+          type: 'cellTextAt',
+          tableIndex: detail.tableIndex,
+          row: detail.totalRow,
+          col: amountColumn.col,
+          newValue: formatAmount(sum),
+        },
+      });
+    }
+  }
+}
+
+/* ---------------- 场景深度校验（按 pack.features 开关） --------------- */
+
+const FULL_DATE = /(\d{4})\s*[.年\-/]\s*(\d{1,2})\s*[.月\-/]\s*(\d{1,2})\s*日?/g;
+
+function parseDateRange(raw: string): { start: Date; end: Date } | null {
+  const dates: Date[] = [];
+  for (const match of raw.matchAll(FULL_DATE)) {
+    const year = Number.parseInt(match[1], 10);
+    const month = Number.parseInt(match[2], 10);
+    const day = Number.parseInt(match[3], 10);
+    if (month < 1 || month > 12 || day < 1 || day > 31) continue;
+    dates.push(new Date(Date.UTC(year, month - 1, day)));
+  }
+  if (dates.length >= 2) return { start: dates[0], end: dates[dates.length - 1] };
+
+  const months = parseMonthPoints(raw);
+  if (months.length < 2) return null;
+  const first = months[0];
+  const last = months[months.length - 1];
+  return {
+    start: new Date(Date.UTC(first.year, first.month - 1, 1)),
+    end: new Date(Date.UTC(last.year, last.month, 0)),
+  };
+}
+
+const INTERNSHIP_PERIOD_ALIASES = [
+  '实习起止日期',
+  '实习起止时间',
+  '实习起止年月',
+  '实习时间',
+  '实习期限',
+];
+
+function checkInternshipRange(
+  parsed: ParsedDocx,
+  fields: Record<string, FieldExtraction>,
+  out: DiagnosticCollector,
+): void {
+  const field = fields.internshipPeriod;
+  const probe = field?.value.trim() ? field : probeLabeledCell(parsed, INTERNSHIP_PERIOD_ALIASES);
+  if (!probe) return;
+  const raw = probe.value.trim();
+  if (raw === '') return;
+
+  const range = parseDateRange(raw);
+  if (!range) return;
+  const coordinate = probe.coordinate;
+  const location = probe.tc
+    ? { tableIndex: probe.tableIndex, row: probe.row, col: probe.col }
+    : undefined;
+
+  if (range.end.getTime() < range.start.getTime()) {
+    out.add({
+      code: 'INTERNSHIP_RANGE_INVALID',
+      layer: 'field',
+      severity: 'error',
+      title: '实习起止日期',
+      coordinate,
+      location,
+      originalValue: raw,
+      expected: '结束日期不早于开始日期',
+      message: `实习结束日期早于开始日期：${raw}`,
+      autoFixable: false,
+    });
+    return;
+  }
+
+  const days = Math.round((range.end.getTime() - range.start.getTime()) / 86_400_000);
+  if (days < 14) {
+    out.add({
+      code: 'INTERNSHIP_TOO_SHORT',
+      layer: 'field',
+      severity: 'warning',
+      title: '实习时长',
+      coordinate,
+      location,
+      originalValue: raw,
+      expected: '不少于 2 周',
+      message: `实习时长仅 ${days} 天，不足 2 周`,
+      autoFixable: false,
+    });
+  }
+}
+
+const PROVINCE_ONLY =
+  /^(北京|天津|上海|重庆|河北|山西|辽宁|吉林|黑龙江|江苏|浙江|安徽|福建|江西|山东|河南|湖北|湖南|广东|海南|四川|贵州|云南|陕西|甘肃|青海|台湾)市?$|^(内蒙古|广西壮族|西藏|宁夏回族|新疆维吾尔)自治区?$|^(香港|澳门)特别行政区$/;
+
+function checkGraduateDeep(
+  pack: RulePack,
+  fields: Record<string, FieldExtraction>,
+  out: DiagnosticCollector,
+): void {
+  const hometown = fields.hometown;
+  if (hometown && hometown.value.trim() && PROVINCE_ONLY.test(hometown.value.trim())) {
+    out.add({
+      code: 'HOMETOWN_PRECISION',
+      layer: 'field',
+      severity: 'warning',
+      title: '生源地精度',
+      coordinate: hometown.coordinate,
+      location: hometown.tc
+        ? { tableIndex: hometown.tableIndex, row: hometown.row, col: hometown.col }
+        : undefined,
+      originalValue: hometown.value,
+      expected: '精确到地级市（如 浙江省杭州市）',
+      message: `生源地只写到省级「${hometown.value}」，档案转递需要精确到地级市`,
+      autoFixable: false,
+    });
+  }
+
+  const studyLength = fields.studyLength;
+  const enrollment = fields.enrollmentDate;
+  const graduation = fields.graduationDate;
+  if (studyLength && enrollment && graduation) {
+    const years = Number.parseFloat(studyLength.value.replace(/[^\d.]/g, ''));
+    const start = parseYearMonth(enrollment.value, pack.dates.targetFormat);
+    const end = parseYearMonth(graduation.value, pack.dates.targetFormat);
+    if (Number.isFinite(years) && years > 0 && start.ok && end.ok) {
+      const span = (end.year - start.year) * 12 + (end.month - start.month);
+      const expected = years * 12;
+      if (Math.abs(span - expected) > 12) {
+        out.add({
+          code: 'STUDY_SPAN_MISMATCH',
+          layer: 'field',
+          severity: 'warning',
+          title: '学制与在读跨度',
+          coordinate: graduation.coordinate,
+          location: graduation.tc
+            ? { tableIndex: graduation.tableIndex, row: graduation.row, col: graduation.col }
+            : undefined,
+          originalValue: `入学 ${enrollment.value} → 毕业 ${graduation.value}`,
+          expected: `学制 ${years} 年`,
+          message: `入学到毕业跨度 ${Math.round(span / 12 * 10) / 10} 年，与学制 ${years} 年不符`,
+          autoFixable: false,
+        });
+      }
+    }
+  }
+
+  const political = fields.political;
+  const partyJoin = fields.partyJoinDate;
+  if (political && /党员/.test(political.value)) {
+    const missing = !partyJoin || partyJoin.value.trim() === '';
+    if (missing) {
+      out.add({
+        code: 'PARTY_JOIN_DATE_MISSING',
+        layer: 'field',
+        severity: 'warning',
+        title: '入党时间',
+        coordinate: political.coordinate,
+        location: political.tc
+          ? { tableIndex: political.tableIndex, row: political.row, col: political.col }
+          : undefined,
+        originalValue: political.value,
+        expected: '政治面貌为党员时须填写入党时间',
+        message: `政治面貌为「${political.value}」，但没有填入党时间`,
+        autoFixable: false,
+      });
+    }
+  }
+}
+
+function coverTitleOf(parsed: ParsedDocx, pack: RulePack): string {
+  const formName = pack.fileName.defaultFormName;
+  for (const text of parsed.paragraphs) {
+    const flat = text.trim();
+    if (flat.length < 6) continue;
+    if (formName && flat.includes(formName)) continue;
+    if (/^(填表说明|注|说明|注意事项|承诺)/.test(flat)) continue;
+    if (/[：:]/.test(flat)) continue;
+    return flat;
+  }
+  return '';
+}
+
+function checkThesisFlow(
+  parsed: ParsedDocx,
+  pack: RulePack,
+  fields: Record<string, FieldExtraction>,
+  out: DiagnosticCollector,
+): void {
+  const title = fields.thesisTitle;
+  if (title && title.value.trim()) {
+    const cover = coverTitleOf(parsed, pack);
+    const normalize = (value: string): string =>
+      value.replace(/[\s《》「」“”"']/g, '').replace(/[（）()]/g, '');
+    if (cover && normalize(cover) !== normalize(title.value)) {
+      out.add({
+        code: 'THESIS_TITLE_MISMATCH',
+        layer: 'field',
+        severity: 'warning',
+        title: '论文题目一致性',
+        coordinate: title.coordinate,
+        location: title.tc
+          ? { tableIndex: title.tableIndex, row: title.row, col: title.col }
+          : undefined,
+        originalValue: `封面「${cover}」 / 表内「${title.value}」`,
+        expected: '封面与表内题目完全一致',
+        message: '封面题目与表内题目不一致，答辩材料会被退回',
+        autoFixable: false,
+      });
+    }
+  }
+
+  const stages: { key: string; label: string }[] = [
+    { key: 'openingDate', label: '开题' },
+    { key: 'midtermDate', label: '中期' },
+    { key: 'defenseDate', label: '答辩' },
+  ];
+  const points = stages
+    .map((stage) => {
+      const field = fields[stage.key];
+      if (!field || !field.value.trim()) return null;
+      const parsedDate = parseYearMonth(field.value, pack.dates.targetFormat);
+      if (!parsedDate.ok) return null;
+      return { ...stage, field, index: parsedDate.year * 12 + parsedDate.month };
+    })
+    .filter(
+      (item): item is { key: string; label: string; field: FieldExtraction; index: number } =>
+        item !== null,
+    );
+
+  for (let i = 1; i < points.length; i += 1) {
+    const previous = points[i - 1];
+    const current = points[i];
+    if (current.index >= previous.index) continue;
+    out.add({
+      code: 'THESIS_DATE_ORDER',
+      layer: 'field',
+      severity: 'error',
+      title: '论文阶段日期',
+      coordinate: current.field.coordinate,
+      location: current.field.tc
+        ? {
+            tableIndex: current.field.tableIndex,
+            row: current.field.row,
+            col: current.field.col,
+          }
+        : undefined,
+      originalValue: `${previous.label} ${previous.field.value} → ${current.label} ${current.field.value}`,
+      expected: '开题 ≤ 中期 ≤ 答辩',
+      message: `${current.label}时间早于${previous.label}时间`,
+      autoFixable: false,
+    });
+  }
+}
+
+const APPROVAL_LABEL =
+  /任课教师意见|学院意见|院系意见|教务处意见|导师意见|辅导员意见|系主任意见|审核意见|审批意见|签字|盖章|签名/;
+
+function checkAcademicApprovals(parsed: ParsedDocx, out: DiagnosticCollector): void {
+  for (const table of parsed.tables) {
+    for (const cells of table.rows) {
+      const labels = cells.filter((cell) => !cell.continuation && APPROVAL_LABEL.test(cell.text));
+      if (labels.length === 0) continue;
+      for (const cell of cells) {
+        if (cell.continuation) continue;
+        if (APPROVAL_LABEL.test(cell.text)) continue;
+        const value = cell.text.trim();
+        if (value === '') continue;
+        if (/^[_\s]+$/.test(value)) continue;
+        out.add({
+          code: 'APPROVAL_SECTION_MISFILLED',
+          layer: 'field',
+          severity: 'error',
+          title: '审批栏误填',
+          coordinate: coordinateLabel(table.index, cell.row, cell.col),
+          location: { tableIndex: table.index, row: cell.row, col: cell.col },
+          originalValue: value.slice(0, 40),
+          expected: '审批 / 签字栏留空，由老师填写',
+          message: `「${labels[0].text.trim()}」栏被学生填了内容，必须留空`,
+          autoFixable: false,
+        });
+      }
+    }
+  }
+}
+
+/* ---------------- 异步深度审计（批注 / 盲审） ------------------------ */
+
+export interface DeepAuditOptions {
+  /** 盲审敏感词：本人姓名、学号、导师姓名、学院/实验室简称。 */
+  blindTerms?: readonly string[];
+}
+
+const BLIND_WHERE_LABEL: Record<BlindLeak['where'], string> = {
+  body: '正文',
+  table: '表格',
+  header: '页眉',
+  footer: '页脚',
+  comment: '批注',
+  core: '文档作者元数据',
+};
+
+/**
+ * 需要读取 ZIP 其他部件的深度审计：残留批注 + 盲审反向隐私合规。
+ * 同步的 `validateDocument` 不变，额外诊断通过 `withExtraDiagnostics` 合并。
+ */
+export async function auditDocumentDeep(
+  parsed: ParsedDocx,
+  pack: RulePack,
+  options: DeepAuditOptions = {},
+): Promise<Diagnostic[]> {
+  const out = new DiagnosticCollector();
+
+  const comments = await probeComments(parsed.zip);
+  if (comments.hasPart || comments.markers > 0) {
+    out.add({
+      code: 'COMMENTS_RESIDUAL',
+      layer: 'layout',
+      severity: 'error',
+      title: '残留批注',
+      coordinate: '',
+      originalValue: `${comments.markers} 处批注引用${comments.hasPart ? ' + comments.xml' : ''}`,
+      expected: '文档中不含任何批注',
+      message: comments.hasPart
+        ? '文档还带着批注部件 word/comments.xml，提交前必须剥离'
+        : '正文里还留着批注引用标记',
+      autoFixable: true,
+      fix: { type: 'docxOp', op: { kind: 'stripComments' } },
+    });
+  }
+
+  if (pack.features?.blindReview) {
+    const terms = normalizeBlindTerms(options.blindTerms ?? []);
+    if (terms.length > 0) {
+      const leaks = await scanBlindLeaks(parsed.zip, terms);
+      for (const leak of leaks) {
+        out.add({
+          code: 'BLIND_REVIEW_LEAK',
+          layer: 'field',
+          severity: 'error',
+          title: `盲审泄露 · ${leak.term}`,
+          coordinate: leak.coordinate,
+          originalValue: leak.snippet,
+          expected: '盲审材料中不得出现姓名 / 学号 / 导师 / 学院信息',
+          message: `${BLIND_WHERE_LABEL[leak.where]}（${leak.part}）出现敏感词「${leak.term}」`,
+          autoFixable: false,
+        });
+      }
+    }
+  }
+
+  return out.all();
+}
+
+/** 把异步审计的额外诊断并入结果并重算计数与分数。 */
+export function withExtraDiagnostics(
+  result: ValidationResult,
+  extra: Diagnostic[],
+  pack: RulePack,
+): ValidationResult {
+  if (extra.length === 0) return result;
+  const diagnostics = [...result.diagnostics, ...extra];
+  const errorCount = diagnostics.filter((d) => d.severity === 'error').length;
+  const warningCount = diagnostics.filter((d) => d.severity === 'warning').length;
+  const passCount = diagnostics.filter((d) => d.severity === 'pass').length;
+  const autoFixableCount = diagnostics.filter((d) => d.autoFixable && d.fix).length;
+  const rawScore =
+    pack.scoring.base -
+    errorCount * pack.scoring.errorPenalty -
+    warningCount * pack.scoring.warningPenalty;
+
+  return {
+    ...result,
+    diagnostics,
+    errorCount,
+    warningCount,
+    passCount,
+    autoFixableCount,
+    score: Math.max(0, Math.min(pack.scoring.base, rawScore)),
+    passed: errorCount === 0,
+  };
+}
+
+/* ------------------------------------------------------------------ */
 /* Entry point                                                         */
 /* ------------------------------------------------------------------ */
 
@@ -1341,6 +2019,17 @@ export function validateDocument(parsed: ParsedDocx, pack: RulePack): Validation
   checkPlaceholderResidual(parsed, pack, out);
   checkCheckboxes(parsed, pack, out);
   checkTimeline(pack, parsed, out);
+
+  // v1.5.1 · 净表黑科技 + 复杂结构
+  checkCleanTable(parsed, out);
+  checkOuterHeader(parsed, out);
+  checkDetailTables(parsed, pack, out);
+
+  // v1.5.1 · 场景深度校验
+  if (pack.features?.internshipRange) checkInternshipRange(parsed, fields, out);
+  if (pack.features?.graduateDeep) checkGraduateDeep(pack, fields, out);
+  if (pack.features?.thesis) checkThesisFlow(parsed, pack, fields, out);
+  if (pack.features?.academic) checkAcademicApprovals(parsed, out);
 
   const diagnostics = out.all();
   const errorCount = diagnostics.filter((d) => d.severity === 'error').length;

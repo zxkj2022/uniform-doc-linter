@@ -13,7 +13,10 @@ import {
 import { downloadBlob } from '../core/batch';
 import {
   BLANK_TEMPLATES,
+  SCENARIO_GROUPS,
   generateBlankTemplate,
+  scenarioGroupOf,
+  type ScenarioGroupId,
   type TemplateScenarioId,
 } from '../core/templateGenerator';
 import { getScenarioGuide, skeletonToText, type WritingSkeleton } from '../data/scenarioGuides';
@@ -56,6 +59,7 @@ export function TemplateHubModal({
   const [scenarioId, setScenarioId] = useState<TemplateScenarioId>(
     initialScenario ?? BLANK_TEMPLATES[0].id,
   );
+  const [group, setGroup] = useState<ScenarioGroupId | 'all'>('all');
   const [downloading, setDownloading] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -65,6 +69,13 @@ export function TemplateHubModal({
     [scenarioId],
   );
   const guide = useMemo(() => getScenarioGuide(meta.id), [meta.id]);
+  const visibleTemplates = useMemo(
+    () =>
+      group === 'all'
+        ? BLANK_TEMPLATES
+        : BLANK_TEMPLATES.filter((item) => scenarioGroupOf(item.id) === group),
+    [group],
+  );
 
   if (!open) return null;
 
@@ -111,33 +122,62 @@ export function TemplateHubModal({
           </button>
         </header>
 
-        {/* 6 大场景切换 */}
-        <nav
-          aria-label="6 大场景"
-          className="flex flex-wrap gap-1.5 border-b border-line px-4 py-2.5"
-        >
-          {BLANK_TEMPLATES.map((item) => {
-            const active = item.id === meta.id;
-            return (
+        {/* 9 大场景切换（按「评优资助 / 毕业实践 / 学业深造」轻量分组） */}
+        <nav aria-label="9 大场景" className="border-b border-line px-4 py-2.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              aria-pressed={group === 'all'}
+              onClick={() => setGroup('all')}
+              className={`rounded-full border px-2.5 py-1 text-2xs font-medium transition-colors duration-150 ${
+                group === 'all'
+                  ? 'border-accent/50 bg-accent/[0.08] text-accent'
+                  : 'border-line bg-surface text-muted hover:text-ink'
+              }`}
+            >
+              全部 9 类
+            </button>
+            {SCENARIO_GROUPS.map((item) => (
               <button
                 key={item.id}
                 type="button"
-                aria-pressed={active}
-                onClick={() => {
-                  setScenarioId(item.id);
-                  setStatus(null);
-                  setCopiedId(null);
-                }}
-                className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors duration-150 ${
-                  active
-                    ? 'border-accent bg-accent text-white shadow-panel'
-                    : 'border-line bg-canvas text-muted hover:border-accent/40 hover:text-ink'
+                aria-pressed={group === item.id}
+                onClick={() => setGroup(item.id)}
+                className={`rounded-full border px-2.5 py-1 text-2xs font-medium transition-colors duration-150 ${
+                  group === item.id
+                    ? 'border-accent/50 bg-accent/[0.08] text-accent'
+                    : 'border-line bg-surface text-muted hover:text-ink'
                 }`}
               >
-                {item.scenario}
+                {item.label}
               </button>
-            );
-          })}
+            ))}
+          </div>
+
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {visibleTemplates.map((item) => {
+              const active = item.id === meta.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    setScenarioId(item.id);
+                    setStatus(null);
+                    setCopiedId(null);
+                  }}
+                  className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors duration-150 ${
+                    active
+                      ? 'border-accent bg-accent text-white shadow-panel'
+                      : 'border-line bg-canvas text-muted hover:border-accent/40 hover:text-ink'
+                  }`}
+                >
+                  {item.scenario}
+                </button>
+              );
+            })}
+          </div>
         </nav>
 
         <div className="thin-scroll min-h-0 flex-1 overflow-y-auto px-4 py-4">

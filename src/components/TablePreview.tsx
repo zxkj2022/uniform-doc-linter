@@ -1,10 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { MoveHorizontal } from 'lucide-react';
 import { cellKey } from '../core/diagnostics';
-import { extractFields, findLabelCells } from '../core/docxEngine';
+import { extractFields, findLabelCells, probeCellImages } from '../core/docxEngine';
+import { readImagePartUrl } from '../core/photoEmbedder';
 import { maskFieldValue } from '../core/privacyMask';
 import { usePrivacyMask } from '../hooks/usePrivacyMask';
-import type { CellModel, Diagnostic, ParsedDocx, RulePack, Severity } from '../types';
+import type {
+  CellEditPatch,
+  CellModel,
+  Diagnostic,
+  ParsedDocx,
+  RulePack,
+  Severity,
+} from '../types';
 
 interface TablePreviewProps {
   parsed: ParsedDocx;
@@ -14,6 +22,8 @@ interface TablePreviewProps {
   activeId: string | null;
   flashNonce: number;
   onSelect: (diagnostic: Diagnostic) => void;
+  /** 双击单元格原地编辑后无损写回 .docx。 */
+  onCommitCellEdit?: (patch: CellEditPatch) => Promise<void>;
 }
 
 interface CellIssue {
@@ -31,10 +41,36 @@ export function TablePreview({
   activeId,
   flashNonce,
   onSelect,
+  onCommitCellEdit,
 }: TablePreviewProps) {
   const cellRefs = useRef(new Map<string, HTMLTableCellElement>());
   const [flashCell, setFlashCell] = useState<string | null>(null);
   const { masked } = usePrivacyMask();
+  /** 正在原地编辑的单元格。 */
+  const [editing, setEditing] = useState<{ key: string; draft: string } | null>(null);
+  const [imageUrls, setImageUrls] = useState<Record<string, string>>({});
+
+  /** 单元格里的图片（证件照）→ Blob URL，用于实时渲染缩略图。 */
+  const cellImages = useMemo(() => probeCellImages(parsed), [parsed]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const created: string[] = [];
+    void (async () => {
+      const entries: Record<string, string> = {};
+      for (const image of cellImages) {
+        const url = await readImagePartUrl(parsed.zip, image.partPath);
+        if (!url) continue;
+        created.push(url);
+        entries[cellKey(image.tableIndex, image.row, image.col)] = url;
+      }
+      if (!cancelled) setImageUrls(entries);
+    })();
+    return () => {
+      cancelled = true;
+      created.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [cellImages, parsed.zip]);
 
   const labelCells = useMemo(() => {
     const set = new Set<Element>();
@@ -117,6 +153,24 @@ export function TablePreview({
     const displayText = masked
       ? maskFieldValue(fieldByCell.get(key), cell.text)
       : cell.text;
+    const imageUrl = imageUrls[key];
+    const isEditing = editing?.key === key;
+    /** 非表头内容单元格才允许双击原地改字。 */
+    const editable = !!onCommitCellEdit && !isLabel && !cell.continuation;
+
+    const commit = (value: string): void => {
+      setEditing(null);
+      if (!onCommitCellEdit) return;
+      if (value === cell.text) return;
+      void onCommitCellEdit({
+        tableIndex,
+        row: cell.row,
+        col: cell.col,
+        newValue: value,
+        label: '表格改字',
+        source: '表格改字',
+      });
+    };
 
     return (
       <td
@@ -127,7 +181,15 @@ export function TablePreview({
         }}
         colSpan={cell.colSpan > 1 ? cell.colSpan : undefined}
         rowSpan={cell.rowSpan > 1 ? cell.rowSpan : undefined}
-        onClick={issue ? () => onSelect(issue.items[0].diagnostic) : undefined}
+        onClick={issue && !isEditing ? () => onSelect(issue.items[0].diagnostic) : undefined}
+        onDoubleClick={
+          editable
+            ? () => {
+                setEditing({ key, draft: cell.text });
+              }
+            : undefined
+        }
+        title={editable ? '双击可直接原地改字' : undefined}
         className={[
           'relative border border-slate-300 px-2 py-1.5 align-middle text-[13px] leading-[1.45] whitespace-pre-wrap break-words',
           issue ? 'pr-5' : '',
@@ -142,7 +204,38 @@ export function TablePreview({
           .filter(Boolean)
           .join(' ')}
       >
-        {displayText || <span className="text-muted/50">—</span>}
+        {isEditing ? (
+          <textarea
+            autoFocus
+            value={editing.draft}
+            rows={Math.min(6, Math.max(1, editing.draft.split('\n').length))}
+            onChange={(event) => setEditing({ key, draft: event.target.value })}
+            onBlur={() => commit(editing.draft)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                setEditing(null);
+                return;
+              }
+              if (event.key === 'Enter' && !event.shiftKey) {
+                event.preventDefault();
+                commit(editing.draft);
+              }
+            }}
+            className="thin-scroll w-full resize-y rounded border border-accent bg-surface p-1 text-[13px] leading-[1.45] text-ink focus:outline-none"
+          />
+        ) : (
+          <>
+            {imageUrl && (
+              <img
+                src={imageUrl}
+                alt="已贴入的证件照"
+                className="mx-auto mb-1 max-h-[120px] w-auto rounded-sm border border-line object-contain"
+              />
+            )}
+            {displayText || <span className="text-muted/50">—</span>}
+          </>
+        )}
         {issue && (
           <span
             className={`absolute right-0 top-0 rounded-bl px-1 font-mono text-[10px] font-medium leading-4 text-white ${
@@ -165,6 +258,9 @@ export function TablePreview({
         <span className="tabular font-mono">{parsed.tables.length} 个表格</span>
         <span className="tabular font-mono">{parsed.fonts.length} 种字体</span>
         <span className="tabular font-mono">{parsed.pageBreaks.length} 处分页标记</span>
+        {onCommitCellEdit && (
+          <span className="font-mono">双击单元格可直接原地改字</span>
+        )}
         <span className="ml-auto hidden items-center gap-3 sm:inline-flex">
           <span className="inline-flex items-center gap-1">
             <span className="h-2 w-2 rounded-sm bg-error" aria-hidden /> 错误

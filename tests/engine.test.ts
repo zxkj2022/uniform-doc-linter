@@ -800,8 +800,8 @@ describe('格式防呆 · 班委批审退回闭环', () => {
 });
 
 describe('场景预设 · 校验与切换', () => {
-  it('6 套内置预设全部通过 validateRulePack', () => {
-    expect(SCENARIO_PRESETS).toHaveLength(6);
+  it('9 套内置预设全部通过 validateRulePack', () => {
+    expect(SCENARIO_PRESETS).toHaveLength(9);
     for (const preset of SCENARIO_PRESETS) {
       expect(() => validateRulePack(JSON.parse(JSON.stringify(preset.pack))), preset.id).not.toThrow();
     }

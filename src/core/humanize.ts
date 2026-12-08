@@ -68,6 +68,30 @@ export const HUMANIZED_CODES: readonly string[] = [
   'CHECKBOX_UNSELECTED',
   'TIMELINE_INCONSISTENT',
   'STALE_APPLICATION_DATE',
+  /* v1.5.1 · 净表黑科技 */
+  'TRAILING_EMPTY_PARAGRAPHS',
+  'TRACK_CHANGES_UNACCEPTED',
+  'COMMENTS_RESIDUAL',
+  'RED_TEMPLATE_HINT_RESIDUAL',
+  /* v1.5.1 · 复杂结构 */
+  'OUTER_HEADER_UNFILLED',
+  'SUBTABLE_ROW_INCOMPLETE',
+  'TIMELINE_GAP_WARNING',
+  'BUDGET_SUM_MISMATCH',
+  /* v1.5.1 · 场景深度校验 */
+  'BLIND_REVIEW_LEAK',
+  'APPROVAL_SECTION_MISFILLED',
+  'THESIS_TITLE_MISMATCH',
+  'THESIS_DATE_ORDER',
+  'INTERNSHIP_RANGE_INVALID',
+  'INTERNSHIP_TOO_SHORT',
+  'HOMETOWN_PRECISION',
+  'STUDY_SPAN_MISMATCH',
+  'PARTY_JOIN_DATE_MISSING',
+  /* v1.5.1 · 跨文件风控 */
+  'CROSS_FILE_ID_COLLISION',
+  'TEXT_PLAGIARISM_RISK',
+  'PHOTO_PLACEHOLDER_CLEARED',
   'LEGACY_DOC_FORMAT',
   'FAKE_DOCX_FORMAT',
   'INVALID_OOXML_ARCHIVE',
@@ -377,6 +401,146 @@ export function humanizeDiagnostic(diagnostic: Diagnostic, pack: RulePack): Huma
         `${quoted(diagnostic.originalValue)} 不是今年的日期，多半是拿学长的旧表改的时候漏了底部年份`,
         `点一下「更新为当前年月」，改成「${diagnostic.expected}」`,
       );
+
+    /* ---------------- v1.5.1 · 净表黑科技 ---------------- */
+    case 'TRAILING_EMPTY_PARAGRAPHS':
+      return build(
+        '文末藏着空行，会多打一张白纸',
+        `${diagnostic.originalValue}，打印时会在最后多出一张空白页，装订和页数都对不上`,
+        '点「一键压扁文末空行」：多余的空段落直接删掉，只留一个压到 1pt 的段落',
+      );
+
+    case 'TRACK_CHANGES_UNACCEPTED':
+      return build(
+        '文档里还留着修订痕迹',
+        `${diagnostic.originalValue}，老师打开就能看到你删掉过的内容，非常社死`,
+        '点「一键接受全部修订」：插入的内容保留，删除的内容彻底消失',
+      );
+
+    case 'COMMENTS_RESIDUAL':
+      return build(
+        '文档里还留着批注',
+        `${diagnostic.originalValue}，批注会暴露谁在什么时候提了什么意见`,
+        '点「一键剥离全部批注」：批注、关系项与类型声明一起清干净，不留悬空引用',
+      );
+
+    case 'RED_TEMPLATE_HINT_RESIDUAL':
+      return build(
+        '模板里的红字填表说明没删',
+        `还有红字说明没删干净：${quoted(diagnostic.originalValue)}，交上去像没填完`,
+        '点「一键清理红字说明」，只删红字提示语，不动你自己写的内容',
+      );
+
+    /* ---------------- v1.5.1 · 复杂结构 ---------------- */
+    case 'OUTER_HEADER_UNFILLED':
+      return build(
+        `表外抬头「${diagnostic.title.replace('表外抬头 · ', '')}」还没填`,
+        '表格外面那几行（学校 / 年级 / 班级 / 填表日期）还留着下划线或空白年月日',
+        '在卡片里直接补全，系统会原地写回那一段，不会动表格',
+      );
+
+    case 'SUBTABLE_ROW_INCOMPLETE':
+      return build(
+        '明细表里有半截记录',
+        `${diagnostic.message}，审核时会当成信息不完整`,
+        '回到这一格把空着的关键列补上；如果确实没有，写「无」也比空着强',
+      );
+
+    case 'TIMELINE_GAP_WARNING':
+      return build(
+        '简历时间线断档太久',
+        `${diagnostic.message}，评审会怀疑这段经历被刻意隐去`,
+        '核对这两行的时间；如果确实有间隔，在下一行补一句说明或把经历写全',
+      );
+
+    case 'BUDGET_SUM_MISMATCH':
+      return build(
+        '经费合计和分项对不上',
+        `${diagnostic.message}，财务审核会直接退回`,
+        `点「一键修复」把合计改成 ${diagnostic.expected}，或回表里核对分项金额`,
+      );
+
+    /* ---------------- v1.5.1 · 场景深度校验 ---------------- */
+    case 'BLIND_REVIEW_LEAK':
+      return build(
+        '盲审材料里泄露了身份信息',
+        `${diagnostic.message}，盲审一旦被认出作者就作废`,
+        '在上方填入姓名 / 学号 / 导师 / 学院简称后点「一键无损全文档盲审脱敏」',
+      );
+
+    case 'APPROVAL_SECTION_MISFILLED':
+      return build(
+        '审批栏被你自己填了',
+        `${diagnostic.message}，代填审批意见属于违规`,
+        '把这一格清空，留给任课教师 / 学院 / 教务处填写',
+      );
+
+    case 'THESIS_TITLE_MISMATCH':
+      return build(
+        '封面和表内的论文题目不一致',
+        `${diagnostic.originalValue}，答辩材料核对时会被直接退回`,
+        '把封面与表内的题目改成完全一致（一个字都不能差）',
+      );
+
+    case 'THESIS_DATE_ORDER':
+      return build(
+        '论文阶段时间顺序错了',
+        `${diagnostic.message}，流程上说不通`,
+        '核对开题、中期、答辩三个时间，改成依次推进',
+      );
+
+    case 'INTERNSHIP_RANGE_INVALID':
+      return build(
+        '实习结束日期早于开始日期',
+        `你填的是${quoted(diagnostic.originalValue)}，结束时间比开始时间还早`,
+        '回表里核对起止日期，改成「开始在前、结束在后」',
+      );
+
+    case 'INTERNSHIP_TOO_SHORT':
+      return build(
+        '实习时长明显过短',
+        `${diagnostic.message}，学院一般要求不少于 2 周`,
+        '核对起止日期；确实只有这么短，就在实习总结里说明原因',
+      );
+
+    case 'HOMETOWN_PRECISION':
+      return build(
+        '生源地只写到了省',
+        `${quoted(diagnostic.originalValue)}只到省级，档案转递需要精确到地级市`,
+        '改成「省 + 市」的写法，例如 浙江省杭州市',
+      );
+
+    case 'STUDY_SPAN_MISMATCH':
+      return build(
+        '入学到毕业的跨度与学制不符',
+        `${diagnostic.message}，核对时会当成填写错误`,
+        '核对入学时间、毕业时间与学制，改成三者互相吻合',
+      );
+
+    case 'PARTY_JOIN_DATE_MISSING':
+      return build(
+        '政治面貌是党员但没填入党时间',
+        `${diagnostic.message}，组织关系转接时会被退回`,
+        '在「入党时间」栏补上年月（写到你入党的那一年那一月）',
+      );
+
+    /* ---------------- v1.5.1 · 跨文件风控 ---------------- */
+    case 'CROSS_FILE_ID_COLLISION':
+      return build(
+        '和别人的号码完全一样',
+        `${diagnostic.message}，典型是拿室友旧表改漏了`,
+        '核对自己的号码；如果确实填错，改成自己的真实号码后重新提交',
+      );
+
+    case 'TEXT_PLAGIARISM_RISK':
+      return build(
+        '申请理由和别人高度雷同',
+        `${diagnostic.message}，老师一眼就能看出是互相抄的`,
+        '用自己的话重写：写清具体时间、事情和你的真实做法',
+      );
+
+    case 'PHOTO_PLACEHOLDER_CLEARED':
+      return build('照片格里的占位文字已清空', diagnostic.message, '不用改');
 
     /* ---------------- 格式防呆 ---------------- */
     case 'LEGACY_DOC_FORMAT':
