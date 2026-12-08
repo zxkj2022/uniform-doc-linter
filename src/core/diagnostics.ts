@@ -11,10 +11,11 @@ export const LAYER_LABEL: Record<DiagnosticLayer, string> = {
   cross: '交叉核验',
 };
 
+/** 前台一律用学生看得懂的说法，不暴露 Error / Warning 这类技术词。 */
 export const SEVERITY_LABEL: Record<Severity, string> = {
-  error: 'Error',
-  warning: 'Warning',
-  pass: 'Pass',
+  error: '必须改',
+  warning: '建议改',
+  pass: '已通过',
 };
 
 const SEVERITY_RANK: Record<Severity, number> = { error: 0, warning: 1, pass: 2 };

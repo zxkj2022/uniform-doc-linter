@@ -416,8 +416,8 @@ describe('llmNoticeCompiler · 异常回退本地解析', () => {
 });
 
 describe('场景预设 · 全部通过 validateRulePack', () => {
-  it('3 套预设均为合法规则包', () => {
-    expect(SCENARIO_PRESETS).toHaveLength(3);
+  it('6 套预设均为合法规则包', () => {
+    expect(SCENARIO_PRESETS).toHaveLength(6);
     for (const preset of SCENARIO_PRESETS) {
       const roundTrip = validateRulePack(JSON.parse(JSON.stringify(preset.pack)));
       expect(roundTrip.id, preset.id).toBe(preset.id);

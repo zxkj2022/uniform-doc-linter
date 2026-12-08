@@ -24,7 +24,7 @@ export function FormatGuardCard({ fileName, inspection, onReselect }: FormatGuar
     <div className="mx-auto w-full max-w-[720px] px-4 py-10 sm:px-6 sm:py-14">
       <section
         aria-label="文件格式引导"
-        className="border border-line bg-canvas"
+        className="card-surface overflow-hidden"
       >
         <header className="flex items-start gap-3 border-b border-line px-4 py-3 sm:px-6">
           <FileWarning className="mt-0.5 h-5 w-5 shrink-0 text-warning" strokeWidth={1.5} aria-hidden />

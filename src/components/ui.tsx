@@ -9,16 +9,16 @@ import { SEVERITY_LABEL } from '../core/diagnostics';
 
 const SEVERITY_STYLE: Record<Severity, { chip: string; icon: ReactNode }> = {
   error: {
-    chip: 'border-error/30 bg-error/5 text-error',
-    icon: <CircleAlert className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} aria-hidden />,
+    chip: 'border-error/30 bg-error/[0.08] text-[#C62828]',
+    icon: <CircleAlert className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden />,
   },
   warning: {
-    chip: 'border-warning/30 bg-warning/5 text-warning',
-    icon: <AlertTriangle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} aria-hidden />,
+    chip: 'border-warning/30 bg-warning/[0.08] text-warning',
+    icon: <AlertTriangle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden />,
   },
   pass: {
-    chip: 'border-pass/30 bg-pass/5 text-pass',
-    icon: <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} aria-hidden />,
+    chip: 'border-pass/30 bg-pass/[0.08] text-[#047857]',
+    icon: <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden />,
   },
 };
 
@@ -26,7 +26,7 @@ export function SeverityChip({ severity, count }: { severity: Severity; count?: 
   const style = SEVERITY_STYLE[severity];
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 text-2xs font-medium ${style.chip}`}
+      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-2xs font-medium ${style.chip}`}
     >
       {style.icon}
       <span>{SEVERITY_LABEL[severity]}</span>
@@ -58,9 +58,9 @@ interface ButtonProps {
 
 const VARIANT: Record<NonNullable<ButtonProps['variant']>, string> = {
   primary:
-    'border-accent bg-accent text-white hover:bg-accent/90 disabled:border-line disabled:bg-surface disabled:text-muted',
+    'border-accent bg-accent text-white shadow-panel hover:bg-accent/90 disabled:border-line disabled:bg-surface disabled:text-muted disabled:shadow-none',
   secondary:
-    'border-line bg-canvas text-ink hover:border-ink/30 hover:bg-surface disabled:text-muted disabled:hover:border-line disabled:hover:bg-canvas',
+    'border-line bg-surface text-ink hover:border-accent/40 hover:bg-accent/[0.04] disabled:text-muted disabled:hover:border-line disabled:hover:bg-surface',
   ghost: 'border-transparent bg-transparent text-muted hover:text-ink disabled:text-muted/60',
 };
 
@@ -83,8 +83,8 @@ export function Button({
       disabled={disabled}
       title={title}
       aria-label={ariaLabel}
-      className={`inline-flex items-center justify-center gap-1.5 rounded border font-medium transition-colors duration-150 disabled:cursor-not-allowed ${
-        size === 'sm' ? 'px-2 py-1 text-xs' : 'px-3 py-1.5 text-sm'
+      className={`inline-flex items-center justify-center gap-1.5 rounded-full border font-medium transition-colors duration-150 disabled:cursor-not-allowed ${
+        size === 'sm' ? 'px-3 py-1 text-xs' : 'px-4 py-2 text-sm'
       } ${VARIANT[variant]} ${className}`}
     >
       {icon}
@@ -94,7 +94,7 @@ export function Button({
 }
 
 /* ------------------------------------------------------------------ */
-/* Segmented control                                                   */
+/* Segmented control                                                    */
 /* ------------------------------------------------------------------ */
 
 export interface SegmentOption<T extends string> {
@@ -122,7 +122,7 @@ export function Segmented<T extends string>({
     <div
       role="tablist"
       aria-label={ariaLabel}
-      className="inline-flex w-full rounded border border-line bg-surface p-0.5 sm:w-auto"
+      className="inline-flex w-full rounded-full border border-line bg-canvas p-0.5 sm:w-auto"
     >
       {options.map((option) => {
         const active = option.value === value;
@@ -133,11 +133,11 @@ export function Segmented<T extends string>({
             type="button"
             aria-selected={active}
             onClick={() => onChange(option.value)}
-            className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-sm transition-colors duration-150 sm:flex-initial ${
-              size === 'sm' ? 'px-2 py-1 text-xs' : 'px-3 py-1.5 text-sm'
+            className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full transition-colors duration-150 sm:flex-initial ${
+              size === 'sm' ? 'px-2.5 py-1 text-xs' : 'px-3 py-1.5 text-sm'
             } ${
               active
-                ? 'bg-canvas text-ink shadow-panel ring-1 ring-line'
+                ? 'bg-surface text-ink shadow-panel ring-1 ring-line'
                 : 'text-muted hover:text-ink'
             }`}
           >

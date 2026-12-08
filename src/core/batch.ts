@@ -276,6 +276,13 @@ function rejectIssues(result: ValidationResult): Diagnostic[] {
   );
 }
 
+/**
+ * 需要退回修改的问题清单（Error + 学号位数异常），供退回清单与审核台账共用。
+ */
+export function collectRejectIssues(result: ValidationResult): Diagnostic[] {
+  return rejectIssues(result);
+}
+
 export function computeStats(items: BatchItem[]): BatchStats {
   const inspected = items.filter((item) => item.result);
   const passed = inspected.filter((item) => rejectIssues(item.result!).length === 0).length;

@@ -112,7 +112,7 @@ export function TablePreview({
           'relative border border-slate-300 px-2 py-1.5 align-middle text-[13px] leading-[1.45] whitespace-pre-wrap break-words',
           issue ? 'pr-5' : '',
           center ? 'text-center' : 'text-left',
-          isLabel ? 'bg-surface font-medium text-ink' : 'bg-canvas text-ink',
+          isLabel ? 'bg-canvas font-medium text-ink' : 'bg-surface text-ink',
           tone === 'error' ? 'bg-error/[0.04] ring-1 ring-inset ring-error' : '',
           tone === 'warning' ? 'bg-warning/[0.04] ring-1 ring-inset ring-warning' : '',
           isActive ? 'outline outline-2 outline-offset-[-2px] outline-accent' : '',
@@ -156,8 +156,8 @@ export function TablePreview({
         </span>
       </div>
 
-      <div className="thin-scroll flex-1 overflow-auto bg-surface/40 px-3 py-4 sm:px-6">
-        <div className="mx-auto w-full max-w-[900px] rounded border border-line bg-canvas p-4 shadow-panel sm:p-6">
+      <div className="thin-scroll flex-1 overflow-auto px-3 py-4 sm:px-6">
+        <div className="card-surface mx-auto w-full max-w-[900px] p-4 sm:p-6">
           {parsed.blocks.map((block, index) => {
             if (block.kind === 'paragraph') {
               const isTitle = index === 0;
