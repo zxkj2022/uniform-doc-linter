@@ -205,6 +205,8 @@ export interface TableModel {
   colWidths: number[];
   /** Rows whose fixed height is likely to clip their text. */
   rowHeightRisks: RowHeightRisk[];
+  /** 本表真实所在 Section 的页宽 / 页边距 / 方向（分节横向页边界）。 */
+  pageGeometry: PageGeometry;
   tbl: Element;
 }
 

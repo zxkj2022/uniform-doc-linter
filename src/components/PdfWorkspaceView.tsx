@@ -140,7 +140,7 @@ export function PdfWorkspaceView({ source, pack, onReselect }: PdfWorkspaceViewP
         <div className="mx-auto w-full max-w-[720px] px-4 py-12 sm:px-6">
           <p
             role="alert"
-            className="rounded-2xl border border-error/30 bg-error/5 px-4 py-3 text-sm text-error"
+            className="rounded-lg border border-error/30 bg-error/5 px-4 py-3 text-sm text-error"
           >
             {error}
           </p>
@@ -278,7 +278,7 @@ export function PdfWorkspaceView({ source, pack, onReselect }: PdfWorkspaceViewP
                         <p className="mt-2 text-xs leading-relaxed text-muted">
                           {human.explanation}
                         </p>
-                        <p className="mt-2 rounded-xl bg-canvas px-2.5 py-2 text-xs leading-relaxed text-ink">
+                        <p className="mt-2 rounded-md bg-canvas px-2.5 py-2 text-xs leading-relaxed text-ink">
                           {human.howToFix}
                         </p>
                       </>

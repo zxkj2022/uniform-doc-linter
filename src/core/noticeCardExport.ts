@@ -33,17 +33,17 @@ const CARD_WIDTH = 720;
 const PADDING = 44;
 
 const COLORS = {
-  canvas: '#F9FAFF',
+  canvas: '#F8F8F6',
   surface: '#FFFFFF',
-  ink: '#0B1220',
-  muted: '#5B6478',
-  line: '#E3E8F6',
-  accent: '#2563EB',
-  accentSoft: '#EEF3FF',
-  lemon: '#FACC15',
-  pass: '#10B981',
-  passSoft: '#E7F8F2',
-  passText: '#047857',
+  ink: '#18181B',
+  muted: '#52525B',
+  line: '#E7E5E4',
+  accent: '#1E3A5F',
+  accentSoft: '#F1F4F8',
+  lemon: '#1E3A5F',
+  pass: '#15803D',
+  passSoft: '#F1F7F3',
+  passText: '#15803D',
 };
 
 const FONT_SANS =

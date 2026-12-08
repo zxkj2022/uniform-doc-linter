@@ -31,6 +31,8 @@ import type {
   FileNameToken,
   RulePack,
 } from '../types';
+import { SCENARIO_PRESETS } from '../rules/presets';
+import { SCENE_MODE_AUTO } from './TopBar';
 import { Button, Segmented } from './ui';
 
 interface RuleDrawerProps {
@@ -40,6 +42,11 @@ interface RuleDrawerProps {
   onPackChange: (pack: RulePack) => void;
   onReset: () => void;
   onOpenCompiler: () => void;
+  /** 当前场景模式：'auto'（自动识别）或某个具体预设 ID。 */
+  sceneMode: string;
+  /** 自动识别命中的预设（低置信度时为 null）。 */
+  detectedPresetId: string | null;
+  onSceneModeChange: (mode: string) => void;
 }
 
 type View = 'simple' | 'json';
@@ -57,7 +64,7 @@ function Switch({
   hint: string;
 }) {
   return (
-    <div className="flex items-start gap-3 rounded-2xl border border-line bg-canvas px-3.5 py-3">
+    <div className="flex items-start gap-3 rounded-lg border border-line bg-canvas px-3.5 py-3">
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium text-ink">{label}</p>
         <p className="mt-0.5 text-2xs leading-relaxed text-muted">{hint}</p>
@@ -89,6 +96,9 @@ export function RuleDrawer({
   onPackChange,
   onReset,
   onOpenCompiler,
+  sceneMode,
+  detectedPresetId,
+  onSceneModeChange,
 }: RuleDrawerProps) {
   const [view, setView] = useState<View>('simple');
   const [importError, setImportError] = useState<string | null>(null);
@@ -144,12 +154,13 @@ export function RuleDrawer({
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="fixed inset-0 bg-ink/25" onClick={onClose} aria-hidden />
+      {/* 极轻遮罩渐隐过渡（200ms，只动 opacity） */}
+      <div className="fixed inset-0 bg-ink/25 fade-in" onClick={onClose} aria-hidden />
       <div
         role="dialog"
         aria-modal="true"
         aria-label="本表检查标准"
-        className="relative z-10 flex h-dvh w-full max-w-[560px] flex-col border-l border-line bg-surface shadow-drawer"
+        className="drawer-enter relative z-10 flex h-dvh w-full max-w-[560px] flex-col border-l border-line bg-surface shadow-drawer"
       >
         <header className="flex items-start gap-3 border-b border-line px-4 py-3 sm:px-6">
           <div className="min-w-0">
@@ -201,6 +212,76 @@ export function RuleDrawer({
         )}
 
         <div className="thin-scroll min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
+          {/* ---------------- 场景选择：自动识别（推荐）+ 手动锁定 ---------------- */}
+          <section className="mb-6">
+            <h3 className="text-sm font-semibold text-ink">场景</h3>
+            <p className="mt-1 text-2xs leading-relaxed text-muted">
+              默认自动识别表格类型并套用对应规范；冷门 / 非标表会回退到「通用公文基础校验」防误报。
+            </p>
+            <ul className="mt-2 divide-y divide-line rounded border border-line">
+              <li>
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={sceneMode === SCENE_MODE_AUTO}
+                  onClick={() => onSceneModeChange(SCENE_MODE_AUTO)}
+                  className={`flex w-full items-start gap-2 px-3 py-2.5 text-left transition-colors duration-150 ${
+                    sceneMode === SCENE_MODE_AUTO ? 'bg-accent/[0.06]' : 'hover:bg-canvas'
+                  }`}
+                >
+                  <span
+                    className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${
+                      sceneMode === SCENE_MODE_AUTO ? 'bg-accent' : 'bg-line'
+                    }`}
+                    aria-hidden
+                  />
+                  <span className="min-w-0">
+                    <span className="block text-xs font-medium text-ink">自动识别（推荐）</span>
+                    <span className="mt-0.5 block text-2xs leading-relaxed text-muted">
+                      {sceneMode === SCENE_MODE_AUTO && detectedPresetId
+                        ? `当前已识别为「${
+                            SCENARIO_PRESETS.find((preset) => preset.id === detectedPresetId)
+                              ?.scenario ?? detectedPresetId
+                          }」`
+                        : '拖入表格后按标题与表头特征自动判定'}
+                    </span>
+                  </span>
+                </button>
+              </li>
+              {SCENARIO_PRESETS.map((preset) => {
+                const active = sceneMode === preset.id;
+                return (
+                  <li key={preset.id}>
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={active}
+                      onClick={() => onSceneModeChange(preset.id)}
+                      className={`flex w-full items-start gap-2 px-3 py-2.5 text-left transition-colors duration-150 ${
+                        active ? 'bg-accent/[0.06]' : 'hover:bg-canvas'
+                      }`}
+                    >
+                      <span
+                        className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${
+                          active ? 'bg-accent' : 'bg-line'
+                        }`}
+                        aria-hidden
+                      />
+                      <span className="min-w-0">
+                        <span className="block text-xs font-medium text-ink">
+                          {preset.shortLabel}
+                        </span>
+                        <span className="mt-0.5 block truncate text-2xs text-muted">
+                          {preset.scenario}
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+
           {view === 'json' ? (
             <div className="space-y-3">
               <p className="text-2xs leading-relaxed text-muted">
@@ -245,11 +326,11 @@ export function RuleDrawer({
                 }}
               />
               {importError && (
-                <p role="alert" className="rounded-2xl border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">
+                <p role="alert" className="rounded-lg border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">
                   {importError}
                 </p>
               )}
-              <pre className="overflow-x-auto rounded-2xl border border-line bg-canvas p-3 font-mono text-2xs leading-relaxed text-ink">
+              <pre className="overflow-x-auto rounded-lg border border-line bg-canvas p-3 font-mono text-2xs leading-relaxed text-ink">
                 {json}
               </pre>
             </div>
@@ -287,7 +368,7 @@ export function RuleDrawer({
                   {naming.tokens.map((token, index) => (
                     <li
                       key={token}
-                      className="flex items-center gap-2 rounded-2xl border border-line bg-canvas px-3 py-2"
+                      className="flex items-center gap-2 rounded-lg border border-line bg-canvas px-3 py-2"
                     >
                       <span className="tabular inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent/10 font-mono text-2xs font-semibold text-accent">
                         {index + 1}
@@ -369,7 +450,7 @@ export function RuleDrawer({
                   />
                 </div>
 
-                <p className="mt-2 rounded-2xl border border-line bg-canvas px-3 py-2 font-mono text-2xs break-all text-ink">
+                <p className="mt-2 rounded-lg border border-line bg-canvas px-3 py-2 font-mono text-2xs break-all text-ink">
                   示例：{buildFileNameExample(naming.tokens, naming.separator, pack.fileName.defaultFormName)}
                 </p>
               </section>
@@ -387,7 +468,7 @@ export function RuleDrawer({
                     {longTextFields.map((field) => (
                       <li
                         key={field.key}
-                        className="flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-canvas px-3 py-2"
+                        className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-canvas px-3 py-2"
                       >
                         <label htmlFor={`min-${field.key}`} className="text-sm text-ink">
                           {field.label}
@@ -522,7 +603,7 @@ export function RuleDrawer({
                 <h3 className="text-sm font-semibold text-ink">
                   本表会检查的栏位 · {pack.fields.length} 项
                 </h3>
-                <ul className="mt-2 divide-y divide-line rounded-2xl border border-line">
+                <ul className="mt-2 divide-y divide-line rounded-lg border border-line">
                   {pack.fields.map((field) => (
                     <li key={field.key} className="flex items-center gap-2 px-3 py-2">
                       <span className="text-sm text-ink">{field.label}</span>

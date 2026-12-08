@@ -22,6 +22,8 @@ import {
   type DraftSnapshot,
 } from '../core/draftStorage';
 import { DocumentHistory } from '../core/history';
+import { buildCellFixPreview, fixableCellKeys } from '../core/fixPreview';
+import { detectRecommendedPreset, type DetectResult } from '../core/autoDetectPreset';
 import { humanizeCoordinate } from '../core/humanize';
 import { embedPhotoLossless, renderIdPhotoPng } from '../core/photoEmbedder';
 import { fixDocument } from '../core/pipeline';
@@ -30,6 +32,7 @@ import { useInspection } from '../hooks/useInspection';
 import { usePrivacyMask } from '../hooks/usePrivacyMask';
 import type {
   AppliedFix,
+  ParsedDocx,
   CellEditPatch,
   Diagnostic,
   DocxOperation,
@@ -39,6 +42,8 @@ import type {
 } from '../types';
 import { DiagnosticsPanel } from './DiagnosticsPanel';
 import { FormatGuardCard } from './FormatGuardCard';
+import { PrivacyMaskToggle } from './PrivacyMaskToggle';
+import { useToast } from './Toast';
 import { TablePreview } from './TablePreview';
 import { Button, Segmented } from './ui';
 
@@ -59,6 +64,8 @@ interface SingleWorkspaceProps {
   pack: RulePack;
   onSourceChange: (source: SourceFile | null) => void;
   review?: ReviewProps;
+  /** 自动识别回调：由外层决定自动套用 / 回退通用兜底 / 仅给切换建议。 */
+  onAutoDetect?: (result: DetectResult) => void;
 }
 
 type MobileTab = 'preview' | 'diagnostics';
@@ -91,9 +98,19 @@ function diffsOf(applied: AppliedFix[]): EditDiffEntry[] {
   }));
 }
 
-export function SingleWorkspace({ source, pack, onSourceChange, review }: SingleWorkspaceProps) {
+export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDetect }: SingleWorkspaceProps) {
+  const { toast } = useToast();
   const [blindTerms, setBlindTerms] = useState<string[]>([]);
   const { parsed, result, busy, error, formatIssue } = useInspection(source, pack, blindTerms);
+  const detectedRef = useRef<ParsedDocx | null>(null);
+
+  /** 文档解析完成后做一次确定性场景识别，由外层决定是否套用 / 回退。 */
+  useEffect(() => {
+    if (!parsed || !onAutoDetect) return;
+    if (detectedRef.current === parsed) return;
+    detectedRef.current = parsed;
+    onAutoDetect(detectRecommendedPreset(parsed));
+  }, [parsed, onAutoDetect]);
   const { masked } = usePrivacyMask();
   const [activeId, setActiveId] = useState<string | null>(null);
   const [flashNonce, setFlashNonce] = useState(0);
@@ -107,6 +124,11 @@ export function SingleWorkspace({ source, pack, onSourceChange, review }: Single
   const [mobileTab, setMobileTab] = useState<MobileTab>('preview');
   const [draft, setDraft] = useState<DraftSnapshot | null>(null);
   const [historyVersion, setHistoryVersion] = useState(0);
+  /** 悬停「修复」按钮时的预览诊断（null = 恢复原文）。 */
+  const [previewDiagnostics, setPreviewDiagnostics] = useState<Diagnostic[] | null>(null);
+  /** 一键修复完成信号：驱动报错卡淡出 + 左侧单元格确认高光。 */
+  const [fadeNonce, setFadeNonce] = useState(0);
+  const [confirm, setConfirm] = useState<{ nonce: number; keys: string[] } | null>(null);
 
   const history = useRef(new DocumentHistory());
   const draftStore = useMemo(() => getDraftStore(), []);
@@ -140,6 +162,12 @@ export function SingleWorkspace({ source, pack, onSourceChange, review }: Single
   const fixCompleted = applied.length > 0 && fixableCount === 0;
   const scanning = busy || fixing || editing;
 
+  /** 悬停预演：把命中的诊断换成「修复后文本」映射交给左侧表格。 */
+  const previewMap = useMemo(() => {
+    if (!result || !previewDiagnostics || previewDiagnostics.length === 0) return null;
+    return buildCellFixPreview(result, previewDiagnostics);
+  }, [result, previewDiagnostics]);
+
   const handleSelect = (diagnostic: Diagnostic): void => {
     setActiveId(diagnostic.id);
     setFlashNonce((value) => value + 1);
@@ -168,10 +196,14 @@ export function SingleWorkspace({ source, pack, onSourceChange, review }: Single
     if (!parsed || !result) return null;
     setFixing(true);
     try {
+      const confirmKeys = fixableCellKeys(result);
       const outcome = await fixDocument(parsed, result);
       setScoreBefore(result.score);
       setApplied(outcome.applied);
       setDiffs(diffsOf(outcome.applied));
+      setPreviewDiagnostics(null);
+      setConfirm({ nonce: Date.now(), keys: confirmKeys });
+      setFadeNonce((value) => value + 1);
       publish(
         {
           fileName: outcome.fileName,
@@ -182,6 +214,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review }: Single
         '一键无损修复',
       );
       setStatus(`已无损修复 ${outcome.applied.length} 项 · 输出 ${outcome.fileName}`);
+      toast(`一键无损修复完成 · ${outcome.applied.length} 项`, 'success');
       return { blob: outcome.blob, fileName: outcome.fileName };
     } catch (fixError) {
       setStatus(fixError instanceof Error ? fixError.message : '修复失败');
@@ -320,8 +353,9 @@ export function SingleWorkspace({ source, pack, onSourceChange, review }: Single
         label: sourceRef.current.label,
       });
       setStatus(direction === 'undo' ? '已撤销上一步' : '已重做上一步');
+      toast(direction === 'undo' ? '已撤销上一步' : '已重做上一步');
     },
-    [onSourceChange],
+    [onSourceChange, toast],
   );
 
   const canUndo = historyVersion >= 0 && history.current.canUndo;
@@ -405,12 +439,16 @@ export function SingleWorkspace({ source, pack, onSourceChange, review }: Single
     if (!result || !parsed) return;
     if (result.autoFixableCount > 0) {
       const outcome = await runFix();
-      if (outcome) downloadBlob(outcome.blob, outcome.fileName);
+      if (outcome) {
+        downloadBlob(outcome.blob, outcome.fileName);
+        toast(`已导出 ${outcome.fileName}`, 'success');
+      }
       return;
     }
     downloadBlob(toDocxBlob(source.bytes), result.suggestedFileName);
     void draftStore.clear().catch(() => undefined);
     setStatus(`已导出 ${result.suggestedFileName}`);
+    toast(`已导出 ${result.suggestedFileName}`, 'success');
   };
 
   if (formatIssue) {
@@ -428,7 +466,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review }: Single
       <div className="mx-auto max-w-[720px] px-4 py-12 sm:px-6">
         <p
           role="alert"
-          className="rounded-2xl border border-error/30 bg-error/5 px-4 py-3 text-sm text-error"
+          className="rounded-lg border border-error/30 bg-error/5 px-4 py-3 text-sm text-error"
         >
           {error}
         </p>
@@ -440,7 +478,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review }: Single
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="flex flex-col">
       {/* 载入 / 修复时的克制轻扫描光效 */}
       <div className="h-0.5 w-full overflow-hidden bg-transparent" aria-hidden>
         {scanning && (
@@ -461,6 +499,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review }: Single
         </div>
 
         <div className="ml-auto flex flex-wrap items-center gap-2">
+          <PrivacyMaskToggle />
           <button
             type="button"
             onClick={() => stepHistory('undo')}
@@ -493,6 +532,13 @@ export function SingleWorkspace({ source, pack, onSourceChange, review }: Single
           <Button
             variant={fixCompleted ? 'ghost' : 'primary'}
             onClick={() => void runFix()}
+            onHoverChange={(hovering) =>
+              setPreviewDiagnostics(
+                hovering && result
+                  ? result.diagnostics.filter((item) => item.autoFixable)
+                  : null,
+              )
+            }
             disabled={fixing || busy || !result || fixableCount === 0}
             icon={
               fixing ? (
@@ -605,7 +651,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review }: Single
       {diffs.length > 0 && (
         <div className="border-b border-pass/30 bg-pass/[0.06] px-4 py-3 sm:px-6">
           <div className="flex flex-wrap items-center gap-3">
-            <p className="score-pop text-sm font-semibold text-[#047857] sm:text-base">
+            <p className="score-pop text-sm font-semibold text-pass sm:text-base">
               合规评分{' '}
               <span className="tabular">
                 {scoreBefore ?? result?.score ?? 0} → {result?.score ?? 0} 分
@@ -642,7 +688,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review }: Single
               {diffs.map((item, index) => (
                 <li
                   key={`${item.coordinate}-${index}`}
-                  className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-line bg-surface px-2.5 py-1.5 text-xs"
+                  className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-line bg-surface px-2.5 py-1.5 text-xs"
                 >
                   <span className="rounded-full border border-line bg-canvas px-2 py-0.5 text-2xs text-muted">
                     {item.source}
@@ -671,7 +717,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review }: Single
 
       {diffs.length === 0 && result?.passed && !busy && (
         <div className="border-b border-pass/25 bg-pass/[0.05] px-4 py-2.5 sm:px-6">
-          <p className="flex items-center gap-2 text-xs font-medium text-[#047857]">
+          <p className="flex items-center gap-2 text-xs font-medium text-pass">
             <Check className="h-4 w-4" strokeWidth={2} aria-hidden />
             这份表已经合规，可以直接下载提交。
           </p>
@@ -701,10 +747,16 @@ export function SingleWorkspace({ source, pack, onSourceChange, review }: Single
         />
       </div>
 
-      <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_400px] xl:grid-cols-[minmax(0,1fr)_440px]">
+      {/*
+        桌面端双栏各自内部滚动（视口高度减去顶栏）；移动端单栏随整页自然滚动，
+        外层不锁死高度，因此任何内容都不会被父容器裁切。
+      */}
+      <div className="grid lg:h-[calc(100dvh-3.5rem)] lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_400px] xl:grid-cols-[minmax(0,1fr)_440px]">
         <section
           aria-label="文档表格预览"
-          className={`min-h-0 ${mobileTab === 'preview' ? 'block' : 'hidden'} lg:block`}
+          className={`min-w-0 lg:min-h-0 ${
+            mobileTab === 'preview' ? 'block' : 'hidden'
+          } lg:block`}
         >
           {parsed && displayResult ? (
             <TablePreview
@@ -716,6 +768,8 @@ export function SingleWorkspace({ source, pack, onSourceChange, review }: Single
               flashNonce={flashNonce}
               onSelect={handleSelect}
               onCommitCellEdit={(patch) => applyEdits([patch])}
+              preview={previewMap}
+              confirm={confirm}
             />
           ) : (
             <div className="flex h-full items-center justify-center text-sm text-muted">
@@ -727,7 +781,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review }: Single
 
         <aside
           aria-label="问题清单"
-          className={`min-h-0 border-line bg-surface/60 lg:border-l ${
+          className={`min-w-0 border-line bg-surface/60 lg:min-h-0 lg:border-l ${
             mobileTab === 'diagnostics' ? 'block' : 'hidden'
           } lg:block`}
         >
@@ -744,6 +798,8 @@ export function SingleWorkspace({ source, pack, onSourceChange, review }: Single
               blindTerms={blindTerms}
               onBlindTermsChange={setBlindTerms}
               editing={editing}
+              onPreviewChange={setPreviewDiagnostics}
+              fadeNonce={fadeNonce}
             />
           ) : (
             <div className="flex h-full items-center justify-center text-sm text-muted">

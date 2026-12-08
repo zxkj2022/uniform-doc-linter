@@ -48,7 +48,7 @@ async function renderSvg(
     type: 'svg',
     errorCorrectionLevel: level as QRCodeErrorCorrectionLevel,
     margin: options.margin ?? 2,
-    color: { dark: options.dark ?? '#0B1220', light: options.light ?? '#FFFFFF' },
+    color: { dark: options.dark ?? '#18181B', light: options.light ?? '#FFFFFF' },
   };
   return qrcode.toString(text, params);
 }

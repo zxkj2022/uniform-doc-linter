@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react';
-import { AlertTriangle, Check, CircleAlert } from 'lucide-react';
 import type { Severity } from '../types';
 import { SEVERITY_LABEL } from '../core/diagnostics';
 
@@ -7,36 +6,33 @@ import { SEVERITY_LABEL } from '../core/diagnostics';
 /* Severity                                                            */
 /* ------------------------------------------------------------------ */
 
-const SEVERITY_STYLE: Record<Severity, { chip: string; icon: ReactNode }> = {
-  error: {
-    chip: 'border-error/30 bg-error/[0.08] text-[#C62828]',
-    icon: <CircleAlert className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden />,
-  },
-  warning: {
-    chip: 'border-warning/30 bg-warning/[0.08] text-warning',
-    icon: <AlertTriangle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden />,
-  },
-  pass: {
-    chip: 'border-pass/30 bg-pass/[0.08] text-[#047857]',
-    icon: <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden />,
-  },
+/**
+ * 语义色只出现在 6px 圆点与紧凑数字徽标上 —— 绝不铺满荧光底块。
+ */
+const SEVERITY_DOT: Record<Severity, string> = {
+  error: 'bg-error',
+  warning: 'bg-warning',
+  pass: 'bg-pass',
 };
 
 export function SeverityChip({ severity, count }: { severity: Severity; count?: number }) {
-  const style = SEVERITY_STYLE[severity];
   return (
-    <span
-      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-2xs font-medium ${style.chip}`}
-    >
-      {style.icon}
-      <span>{SEVERITY_LABEL[severity]}</span>
-      {count !== undefined && <span className="tabular font-mono">{count}</span>}
+    <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2 py-0.5 text-2xs font-medium text-ink">
+      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${SEVERITY_DOT[severity]}`} aria-hidden />
+      <span className="text-muted">{SEVERITY_LABEL[severity]}</span>
+      {count !== undefined && <span className="tabular-nums font-mono text-ink">{count}</span>}
     </span>
   );
 }
 
-export function severityIcon(severity: Severity): ReactNode {
-  return SEVERITY_STYLE[severity].icon;
+/** 6px 语义圆点 + 数字 —— 行内最紧凑的状态标记。 */
+export function SeverityDot({ severity, count }: { severity: Severity; count?: number }) {
+  return (
+    <span className="inline-flex items-center gap-1 text-2xs tabular-nums text-muted">
+      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${SEVERITY_DOT[severity]}`} aria-hidden />
+      {count !== undefined && <span className="font-mono text-ink">{count}</span>}
+    </span>
+  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -54,14 +50,16 @@ interface ButtonProps {
   type?: 'button' | 'submit';
   title?: string;
   ariaLabel?: string;
+  /** 悬停预演：鼠标移入 / 移出时通知外部（用于左侧单元格淡色预览）。 */
+  onHoverChange?: (hovering: boolean) => void;
 }
 
 const VARIANT: Record<NonNullable<ButtonProps['variant']>, string> = {
   primary:
-    'border-accent bg-accent text-white shadow-panel hover:bg-accent/90 disabled:border-line disabled:bg-surface disabled:text-muted disabled:shadow-none',
+    'border-accent bg-accent text-white hover:bg-accent-hover disabled:border-line disabled:bg-surface disabled:text-subtle',
   secondary:
-    'border-line bg-surface text-ink hover:border-accent/40 hover:bg-accent/[0.04] disabled:text-muted disabled:hover:border-line disabled:hover:bg-surface',
-  ghost: 'border-transparent bg-transparent text-muted hover:text-ink disabled:text-muted/60',
+    'border-line bg-surface text-ink hover:border-accent/40 hover:bg-accent/[0.04] disabled:text-subtle disabled:hover:border-line disabled:hover:bg-surface',
+  ghost: 'border-transparent bg-transparent text-muted hover:text-ink disabled:text-subtle/60',
 };
 
 export function Button({
@@ -75,6 +73,7 @@ export function Button({
   type = 'button',
   title,
   ariaLabel,
+  onHoverChange,
 }: ButtonProps) {
   return (
     <button
@@ -83,7 +82,11 @@ export function Button({
       disabled={disabled}
       title={title}
       aria-label={ariaLabel}
-      className={`inline-flex items-center justify-center gap-1.5 rounded-full border font-medium transition-colors duration-150 disabled:cursor-not-allowed ${
+      onMouseEnter={() => onHoverChange?.(true)}
+      onMouseLeave={() => onHoverChange?.(false)}
+      onFocus={() => onHoverChange?.(true)}
+      onBlur={() => onHoverChange?.(false)}
+      className={`inline-flex items-center justify-center gap-1.5 rounded-full border font-medium transition-transform transition-colors duration-150 active:scale-[0.98] disabled:cursor-not-allowed disabled:active:scale-100 ${
         size === 'sm' ? 'px-3 py-1 text-xs' : 'px-4 py-2 text-sm'
       } ${VARIANT[variant]} ${className}`}
     >
@@ -135,15 +138,11 @@ export function Segmented<T extends string>({
             onClick={() => onChange(option.value)}
             className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full transition-colors duration-150 sm:flex-initial ${
               size === 'sm' ? 'px-2.5 py-1 text-xs' : 'px-3 py-1.5 text-sm'
-            } ${
-              active
-                ? 'bg-surface text-ink shadow-panel ring-1 ring-line'
-                : 'text-muted hover:text-ink'
-            }`}
+            } ${active ? 'bg-surface text-ink ring-1 ring-line' : 'text-muted hover:text-ink'}`}
           >
             <span>{option.label}</span>
             {option.count !== undefined && (
-              <span className="tabular font-mono text-2xs text-muted">{option.count}</span>
+              <span className="font-mono text-2xs tabular-nums text-subtle">{option.count}</span>
             )}
           </button>
         );
@@ -177,9 +176,11 @@ export function Stat({
           : 'text-ink';
   return (
     <div className="flex flex-col gap-0.5 border-l border-line pl-3 first:border-l-0 first:pl-0">
-      <span className="text-2xs uppercase tracking-wide text-muted">{label}</span>
-      <span className={`tabular text-lg font-semibold leading-tight ${toneClass}`}>{value}</span>
-      {hint && <span className="text-2xs text-muted">{hint}</span>}
+      <span className="text-2xs uppercase tracking-wide text-subtle">{label}</span>
+      <span className={`text-lg font-semibold leading-tight tabular-nums ${toneClass}`}>
+        {value}
+      </span>
+      {hint && <span className="text-2xs text-subtle">{hint}</span>}
     </div>
   );
 }
@@ -187,8 +188,18 @@ export function Stat({
 export function SectionTitle({ children, right }: { children: ReactNode; right?: ReactNode }) {
   return (
     <div className="flex items-center justify-between gap-2">
-      <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">{children}</h2>
+      <h2 className="text-xs font-semibold uppercase tracking-wide text-subtle">{children}</h2>
       {right}
     </div>
+  );
+}
+
+/** 「纯本地离线运行 · 文件不出本机」极轻状态字：6px 静态翠绿圆点 + 一行字。 */
+export function LocalOnlyNote({ className = '' }: { className?: string }) {
+  return (
+    <p className={`flex items-center gap-1.5 text-2xs text-subtle ${className}`}>
+      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-pass" aria-hidden />
+      纯本地离线运行 · 文件不出本机
+    </p>
   );
 }

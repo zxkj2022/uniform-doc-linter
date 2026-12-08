@@ -462,12 +462,12 @@ describe('v1.5.1 · 跨文件撞号与 3-gram 雷同', () => {
     expect(result.collisions[0].members.map((m) => m.id).sort()).toEqual(['a', 'b', 'c']);
   });
 
-  it('3-gram Jaccard 对高度雷同的长文本给出 ≥ 65% 预警', () => {
+  it('3-gram Jaccard 对高度雷同的长文本给出 ≥ 70% 预警', () => {
     const base =
-      '本人自入学以来始终把专业学习放在首位，连续两学年学业成绩排名专业前 5%，先后通过大学英语六级与全国计算机等级考试三级。';
+      '本人自入学以来始终把专业学习放在首位，连续两学年学业成绩排名专业前 5%，先后通过大学英语六级与全国计算机等级考试三级，并在《管理科学学报》本科生专栏发表论文一篇。';
     const same =
-      '本人自入学以来始终把专业学习放在首位，连续两学年学业成绩排名专业前 5%，先后通过大学英语六级与全国计算机等级考试三级，附成绩单。';
-    expect(jaccardSimilarity(base, same)).toBeGreaterThanOrEqual(0.65);
+      '本人自入学以来始终把专业学习放在首位，连续两学年学业成绩排名专业前 5%，先后通过大学英语六级与全国计算机等级考试三级，并在《管理科学学报》本科生专栏发表论文一篇，附成绩单。';
+    expect(jaccardSimilarity(base, same)).toBeGreaterThanOrEqual(0.7);
 
     const different =
       '在校期间积极参加志愿服务，累计服务时长 120 小时，协助社区完成老年人智能手机培训三期。';
@@ -478,7 +478,8 @@ describe('v1.5.1 · 跨文件撞号与 3-gram 雷同', () => {
       { id: 'b', fileName: 'b.docx', name: '乙', idCard: '', phone: '', studentId: '', reasonText: same },
     ]);
     expect(result.plagiarism).toHaveLength(1);
-    expect(result.plagiarism[0].similarity).toBeGreaterThanOrEqual(0.65);
+    expect(result.plagiarism[0].similarity).toBeGreaterThanOrEqual(0.7);
+    expect(result.plagiarism[0].matchedSnippet.length).toBeGreaterThan(0);
   });
 
   it('批审演示数据可触发撞号与雷同风控', async () => {

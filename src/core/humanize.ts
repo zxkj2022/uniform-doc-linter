@@ -6,7 +6,7 @@
  *
  * 纯函数、零依赖：不改动任何诊断数据，只做展示层翻译。
  */
-import { yearMonthExample } from './ruleEngine';
+import { countMeaningfulChars, yearMonthExample } from './ruleEngine';
 import type { Diagnostic, RulePack } from '../types';
 
 /** 人话化之后的一条诊断：前台卡片直接消费这个结构。 */
@@ -579,4 +579,92 @@ export function humanizeDiagnostic(diagnostic: Diagnostic, pack: RulePack): Huma
 export function humanizeSummary(diagnostic: Diagnostic, pack: RulePack): string {
   const human = humanizeDiagnostic(diagnostic, pack);
   return `${human.headline}（${human.location}）`;
+}
+
+/* ------------------------------------------------------------------ */
+/* 已通过项：具体规则名 + 精简核验结果（替代千篇一律的「这一项没问题」）      */
+/* ------------------------------------------------------------------ */
+
+/** 一条已通过项的可读摘要。 */
+export interface PassSummary {
+  /** 具体规则名，如 `民族规范` / `身份证校验码`。 */
+  rule: string;
+  /** 精简核验结果，如 `汉族` / `18 位校验通过`。 */
+  result: string;
+}
+
+function compactValue(value: string, max = 18): string {
+  const flat = value.replace(/\s+/g, ' ').trim();
+  if (flat === '') return '（空）';
+  return flat.length > max ? `${flat.slice(0, max)}…` : flat;
+}
+
+const FIELD_KIND_RULE: Record<string, string> = {
+  text: '已填写',
+  studentId: '学号位数',
+  gender: '性别取值',
+  ethnic: '民族规范',
+  political: '政治面貌全称',
+  yearMonth: '日期格式',
+  idCard: '身份证校验码',
+  phone: '手机号格式',
+  longText: '字数达标',
+};
+
+function fieldPassSummary(diagnostic: Diagnostic, pack: RulePack): PassSummary {
+  const field = pack.fields.find((item) => item.key === diagnostic.fieldKey);
+  const label = field?.label ?? diagnostic.title;
+  const kind = field?.kind ?? 'text';
+  const value = diagnostic.originalValue.trim();
+
+  switch (kind) {
+    case 'idCard':
+      return { rule: '身份证校验码', result: '18 位校验通过' };
+    case 'studentId':
+      return { rule: '学号位数', result: `${value.replace(/\s/g, '').length} 位纯数字` };
+    case 'yearMonth':
+      return { rule: `${label}格式`, result: compactValue(value) };
+    case 'longText':
+      return { rule: `${label}字数`, result: `${countMeaningfulChars(value)} 字` };
+    case 'phone':
+      return { rule: '手机号格式', result: compactValue(value) };
+    case 'gender':
+    case 'ethnic':
+    case 'political':
+      return { rule: FIELD_KIND_RULE[kind], result: compactValue(value) };
+    default:
+      return { rule: `${label}已填写`, result: compactValue(value) };
+  }
+}
+
+/**
+ * 把一条 `pass` 诊断压成「具体规则名 · 精简核验结果」。
+ *
+ * 展开「已通过 N 项规范核验」后，列表不再重复「这一项没问题」，
+ * 而是直接告诉学生到底哪条规范通过了、核验结果是什么。
+ */
+export function passSummaryOf(diagnostic: Diagnostic, pack: RulePack): PassSummary {
+  switch (diagnostic.code) {
+    case 'FIELD_OK':
+      return fieldPassSummary(diagnostic, pack);
+    case 'FONT_OK':
+      return { rule: '公文字体规范', result: compactValue(diagnostic.originalValue) };
+    case 'FILE_NAME_OK':
+      return { rule: '文件命名', result: compactValue(diagnostic.originalValue, 32) };
+    case 'PAGINATION_OK':
+      return { rule: '分页与串页', result: '整表未跨页' };
+    case 'CROSS_OK':
+      return { rule: '身份证交叉核验', result: compactValue(diagnostic.expected) };
+    default:
+      return {
+        rule: diagnostic.title,
+        result: compactValue(diagnostic.originalValue || diagnostic.expected),
+      };
+  }
+}
+
+/** `民族规范 · 汉族` —— 单行摘要文案。 */
+export function formatPassSummary(diagnostic: Diagnostic, pack: RulePack): string {
+  const summary = passSummaryOf(diagnostic, pack);
+  return `${summary.rule} · ${summary.result}`;
 }

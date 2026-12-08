@@ -4,17 +4,18 @@
 
 @layer base {
   :root {
-    --bg: #f9faff;
+    /* 纸面精校 · 精密出版工具：90% 留给暖纸灰与纯白 */
+    --bg: #f8f8f6;
     --surface: #ffffff;
-    --ink: #0b1220;
-    --muted: #5b6478;
-    --accent: #2563eb;
-    --lemon: #facc15;
-    --border: #e3e8f6;
-    --error: #ff4d4f;
-    --warning: #d97706;
-    --pass: #10b981;
-    --role: #2563eb;
+    --ink: #18181b;
+    --muted: #52525b;
+    --subtle: #71717a;
+    --accent: #1e3a5f;
+    --accent-hover: #172e4d;
+    --border: #e7e5e4;
+    --error: #dc2626;
+    --warning: #b45309;
+    --pass: #15803d;
   }
 
   html {
@@ -45,97 +46,83 @@
     border-color: var(--border);
   }
 
-  /* 通透云白 + 极淡工程点阵：让大面积留白仍有秩序感与科技感 */
+  /* 暖纸灰画布 + 极淡中性点阵：留白仍有秩序感，但绝不抢内容 */
   .canvas-grid {
     background-color: var(--bg);
-    background-image: radial-gradient(rgba(37, 99, 235, 0.11) 1px, transparent 1.2px);
-    background-size: 22px 22px;
+    background-image: radial-gradient(rgba(24, 24, 27, 0.045) 1px, transparent 1.2px);
+    background-size: 24px 24px;
     background-position: -1px -1px;
   }
 
-  /* 大圆角卡片：克制高光边框 + 轻透层次阴影 */
+  /* 纸面工作区：1px 细边框 + 极轻层次，几乎不用阴影 */
   .card-surface {
-    border-radius: 1.5rem;
-    border: 1px solid rgba(227, 232, 246, 0.9);
+    border-radius: 0.75rem;
+    border: 1px solid var(--border);
     background-color: var(--surface);
-    box-shadow:
-      0 1px 2px 0 rgba(15, 23, 42, 0.04),
-      0 10px 28px -16px rgba(37, 99, 235, 0.22),
-      inset 0 1px 0 0 rgba(255, 255, 255, 0.9);
+    box-shadow: 0 1px 2px 0 rgba(24, 24, 27, 0.04);
   }
 
-  /* 柠檬明黄手绘感笔触：只用于首屏核心关键词高光 */
-  .lemon-mark {
-    position: relative;
-    display: inline-block;
-    z-index: 0;
-  }
-
-  .lemon-mark::after {
-    content: '';
-    position: absolute;
-    left: -0.12em;
-    right: -0.12em;
-    bottom: 0.06em;
-    height: 0.42em;
-    border-radius: 9999px;
-    background-color: var(--lemon);
-    opacity: 0.72;
-    transform: rotate(-0.7deg) skewX(-8deg);
-    z-index: -1;
-  }
-
+  /* 双向联动：定位到目标单元格时的 200ms 轻柔外框脉冲 */
   .cell-flash {
-    animation: cell-flash 900ms ease-out 1;
+    animation: cell-flash 200ms ease-out 1;
   }
 
-  /* 载入文档时的克制轻扫描光效 */
-  .scan-sweep {
-    animation: scan-sweep 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  /* 一键修复后的 300ms 墨绿确认高光 */
+  .cell-confirm {
+    animation: cell-confirm 300ms ease-out 1;
   }
 
-  /* 修复通关后的分数跃迁 */
+  /* 悬停「修复」按钮时，左侧单元格的淡色预览态 */
+  .cell-preview {
+    background-color: rgba(30, 58, 95, 0.07);
+  }
+
+  /* 修复通关后的分数跃迁（仅 transform / opacity） */
   .score-pop {
-    animation: score-pop 420ms cubic-bezier(0.16, 1, 0.3, 1) 1;
+    animation: score-pop 220ms cubic-bezier(0.16, 1, 0.3, 1) 1;
   }
 
-  .badge-pop {
-    animation: badge-pop 380ms cubic-bezier(0.16, 1, 0.3, 1) 1;
+  /* 载入 / 修复时的克制扫描光效：只动 transform + opacity */
+  .scan-sweep {
+    animation: scan-sweep 900ms linear infinite;
+  }
+
+  /* 抽屉 / 遮罩 200ms 过渡 */
+  .drawer-enter {
+    animation: drawer-in 200ms cubic-bezier(0.16, 1, 0.3, 1) 1;
+  }
+
+  .fade-in {
+    animation: fade-in 150ms ease-out 1;
+  }
+
+  /* 已修好的报错卡：200ms 平滑淡出收起 */
+  .fade-out {
+    animation: fade-out 200ms ease-out 1 forwards;
   }
 }
 
 @keyframes cell-flash {
   0% {
-    box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.55);
-    background-color: rgba(37, 99, 235, 0.16);
-  }
-  60% {
-    box-shadow: 0 0 0 6px rgba(37, 99, 235, 0);
-    background-color: rgba(37, 99, 235, 0.1);
+    box-shadow: 0 0 0 0 rgba(30, 58, 95, 0.45);
   }
   100% {
-    box-shadow: 0 0 0 0 rgba(37, 99, 235, 0);
-    background-color: transparent;
+    box-shadow: 0 0 0 6px rgba(30, 58, 95, 0);
   }
 }
 
-@keyframes scan-sweep {
+@keyframes cell-confirm {
   0% {
-    transform: translateX(-100%);
-    opacity: 0.35;
-  }
-  50% {
-    opacity: 1;
+    background-color: rgba(21, 128, 61, 0.16);
   }
   100% {
-    transform: translateX(100%);
-    opacity: 0.35;
+    background-color: transparent;
   }
 }
 
 @keyframes score-pop {
   0% {
-    transform: translateY(6px) scale(0.94);
+    transform: translateY(4px) scale(0.96);
     opacity: 0;
   }
   100% {
@@ -144,22 +131,61 @@
   }
 }
 
-@keyframes badge-pop {
+@keyframes scan-sweep {
   0% {
-    transform: scale(0.9);
+    transform: translateX(-100%);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(300%);
+    opacity: 0;
+  }
+}
+
+@keyframes drawer-in {
+  0% {
+    transform: translateX(16px);
     opacity: 0;
   }
   100% {
-    transform: scale(1);
+    transform: translateX(0);
     opacity: 1;
+  }
+}
+
+@keyframes fade-in {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes fade-out {
+  0% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-4px);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .cell-flash,
-  .scan-sweep,
+  .cell-confirm,
   .score-pop,
-  .badge-pop {
+  .drawer-enter,
+  .fade-in,
+  .fade-out {
     animation: none;
   }
   * {
@@ -171,14 +197,14 @@
 /* Scrollbars stay quiet and thin inside dense panes. */
 .thin-scroll {
   scrollbar-width: thin;
-  scrollbar-color: #cbd5e1 transparent;
+  scrollbar-color: #d6d3d1 transparent;
 }
 .thin-scroll::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 .thin-scroll::-webkit-scrollbar-thumb {
-  background-color: #cbd5e1;
+  background-color: #d6d3d1;
   border-radius: 9999px;
 }
 .thin-scroll::-webkit-scrollbar-track {

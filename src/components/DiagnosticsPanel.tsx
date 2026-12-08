@@ -1,5 +1,7 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowRight,
+  Check,
   ChevronDown,
   Code2,
   Eraser,
@@ -13,7 +15,9 @@ import {
   Wrench,
 } from 'lucide-react';
 import { sortDiagnostics } from '../core/diagnostics';
-import { humanizeDiagnostic } from '../core/humanize';
+import { inlineDiffOf } from '../core/fixPreview';
+import { formatPassSummary, humanizeDiagnostic } from '../core/humanize';
+import { CircularProgress } from './CircularProgress';
 import {
   applyCheckboxChoice,
   checkIdCard,
@@ -50,6 +54,13 @@ interface DiagnosticsPanelProps {
   onBlindTermsChange?: (terms: string[]) => void;
   /** 写回进行中。 */
   editing?: boolean;
+  /**
+   * 悬停预演：鼠标移入某条可自动修复的报错卡（或其中的「修复」按钮）时，
+   * 左侧对应单元格以淡色预览态显示修复后的文本；移开恢复原文。
+   */
+  onPreviewChange?: (diagnostics: Diagnostic[] | null) => void;
+  /** 一键修复完成信号：已修好的报错卡片平滑淡出收起。 */
+  fadeNonce?: number;
 }
 
 /** 可以直接在卡片里原地补填的错误码。 */
@@ -215,7 +226,7 @@ function DiagnosticActions({
         </div>
 
         {idOpen && idLocation && (
-          <div className="rounded-xl border border-line bg-canvas p-2.5">
+          <div className="rounded-md border border-line bg-canvas p-2.5">
             <label htmlFor={`id-${diagnostic.id}`} className="block text-2xs text-muted">
               身份证号（18 位，改完立即重新校验）
             </label>
@@ -364,7 +375,7 @@ function DiagnosticActions({
     const paragraphIndex = diagnostic.fix.op.paragraphIndex;
     if (!onApplyOperations) return null;
     return (
-      <div className="mt-2 rounded-xl border border-line bg-canvas p-2.5">
+      <div className="mt-2 rounded-md border border-line bg-canvas p-2.5">
         <label htmlFor={`outer-${diagnostic.id}`} className="block text-2xs text-muted">
           表外抬头整段内容（补全后直接写回该段落）
         </label>
@@ -479,7 +490,7 @@ function DiagnosticActions({
   }
 
   return (
-    <div className="mt-2 rounded-xl border border-line bg-canvas p-2.5">
+    <div className="mt-2 rounded-md border border-line bg-canvas p-2.5">
       <label htmlFor={`fill-${diagnostic.id}`} className="block text-2xs text-muted">
         {label}（直接写回表格，无需下载再改）
       </label>
@@ -561,15 +572,61 @@ export function DiagnosticsPanel({
   blindTerms,
   onBlindTermsChange,
   editing = false,
+  onPreviewChange,
+  fadeNonce = 0,
 }: DiagnosticsPanelProps) {
   const [filter, setFilter] = useState<Filter>('all');
   const [openTech, setOpenTech] = useState<string[]>([]);
+  /** 「已通过 N 项」默认折叠成单行，避免已通过项刷屏。 */
+  const [passOpen, setPassOpen] = useState(false);
+  /** 一键修复后正在淡出的「已修好」卡片。 */
+  const [ghosts, setGhosts] = useState<Diagnostic[]>([]);
+  const cardRefs = useRef(new Map<string, HTMLLIElement>());
+  const prevIssuesRef = useRef<Diagnostic[]>([]);
+  const fadeNonceRef = useRef(fadeNonce);
 
   const sorted = useMemo(() => sortDiagnostics(result.diagnostics), [result.diagnostics]);
-  const visible = useMemo(
-    () => (filter === 'all' ? sorted : sorted.filter((item) => item.severity === filter)),
-    [sorted, filter],
+  /** 问题项（必须改 / 建议改）——已通过项单独折叠，不再混排。 */
+  const issues = useMemo(
+    () => sorted.filter((item) => item.severity !== 'pass'),
+    [sorted],
   );
+  const passed = useMemo(() => sorted.filter((item) => item.severity === 'pass'), [sorted]);
+  const visible = useMemo(() => {
+    if (filter === 'all') return issues;
+    // 「已通过」走下方折叠汇总条，不在上方重复渲染一遍。
+    if (filter === 'pass') return [];
+    return sorted.filter((item) => item.severity === filter);
+  }, [sorted, issues, filter]);
+  /** 切到「已通过」筛选时直接展开，切回其他筛选时保持用户的手动选择。 */
+  const passExpanded = filter === 'pass' || passOpen;
+
+  // 一键修复完成后：把「刚消失的报错卡」以淡出动画收场，随后汇入底部已通过折叠条。
+  useEffect(() => {
+    const previous = prevIssuesRef.current;
+    const currentIds = new Set(issues.map((item) => item.id));
+    const disappeared = previous.filter(
+      (item) => item.severity !== 'pass' && !currentIds.has(item.id),
+    );
+    prevIssuesRef.current = issues;
+    if (fadeNonce === fadeNonceRef.current || disappeared.length === 0) return;
+    fadeNonceRef.current = fadeNonce;
+    setGhosts(disappeared);
+    const timer = window.setTimeout(() => setGhosts([]), 220);
+    return () => window.clearTimeout(timer);
+  }, [issues, fadeNonce]);
+
+  // 反向联动：点击左侧标红 / 标黄单元格后，右侧对应诊断卡片平滑滚动入视口。
+  useEffect(() => {
+    if (!activeId) return;
+    const node = cardRefs.current.get(activeId);
+    node?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [activeId]);
+
+  const previewDiagnostics = (diagnostic: Diagnostic): void => {
+    if (!onPreviewChange || !diagnostic.autoFixable) return;
+    onPreviewChange([diagnostic]);
+  };
 
   const toggleTech = (id: string): void => {
     setOpenTech((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
@@ -578,18 +635,25 @@ export function DiagnosticsPanel({
   return (
     <div className="flex h-full flex-col">
       <div className="border-b border-line px-4 py-3">
-        <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
-          <div>
-            <span className="text-2xs uppercase tracking-wide text-muted">合规评分</span>
-            <div className="flex items-baseline gap-1.5">
-              <span
-                className={`tabular text-3xl font-semibold leading-none ${
-                  result.passed ? 'text-pass' : 'text-ink'
-                }`}
-              >
-                {result.score}
-              </span>
-              <span className="font-mono text-2xs text-muted">/ {pack.scoring.base}</span>
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <div className="flex items-center gap-3">
+            <CircularProgress
+              value={result.score}
+              max={pack.scoring.base}
+              size={56}
+              strokeWidth={3}
+              tone={result.passed ? 'pass' : 'accent'}
+              label={String(Math.round(result.score))}
+              caption={`/ ${pack.scoring.base}`}
+              ariaLabel={`合规总分 ${Math.round(result.score)} / ${pack.scoring.base}`}
+            />
+            <div>
+              <span className="text-2xs uppercase tracking-wide text-subtle">合规评分</span>
+              <p className="mt-1 text-2xs text-muted">
+                {result.passed
+                  ? '没有必须改的问题，可以直接交。'
+                  : `还有 ${result.errorCount} 处必须改，改完就能交。`}
+              </p>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -598,11 +662,6 @@ export function DiagnosticsPanel({
             <SeverityChip severity="pass" count={result.passCount} />
           </div>
         </div>
-        <p className="mt-2 text-2xs text-muted">
-          {result.passed
-            ? '没有必须改的问题，可以直接交。'
-            : `还有 ${result.errorCount} 处必须改，改完就能交。`}
-        </p>
       </div>
 
       {/* 盲审专检：敏感词输入框常驻，泄露点出现在下方卡片里 */}
@@ -669,9 +728,24 @@ export function DiagnosticsPanel({
       </div>
 
       <ul className="thin-scroll flex-1 divide-y divide-line overflow-y-auto">
-        {visible.length === 0 && (
+        {visible.length === 0 && filter !== 'pass' && ghosts.length === 0 && (
           <li className="px-4 py-8 text-center text-sm text-muted">这一类下面没有问题</li>
         )}
+
+        {/* 一键修复后：已修好的报错卡平滑淡出收起（约 200ms） */}
+        {ghosts.map((ghost) => (
+          <li key={`ghost-${ghost.id}`} className="fade-out">
+            <div className="flex items-start gap-2 border-l-2 border-pass px-4 py-3">
+              <Check className="mt-0.5 h-4 w-4 shrink-0 text-pass" strokeWidth={2} aria-hidden />
+              <span className="min-w-0">
+                <span className="block text-sm font-semibold text-ink">
+                  {humanizeDiagnostic(ghost, pack).headline}
+                </span>
+                <span className="mt-0.5 block text-2xs text-pass">已修复</span>
+              </span>
+            </div>
+          </li>
+        ))}
         {visible.map((diagnostic) => {
           const active = diagnostic.id === activeId;
           const number = numbers.get(diagnostic.id);
@@ -683,12 +757,14 @@ export function DiagnosticsPanel({
                 <button
                   type="button"
                   onClick={() => onSelect(diagnostic)}
-                  className={`flex w-full items-center gap-2 px-4 py-2.5 text-left transition-colors duration-150 hover:bg-canvas ${
+                  className={`flex w-full items-center gap-2 px-4 py-2 text-left transition-colors duration-150 hover:bg-canvas ${
                     active ? 'bg-canvas' : ''
                   }`}
                 >
-                  <SeverityChip severity="pass" />
-                  <span className="truncate text-xs font-medium text-ink">{human.headline}</span>
+                  <Check className="h-3.5 w-3.5 shrink-0 text-pass" strokeWidth={2} aria-hidden />
+                  <span className="truncate text-xs font-medium text-ink">
+                    {formatPassSummary(diagnostic, pack)}
+                  </span>
                   <span className="ml-auto shrink-0 text-2xs text-muted">{human.location}</span>
                 </button>
               </li>
@@ -697,9 +773,18 @@ export function DiagnosticsPanel({
 
           const isError = diagnostic.severity === 'error';
           const expanded = openTech.includes(diagnostic.id);
+          const diff = inlineDiffOf(diagnostic);
 
           return (
-            <li key={`${diagnostic.id}-${diagnostic.originalValue}`}>
+            <li
+              key={`${diagnostic.id}-${diagnostic.originalValue}`}
+              ref={(node) => {
+                if (node) cardRefs.current.set(diagnostic.id, node);
+                else cardRefs.current.delete(diagnostic.id);
+              }}
+              onMouseEnter={() => previewDiagnostics(diagnostic)}
+              onMouseLeave={() => onPreviewChange?.(null)}
+            >
               <div
                 className={`w-full border-l-2 px-4 py-3 transition-colors duration-150 ${
                   active
@@ -734,7 +819,20 @@ export function DiagnosticsPanel({
 
                   <p className="mt-2 text-xs leading-relaxed text-muted">{human.explanation}</p>
 
-                  <p className="mt-2 flex items-start gap-1.5 rounded-xl bg-canvas px-2.5 py-2 text-xs leading-relaxed text-ink">
+                  {/* 行内 Diff：改前（删除线）→ 改后（藏青 / 墨绿强调） */}
+                  {diff && (
+                    <p className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1 rounded border border-line bg-canvas px-2.5 py-2 text-xs">
+                      {diff.before && (
+                        <span className="break-all text-muted line-through decoration-error/70">
+                          {diff.before}
+                        </span>
+                      )}
+                      <ArrowRight className="h-3 w-3 shrink-0 text-subtle" strokeWidth={1.75} aria-hidden />
+                      <span className="break-all font-medium text-accent">{diff.after}</span>
+                    </p>
+                  )}
+
+                  <p className="mt-2 flex items-start gap-1.5 rounded-md bg-canvas px-2.5 py-2 text-xs leading-relaxed text-ink">
                     <Wrench
                       className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent"
                       strokeWidth={1.75}
@@ -786,7 +884,7 @@ export function DiagnosticsPanel({
                 </div>
 
                 {expanded && (
-                  <dl className="mt-2 grid grid-cols-[64px_1fr] gap-x-2 gap-y-1 rounded-xl border border-line bg-canvas px-2.5 py-2 text-2xs">
+                  <dl className="mt-2 grid grid-cols-[64px_1fr] gap-x-2 gap-y-1 rounded-md border border-line bg-canvas px-2.5 py-2 text-2xs">
                     <dt className="text-muted">错误码</dt>
                     <dd className="break-all font-mono text-ink">{diagnostic.code}</dd>
                     <dt className="text-muted">原始坐标</dt>
@@ -807,6 +905,59 @@ export function DiagnosticsPanel({
             </li>
           );
         })}
+
+        {/* ---------------- 已通过项：默认折叠成单行汇总条 ---------------- */}
+        {passed.length > 0 && filter !== 'error' && filter !== 'warning' && (
+          <li className="border-t border-line">
+            <button
+              type="button"
+              onClick={() => setPassOpen((open) => !open)}
+              aria-expanded={passExpanded}
+              aria-controls="passed-summary-body"
+              className="flex w-full items-center gap-2 px-4 py-3 text-left transition-colors duration-150 hover:bg-canvas"
+            >
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-pass" aria-hidden />
+              <span className="text-xs font-medium text-ink">
+                已通过 <span className="tabular-nums">{passed.length}</span> 项规范核验
+              </span>
+              <ChevronDown
+                className={`ml-auto h-3.5 w-3.5 shrink-0 text-muted transition-transform duration-150 ${
+                  passExpanded ? '' : '-rotate-90'
+                }`}
+                strokeWidth={1.75}
+                aria-hidden
+              />
+            </button>
+
+            {passExpanded && (
+              <ul id="passed-summary-body" className="divide-y divide-line border-t border-line">
+                {passed.map((diagnostic) => (
+                  <li key={diagnostic.id}>
+                    <button
+                      type="button"
+                      onClick={() => onSelect(diagnostic)}
+                      className={`flex w-full items-center gap-2 px-4 py-2 text-left transition-colors duration-150 hover:bg-canvas ${
+                        diagnostic.id === activeId ? 'bg-canvas' : ''
+                      }`}
+                    >
+                      <Check
+                        className="h-3.5 w-3.5 shrink-0 text-pass"
+                        strokeWidth={2}
+                        aria-hidden
+                      />
+                      <span className="truncate text-xs text-ink">
+                        {formatPassSummary(diagnostic, pack)}
+                      </span>
+                      <span className="ml-auto shrink-0 text-2xs text-muted">
+                        {humanizeDiagnostic(diagnostic, pack).location}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </li>
+        )}
       </ul>
     </div>
   );

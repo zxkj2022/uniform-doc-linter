@@ -182,7 +182,7 @@ export function TemplateHubModal({
 
         <div className="thin-scroll min-h-0 flex-1 overflow-y-auto px-4 py-4">
           {/* 场景头 + 下载 */}
-          <section aria-label="标准空表" className="rounded-2xl border border-line bg-canvas p-4">
+          <section aria-label="标准空表" className="rounded-lg border border-line bg-canvas p-4">
             <p className="text-2xs uppercase tracking-wide text-muted">标准干净空表</p>
             <h3 className="mt-1 text-base font-semibold text-ink">{meta.scenario}</h3>
             <p className="mt-1.5 text-xs leading-relaxed text-muted">{guide.headline}</p>
@@ -236,7 +236,7 @@ export function TemplateHubModal({
               {guide.pitfalls.map((pitfall, index) => (
                 <li
                   key={pitfall.title}
-                  className="rounded-2xl border border-line bg-surface px-3.5 py-3"
+                  className="rounded-lg border border-line bg-surface px-3.5 py-3"
                 >
                   <div className="flex items-start gap-2">
                     <span className="tabular mt-0.5 inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full bg-warning px-1 font-mono text-2xs font-medium text-white">
@@ -265,7 +265,7 @@ export function TemplateHubModal({
               {guide.skeletons.map((skeleton) => (
                 <article
                   key={skeleton.id}
-                  className="flex flex-col rounded-2xl border border-line bg-surface p-3.5"
+                  className="flex flex-col rounded-lg border border-line bg-surface p-3.5"
                 >
                   <div className="flex flex-wrap items-center gap-2">
                     <h4 className="text-sm font-semibold text-ink">{skeleton.name}</h4>
@@ -281,7 +281,7 @@ export function TemplateHubModal({
                     {skeleton.paragraphs.map((paragraph, index) => (
                       <li
                         key={paragraph.heading}
-                        className="rounded-xl border border-line bg-canvas px-2.5 py-2"
+                        className="rounded-md border border-line bg-canvas px-2.5 py-2"
                       >
                         <p className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-ink">
                           <ListChecks

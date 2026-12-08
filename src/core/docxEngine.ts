@@ -56,6 +56,7 @@ export const DOCX_MIME =
 
 export const DOCUMENT_PART = 'word/document.xml';
 export const DOCUMENT_RELS_PART = 'word/_rels/document.xml.rels';
+export const STYLES_PART = 'word/styles.xml';
 
 /* ------------------------------------------------------------------ */
 /* Magic-byte format guard                                             */
@@ -704,11 +705,8 @@ const DEFAULT_CELL_MARGIN = { left: 108, right: 108, top: 0, bottom: 0 } as cons
 /** `w:type="pct"` 的数值单位是「百分之一的五十倍」（5000 = 100%）。 */
 const PCT_FULL = 5000;
 
-export function readPageGeometry(document: Document): PageGeometry {
-  const root = document.documentElement;
-  const body = root ? descendantElements(root, 'body')[0] : undefined;
-  const sections = body ? descendantElements(body, 'sectPr') : [];
-  const sectPr = sections[sections.length - 1] ?? null;
+/** Geometry resolved from a single `<w:sectPr>` element. */
+function geometryOfSectPr(sectPr: Element | null): PageGeometry {
   const pgSz = sectPr ? firstElement(sectPr, 'pgSz') : null;
   const pgMar = sectPr ? firstElement(sectPr, 'pgMar') : null;
 
@@ -737,6 +735,63 @@ export function readPageGeometry(document: Document): PageGeometry {
     usableWidthTwips: Math.max(1440, widthTwips - marginLeft - marginRight),
     usableHeightTwips: Math.max(1440, heightTwips - marginTop - marginBottom),
   };
+}
+
+export function readPageGeometry(document: Document): PageGeometry {
+  const root = document.documentElement;
+  const body = root ? descendantElements(root, 'body')[0] : undefined;
+  const sections = body ? descendantElements(body, 'sectPr') : [];
+  const sectPr = sections[sections.length - 1] ?? null;
+  return geometryOfSectPr(sectPr);
+}
+
+/**
+ * 按文档流顺序扫描**全部**分节符（段落级 `<w:pPr><w:sectPr>` + 末尾
+ * `<w:body><w:sectPr>`），把每张表格归属到它真实所在的节。
+ *
+ * OOXML 语义：段落级分节符结束的是「它之前的那一节」，因此扫描时把表格
+ * 暂存起来，遇到分节符就整批结算；文档末尾的 `<w:body><w:sectPr>` 结算最后一批。
+ */
+export function readTableSectionGeometries(body: Element): Map<Element, PageGeometry> {
+  const out = new Map<Element, PageGeometry>();
+  let pending: Element[] = [];
+
+  const flush = (sectPr: Element | null): void => {
+    if (pending.length === 0) return;
+    const geometry = geometryOfSectPr(sectPr);
+    for (const tbl of pending) out.set(tbl, geometry);
+    pending = [];
+  };
+
+  const visit = (children: Element[]): void => {
+    for (const child of children) {
+      const name = localNameOf(child);
+      if (name === 'tbl') {
+        pending.push(child);
+        continue;
+      }
+      if (name === 'p') {
+        const pPr = firstElement(child, 'pPr');
+        const sectPr = pPr ? firstElement(pPr, 'sectPr') : null;
+        if (sectPr) flush(sectPr);
+        continue;
+      }
+      if (name === 'sdt') {
+        const content = firstElement(child, 'sdtContent');
+        if (content) visit(childElements(content));
+        continue;
+      }
+      if (name === 'sectPr') {
+        // `<w:body><w:sectPr>` —— 文档最后一节。
+        flush(child);
+      }
+    }
+  };
+
+  visit(childElements(body));
+  // 没有结尾分节符时，用 Word 的 A4 默认值兜底。
+  flush(null);
+  return out;
 }
 
 /* ------------------------------------------------------------------ */
@@ -811,16 +866,58 @@ function marginOf(mar: Element | null, side: string): number | null {
 
 /**
  * 单元格真实边距，按 OOXML 继承顺序读取：
- * `<w:tcPr><w:tcMar>` → `<w:tblPr><w:tblCellMar>` → 兜底（左右各 108 twips）。
+ * `<w:tcPr><w:tcMar>` → `<w:tblPr><w:tblCellMar>` →
+ * `word/styles.xml` 中对应 `tblStyle` 定义的 `tblCellMar` → 兜底（左右各 108 twips）。
  */
-export function cellMarginsOf(tc: Element, tbl: Element): CellMargins {
+export function cellMarginsOf(
+  tc: Element,
+  tbl: Element,
+  styleCellMar: Element | null = null,
+): CellMargins {
   const tcPr = cellProperties(tc);
   const tcMar = tcPr ? firstElement(tcPr, 'tcMar') : null;
   const tblPr = firstElement(tbl, 'tblPr');
   const tblCellMar = tblPr ? firstElement(tblPr, 'tblCellMar') : null;
   const pick = (side: keyof CellMargins): number =>
-    marginOf(tcMar, side) ?? marginOf(tblCellMar, side) ?? DEFAULT_CELL_MARGIN[side];
+    marginOf(tcMar, side) ??
+    marginOf(tblCellMar, side) ??
+    marginOf(styleCellMar, side) ??
+    DEFAULT_CELL_MARGIN[side];
   return { left: pick('left'), right: pick('right'), top: pick('top'), bottom: pick('bottom') };
+}
+
+/**
+ * 读取 `word/styles.xml` 中每条表格样式定义的 `tblCellMar`。
+ *
+ * 返回 `styleId → <w:tblCellMar>`，供表格默认边距继承链的第三级使用。
+ */
+export function readTableStyleCellMargins(stylesXml: string | null): Map<string, Element> {
+  const out = new Map<string, Element>();
+  if (!stylesXml) return out;
+  let doc: Document;
+  try {
+    doc = parseXml(stylesXml);
+  } catch {
+    return out;
+  }
+  const root = doc.documentElement;
+  if (!root) return out;
+  for (const style of descendantElements(root, 'style')) {
+    if (wAttr(style, 'type') !== 'table') continue;
+    const styleId = wAttr(style, 'styleId');
+    if (!styleId) continue;
+    const tblPr = firstElement(style, 'tblPr');
+    const tblCellMar = tblPr ? firstElement(tblPr, 'tblCellMar') : null;
+    if (tblCellMar) out.set(styleId, tblCellMar);
+  }
+  return out;
+}
+
+/** 表格引用的样式 ID（`<w:tblPr><w:tblStyle w:val="…">`）。 */
+function tableStyleId(tbl: Element): string | null {
+  const tblPr = firstElement(tbl, 'tblPr');
+  const tblStyle = tblPr ? firstElement(tblPr, 'tblStyle') : null;
+  return tblStyle ? wAttr(tblStyle, 'val') : null;
 }
 
 /** Minimum height a cell needs so that none of its text is clipped. */
@@ -885,6 +982,7 @@ function findRowHeightRisks(
   colWidths: number[],
   tableWidth: number,
   row: number,
+  styleCellMar: Element | null,
 ): RowHeightRisk[] {
   const trPr = firstElement(tr, 'trPr');
   const trHeight = trPr ? firstElement(trPr, 'trHeight') : null;
@@ -897,7 +995,11 @@ function findRowHeightRisks(
   for (const cell of rowCells) {
     if (cell.continuation) continue;
     const width = cellWidthTwips(cell.tc, colWidths, cell.col - 1, cell.colSpan, tableWidth);
-    const required = cellRequiredTwips(cell.tc, width, cellMarginsOf(cell.tc, tbl));
+    const required = cellRequiredTwips(
+      cell.tc,
+      width,
+      cellMarginsOf(cell.tc, tbl, styleCellMar),
+    );
     if (!worst || required > worst.requiredTwips) {
       worst = {
         row,
@@ -918,6 +1020,7 @@ function buildTable(
   index: number,
   cellIndex: Map<Element, CellModel>,
   page: PageGeometry,
+  styleCellMar: Element | null = null,
 ): TableModel {
   const tblGrid = firstElement(tbl, 'tblGrid');
   const gridCols = tblGrid ? childElements(tblGrid, 'gridCol') : [];
@@ -974,7 +1077,15 @@ function buildTable(
     const gridAfter = childInt(trPr, 'gridAfter');
     columnCount = Math.max(columnCount, col + gridAfter, rowMatrix.length);
     rowHeightRisks.push(
-      ...findRowHeightRisks(tr, tbl, rowCells, colWidths, tableWidth, rowOffset + 1),
+      ...findRowHeightRisks(
+        tr,
+        tbl,
+        rowCells,
+        colWidths,
+        tableWidth,
+        rowOffset + 1,
+        styleCellMar,
+      ),
     );
     rows.push(rowCells);
     matrix.push(rowMatrix);
@@ -986,7 +1097,7 @@ function buildTable(
     }
   }
 
-  return { index, rows, matrix, columnCount, colWidths, rowHeightRisks, tbl };
+  return { index, rows, matrix, columnCount, colWidths, rowHeightRisks, pageGeometry: page, tbl };
 }
 
 /* ------------------------------------------------------------------ */
@@ -1061,9 +1172,18 @@ export async function parseDocx(
 
   const cellIndex = new Map<Element, CellModel>();
   const page = readPageGeometry(document);
-  const tables = descendantElements(body, 'tbl').map((tbl, i) =>
-    buildTable(tbl, i + 1, cellIndex, page),
+  // 分节横向页边界：每张表格归属到它真实所在的 Section 的页宽 / 页边距 / 方向。
+  const tableGeometry = readTableSectionGeometries(body);
+  // 表格默认边距继承链第三级：styles.xml 中对应 tblStyle 定义的 tblCellMar。
+  const stylesPart = zip.file(STYLES_PART);
+  const styleCellMargins = readTableStyleCellMargins(
+    stylesPart ? await stylesPart.async('string') : null,
   );
+  const tables = descendantElements(body, 'tbl').map((tbl, i) => {
+    const styleId = tableStyleId(tbl);
+    const styleCellMar = styleId ? (styleCellMargins.get(styleId) ?? null) : null;
+    return buildTable(tbl, i + 1, cellIndex, tableGeometry.get(tbl) ?? page, styleCellMar);
+  });
   const tableIndexByEl = new Map<Element, number>();
   tables.forEach((table) => tableIndexByEl.set(table.tbl, table.index));
 

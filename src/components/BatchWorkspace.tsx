@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   Check,
@@ -24,6 +24,7 @@ import {
   type RawFile,
 } from '../core/batch';
 import { SENSITIVE_ID_LABEL } from '../core/crossFileAudit';
+import { detectBatchMajorityPreset, type BatchMajorityResult } from '../core/autoDetectPreset';
 import { DEMO_SAMPLES } from '../core/demoGenerator';
 import {
   maskFileName,
@@ -40,9 +41,12 @@ import {
 } from '../core/rosterDiff';
 import { useBatch } from '../hooks/useBatch';
 import { usePrivacyMask } from '../hooks/usePrivacyMask';
-import type { RulePack, SourceFile } from '../types';
+import type { ParsedDocx, RulePack, SourceFile } from '../types';
 import { RosterExportPanel } from './RosterExportPanel';
 import { Button, Segmented, SeverityChip } from './ui';
+import { CircularProgress } from './CircularProgress';
+import { PrivacyMaskToggle } from './PrivacyMaskToggle';
+import { useToast } from './Toast';
 
 interface BatchWorkspaceProps {
   files: RawFile[];
@@ -52,6 +56,8 @@ interface BatchWorkspaceProps {
   /** 进入「逐份键盘快审流」：带上整份名单与当前序号。 */
   onStartReview?: (members: ReviewMember[], index: number) => void;
   onReset: () => void;
+  /** 流 4：按本批文件的众数命中场景统一锁定尺子。 */
+  onAutoDetect?: (result: BatchMajorityResult) => void;
 }
 
 /** 连审流成员：文件 + 是否一次通过（用于「仅看未通过」过滤）。 */
@@ -88,9 +94,22 @@ export function BatchWorkspace({
   onInspect,
   onStartReview,
   onReset,
+  onAutoDetect,
 }: BatchWorkspaceProps) {
   const { items, busy } = useBatch(files, pack);
   const { masked } = usePrivacyMask();
+  const detectedRef = useRef<BatchItem[] | null>(null);
+
+  /** 流 4：整批文件解析完成后做一次众数场景识别，统一锁定本批尺子。 */
+  useEffect(() => {
+    if (!onAutoDetect || items.length === 0) return;
+    if (detectedRef.current === items) return;
+    detectedRef.current = items;
+    const docs = items
+      .map((item) => item.parsed)
+      .filter((doc): doc is ParsedDocx => doc !== null);
+    onAutoDetect(detectBatchMajorityPreset(docs));
+  }, [items, onAutoDetect]);
   const [filter, setFilter] = useState<Filter>('all');
   const [status, setStatus] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
@@ -99,6 +118,7 @@ export function BatchWorkspace({
   const [rosterText, setRosterText] = useState('');
   const [rosterStatus, setRosterStatus] = useState<string | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
+  const { toast } = useToast();
 
   const stats = useMemo(() => computeStats(items), [items]);
 
@@ -159,6 +179,13 @@ export function BatchWorkspace({
     () => buildRosterDiff(displayItems, displayRoster),
     [displayItems, displayRoster],
   );
+  /** 花名册已提交率（折叠条右侧 32px 微圆环）。 */
+  const rosterSubmittedRate = useMemo(() => {
+    const total = displayRosterDiff.rosterSize;
+    if (total === 0) return 0;
+    const submitted = total - displayRosterDiff.missing.length;
+    return Math.round((submitted / total) * 100);
+  }, [displayRosterDiff]);
   const reminder = useMemo(
     () =>
       buildMissingReminder(rosterDiff.missing, {
@@ -192,11 +219,13 @@ export function BatchWorkspace({
         ? `已复制退回修改清单 · ${stats.rejected} 人 · ${rejectMessage.length} 字`
         : '复制失败，请检查浏览器剪贴板权限',
     );
+    toast(ok ? `已复制群清单 · ${stats.rejected} 人待改` : '复制失败，请检查剪贴板权限', ok ? 'success' : 'warning');
   };
 
   const handleCopyReminder = async (): Promise<void> => {
     const ok = await copyText(reminder);
     setRosterStatus(ok ? `已复制催交文案 · ${rosterDiff.missing.length} 人` : '复制失败，请手动选中复制');
+    toast(ok ? `已复制催交文案 · ${rosterDiff.missing.length} 人缺交` : '复制失败，请手动选中复制', ok ? 'success' : 'warning');
   };
 
   /**
@@ -244,8 +273,10 @@ export function BatchWorkspace({
               .join('、')}）`
           : '';
       setStatus(`已修复 ${fixedItems.length} 份并导出 ${zipName}${pdfNote}${skipNote}`);
+      toast(`已导出全班规范版 ZIP · ${fixedItems.length} 份`, 'success');
     } catch (error) {
       setStatus(error instanceof Error ? error.message : '批量修复失败');
+      toast('批量修复失败', 'warning');
     } finally {
       setWorking(false);
     }
@@ -270,49 +301,70 @@ export function BatchWorkspace({
   };
 
   return (
-    <div className="thin-scroll mx-auto flex h-full min-h-0 w-full max-w-[1440px] flex-col overflow-y-auto px-4 py-4 sm:px-6">
-      <header className="mb-3 flex flex-wrap items-center gap-3">
-        <span className="h-1.5 w-10 rounded-full bg-[#4F46E5]" aria-hidden />
+    <div className="mx-auto w-full max-w-[1440px] px-4 py-4 sm:px-6">
+      <header className="mb-3 flex shrink-0 flex-wrap items-center gap-3">
+        <span className="h-1.5 w-10 rounded-full bg-accent" aria-hidden />
         <h1 className="text-lg font-semibold tracking-tight text-ink sm:text-xl">班委批审</h1>
         <span className="text-2xs text-muted">
           拖进全班材料，秒揪假 .docx 与错学号，一键复制群催改清单
         </span>
       </header>
 
-      <section aria-label="全班质检大盘" className="card-surface overflow-hidden">
-        <div className="grid grid-cols-2 gap-4 px-4 py-3 sm:grid-cols-4 lg:grid-cols-5">
+      <section aria-label="全班质检大盘" className="card-surface shrink-0 overflow-hidden">
+        <div className="grid grid-cols-2 gap-4 px-4 py-4 sm:grid-cols-4 lg:grid-cols-5">
           <div>
-            <span className="text-2xs uppercase tracking-wide text-muted">总份数</span>
+            <span className="text-2xs uppercase tracking-wide text-subtle">总份数</span>
             <p className="tabular text-2xl font-semibold leading-tight text-ink">{stats.total}</p>
           </div>
           <div>
-            <span className="text-2xs uppercase tracking-wide text-muted">一次通过</span>
+            <span className="text-2xs uppercase tracking-wide text-subtle">一次通过</span>
             <p className="tabular text-2xl font-semibold leading-tight text-pass">{stats.passed}</p>
           </div>
           <div>
-            <span className="text-2xs uppercase tracking-wide text-muted">需退回修改</span>
+            <span className="text-2xs uppercase tracking-wide text-subtle">需退回修改</span>
             <p className="tabular text-2xl font-semibold leading-tight text-error">
               {stats.rejected}
             </p>
           </div>
-          <div>
-            <span className="text-2xs uppercase tracking-wide text-muted">整体合规率</span>
-            <p className="tabular text-2xl font-semibold leading-tight text-ink">
-              {stats.complianceRate}%
-            </p>
+          <div className="flex items-center gap-3">
+            <CircularProgress
+              value={stats.complianceRate}
+              size={52}
+              strokeWidth={3}
+              tone={stats.complianceRate >= 100 ? 'pass' : 'accent'}
+              ariaLabel={`全班合规通过率 ${stats.complianceRate}%`}
+            />
+            <div>
+              <span className="text-2xs uppercase tracking-wide text-subtle">合规通过率</span>
+              <p className="mt-0.5 text-2xs text-subtle">全班合格占比</p>
+            </div>
           </div>
           <div className="col-span-2 sm:col-span-4 lg:col-span-1">
-            <span className="text-2xs uppercase tracking-wide text-muted">高频错误 Top 3</span>
+            <span className="text-2xs uppercase tracking-wide text-subtle">高频错误 Top 3</span>
             {stats.topErrors.length === 0 ? (
               <p className="mt-1 text-2xs text-muted">暂无错误</p>
             ) : (
-              <ol className="mt-1 space-y-0.5">
-                {stats.topErrors.map((entry) => (
-                  <li key={entry.code} className="flex items-center gap-2 text-2xs">
-                    <span className="truncate text-ink">{entry.title}</span>
-                    <span className="tabular ml-auto font-mono text-muted">×{entry.count}</span>
-                  </li>
-                ))}
+              <ol className="mt-2 space-y-2">
+                {stats.topErrors.map((entry) => {
+                  const max = stats.topErrors[0]?.count ?? 1;
+                  const width = Math.max(6, Math.round((entry.count / max) * 100));
+                  return (
+                    <li key={entry.code} className="text-2xs">
+                      <div className="flex items-baseline gap-2">
+                        <span className="min-w-0 truncate text-ink">{entry.title}</span>
+                        <span className="tabular ml-auto shrink-0 font-mono text-muted">
+                          {entry.count}
+                        </span>
+                      </div>
+                      <div className="mt-1 h-1.5 w-full rounded-full bg-line">
+                        <div
+                          className="h-1.5 rounded-full bg-accent"
+                          style={{ width: `${width}%` }}
+                        />
+                      </div>
+                    </li>
+                  );
+                })}
               </ol>
             )}
           </div>
@@ -348,13 +400,14 @@ export function BatchWorkspace({
           >
             一键汇总成花名册 (.xlsx / .csv)
           </Button>
+          <PrivacyMaskToggle className="ml-auto" />
           {status && <span className="font-mono text-2xs text-muted">{status}</span>}
         </div>
       </section>
 
       {/* ---------------- 跨文件风控警示区 ---------------- */}
       {(displayCrossAudit.collisions.length > 0 || displayCrossAudit.plagiarism.length > 0) && (
-        <section aria-label="跨文件风险警示" className="card-surface mt-4 overflow-hidden">
+        <section aria-label="跨文件风险警示" className="card-surface mt-4 shrink-0 overflow-hidden">
           <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2">
             <ShieldAlert className="h-4 w-4 text-error" strokeWidth={1.5} aria-hidden />
             <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
@@ -366,7 +419,7 @@ export function BatchWorkspace({
             {displayCrossAudit.collisions.map((collision) => (
               <div
                 key={`${collision.kind}-${collision.value}`}
-                className="rounded-2xl border border-error/30 bg-error/5 px-3 py-2 text-2xs"
+                className="rounded-lg border border-line border-l-2 border-l-error bg-surface px-3 py-2 text-2xs"
               >
                 <p className="font-medium text-error">
                   撞号预警 · {SENSITIVE_ID_LABEL[collision.kind]}完全相同（{collision.value}）
@@ -383,22 +436,28 @@ export function BatchWorkspace({
             {displayCrossAudit.plagiarism.map((pair) => (
               <div
                 key={`${pair.a.id}-${pair.b.id}`}
-                className="rounded-2xl border border-warning/30 bg-warning/5 px-3 py-2 text-2xs"
+                className="rounded-lg border border-line border-l-2 border-l-warning bg-surface px-3 py-2 text-2xs"
               >
                 <p className="font-medium text-warning">
-                  雷同预警 · 申请理由相似度 {Math.round(pair.similarity * 100)}%
+                  雷同预警 · 去噪后相似度 {Math.round(pair.similarity * 100)}%
                 </p>
                 <p className="mt-1 break-all font-mono text-muted">
                   {pair.a.name || pair.a.fileName} ↔ {pair.b.name || pair.b.fileName}
                 </p>
+                {pair.matchedSnippet && (
+                  <p className="mt-1 border-l-2 border-line pl-2 leading-relaxed text-muted">
+                    重合片段：{pair.matchedSnippet.slice(0, 60)}
+                    {pair.matchedSnippet.length > 60 ? '…' : ''}
+                  </p>
+                )}
               </div>
             ))}
           </div>
         </section>
       )}
 
-      <section aria-label="花名册对账" className="card-surface mt-4 overflow-hidden">
-        <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2">
+      <section aria-label="花名册对账" className="card-surface mt-4 shrink-0 overflow-hidden">
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
           <button
             type="button"
             onClick={() => setRosterOpen((open) => !open)}
@@ -413,11 +472,18 @@ export function BatchWorkspace({
               strokeWidth={1.5}
               aria-hidden
             />
-            <Users className="h-4 w-4 text-[#4F46E5]" strokeWidth={1.5} aria-hidden />
+            <Users className="h-4 w-4 text-accent" strokeWidth={1.5} aria-hidden />
             <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
               花名册对账（查缺交 / 重交）
             </h2>
           </button>
+          <CircularProgress
+            value={rosterSubmittedRate}
+            size={32}
+            strokeWidth={2.5}
+            tone={rosterSubmittedRate >= 100 ? 'pass' : 'accent'}
+            ariaLabel={`花名册已提交率 ${rosterSubmittedRate}%`}
+          />
           <Button
             size="sm"
             className="ml-auto"
@@ -440,29 +506,29 @@ export function BatchWorkspace({
               onChange={(event) => setRosterText(event.target.value)}
               spellCheck={false}
               placeholder={'2024010101 林清扬\n2024010102 陆知行'}
-              className="thin-scroll mt-2 min-h-[120px] w-full resize-y rounded-2xl border border-line bg-canvas p-3 font-mono text-xs leading-relaxed text-ink placeholder:text-muted focus:border-accent focus:bg-surface"
+              className="thin-scroll mt-2 min-h-[120px] w-full resize-y rounded-lg border border-line bg-canvas p-3 font-mono text-xs leading-relaxed text-ink placeholder:text-muted focus:border-accent focus:bg-surface"
             />
 
             <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="rounded-2xl border border-line bg-canvas px-3 py-2.5">
+              <div className="rounded-lg border border-line bg-canvas px-3 py-2.5">
                 <span className="text-2xs text-muted">已交且通过</span>
                 <p className="tabular mt-0.5 text-xl font-semibold text-pass">
                   {displayRosterDiff.submittedPassed.length}
                 </p>
               </div>
-              <div className="rounded-2xl border border-line bg-canvas px-3 py-2.5">
+              <div className="rounded-lg border border-line bg-canvas px-3 py-2.5">
                 <span className="text-2xs text-muted">已交需修改</span>
                 <p className="tabular mt-0.5 text-xl font-semibold text-warning">
                   {displayRosterDiff.submittedNeedsFix.length}
                 </p>
               </div>
-              <div className="rounded-2xl border border-line bg-canvas px-3 py-2.5">
+              <div className="rounded-lg border border-line bg-canvas px-3 py-2.5">
                 <span className="text-2xs text-muted">未提交（缺交）</span>
                 <p className="tabular mt-0.5 text-xl font-semibold text-error">
                   {displayRosterDiff.missing.length}
                 </p>
               </div>
-              <div className="rounded-2xl border border-line bg-canvas px-3 py-2.5">
+              <div className="rounded-lg border border-line bg-canvas px-3 py-2.5">
                 <span className="text-2xs text-muted">疑似重复提交</span>
                 <p className="tabular mt-0.5 text-xl font-semibold text-error">
                   {displayRosterDiff.duplicates.length}
@@ -497,7 +563,7 @@ export function BatchWorkspace({
                     </li>
                   ))}
                 </ul>
-                <pre className="thin-scroll mt-2 max-h-[160px] overflow-auto whitespace-pre-wrap break-words rounded-2xl border border-line bg-canvas px-3 py-2 font-sans text-xs leading-relaxed text-ink">
+                <pre className="thin-scroll mt-2 max-h-[160px] overflow-auto whitespace-pre-wrap break-words rounded-lg border border-line bg-canvas px-3 py-2 font-sans text-xs leading-relaxed text-ink">
                   {displayReminder}
                 </pre>
               </div>
@@ -510,7 +576,7 @@ export function BatchWorkspace({
                   {displayRosterDiff.duplicates.map((group) => (
                     <li
                       key={`${group.studentId}-${group.name}`}
-                      className="rounded-2xl border border-warning/30 bg-warning/5 px-3 py-2 text-2xs"
+                      className="rounded-lg border border-warning/30 bg-warning/5 px-3 py-2 text-2xs"
                     >
                       <span className="font-medium text-ink">
                         {group.name || '（未识别姓名）'}
@@ -537,8 +603,8 @@ export function BatchWorkspace({
         )}
       </section>
 
-      <section aria-label="班级群退回修改清单预览" className="card-surface mt-4 overflow-hidden">
-        <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2">
+      <section aria-label="班级群退回修改清单预览" className="card-surface mt-4 shrink-0 overflow-hidden">
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
           <button
             type="button"
             onClick={() => setPreviewOpen((open) => !open)}
@@ -579,9 +645,9 @@ export function BatchWorkspace({
 
       <section
         aria-label="全班成员核验明细"
-        className="card-surface mt-4 flex min-h-[320px] flex-1 flex-col overflow-hidden"
+        className="card-surface mt-4 shrink-0 overflow-hidden"
       >
-        <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-2">
+        <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3">
           <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
             全班成员核验明细
           </h2>
@@ -608,12 +674,12 @@ export function BatchWorkspace({
         </div>
 
         {busy ? (
-          <div className="flex flex-1 items-center justify-center py-12 text-sm text-muted">
+          <div className="flex items-center justify-center py-12 text-sm text-muted">
             <Loader2 className="mr-2 h-4 w-4 animate-spin" strokeWidth={1.5} aria-hidden />
             正在本地批量质检 {files.length} 份材料…
           </div>
         ) : (
-          <ul className="thin-scroll min-h-0 flex-1 divide-y divide-line overflow-y-auto">
+          <ul className="divide-y divide-line">
             {visible.map((item) => {
               const result = item.result;
               const name =

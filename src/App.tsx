@@ -1,33 +1,60 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { EyeOff, ShieldCheck, SlidersHorizontal, TriangleAlert, X } from 'lucide-react';
-import { AffairsWorkspace } from './components/AffairsWorkspace';
-import { BatchWorkspace, type ReviewMember } from './components/BatchWorkspace';
+import { ShieldCheck, SlidersHorizontal, TriangleAlert, X } from 'lucide-react';
+import type { ReviewMember } from './components/BatchWorkspace';
 import { LandingView } from './components/LandingView';
-import { NoticeCompilerModal } from './components/NoticeCompilerModal';
-import { PdfWorkspaceView } from './components/PdfWorkspaceView';
-import { RuleDrawer } from './components/RuleDrawer';
 import { SingleWorkspace } from './components/SingleWorkspace';
-import { TopBar, type NavKey } from './components/TopBar';
+import { SCENE_MODE_AUTO, sceneModeLabel, TopBar, type NavKey } from './components/TopBar';
+import { ToastProvider, useToast } from './components/Toast';
+import {
+  type BatchMajorityResult,
+  type DetectResult,
+} from './core/autoDetectPreset';
+import { GENERAL_FALLBACK_RULE_PACK } from './rules/generalFallbackRulePack';
 import { UploadPanel } from './components/UploadPanel';
 import { expandZip, type RawFile } from './core/batch';
-import {
-  DEMO_SAMPLES,
-  generateAllDemoSamples,
-  generateDemoSample,
-  generateV14DemoSample,
-  generateV151CrossFileDemoFiles,
-  generateV151DemoSample,
-} from './core/demoGenerator';
 import { isPdfDocument } from './core/pdfInspector';
 import { parseRuleShareHash } from './core/ruleShare';
-import { PrivacyMaskProvider, usePrivacyMask } from './hooks/usePrivacyMask';
+import { PrivacyMaskProvider } from './hooks/usePrivacyMask';
 import { DEFAULT_PRESET_ID, getDefaultPreset, getPresetById } from './rules/presets';
 import type { RulePack, SourceFile } from './types';
+
+/* ------------------------------------------------------------------ */
+/* 路由级懒加载：非首屏必需的重型模块一律拆包                              */
+/* ------------------------------------------------------------------ */
 
 /** 标准空表与避坑指南只在用户点开时才加载，不占首屏体积。 */
 const TemplateHubModal = lazy(() =>
   import('./components/TemplateHubModal').then((module) => ({ default: module.TemplateHubModal })),
 );
+const BatchWorkspace = lazy(() =>
+  import('./components/BatchWorkspace').then((module) => ({ default: module.BatchWorkspace })),
+);
+const AffairsWorkspace = lazy(() =>
+  import('./components/AffairsWorkspace').then((module) => ({ default: module.AffairsWorkspace })),
+);
+const NoticeCompilerModal = lazy(() =>
+  import('./components/NoticeCompilerModal').then((module) => ({
+    default: module.NoticeCompilerModal,
+  })),
+);
+const RuleDrawer = lazy(() =>
+  import('./components/RuleDrawer').then((module) => ({ default: module.RuleDrawer })),
+);
+const PdfWorkspaceView = lazy(() =>
+  import('./components/PdfWorkspaceView').then((module) => ({
+    default: module.PdfWorkspaceView,
+  })),
+);
+
+/** 轻量骨架兜底：懒加载 chunk 到达前不闪白。 */
+function RouteSkeleton() {
+  return (
+    <div className="mx-auto w-full max-w-[1200px] px-4 py-12 sm:px-6" aria-busy="true">
+      <div className="h-4 w-40 rounded bg-line" aria-hidden />
+      <div className="mt-4 h-3 w-72 rounded bg-line" aria-hidden />
+    </div>
+  );
+}
 
 const DOCX_PATTERN = /\.docx$/i;
 const DOC_PATTERN = /\.doc$/i;
@@ -46,16 +73,22 @@ function clearRuleHash(): void {
 export function App() {
   return (
     <PrivacyMaskProvider>
-      <AppShell />
+      <ToastProvider>
+        <AppShell />
+      </ToastProvider>
     </PrivacyMaskProvider>
   );
 }
 
 function AppShell() {
-  const { masked, toggle } = usePrivacyMask();
+  const { toast } = useToast();
   const [nav, setNav] = useState<NavKey>('home');
   const [pack, setPack] = useState<RulePack>(() => getDefaultPreset().pack);
   const [activePresetId, setActivePresetId] = useState<string | null>(DEFAULT_PRESET_ID);
+  /** 场景选择模式：默认「自动识别（推荐）」，也可手动锁定任意具体预设。 */
+  const [sceneMode, setSceneMode] = useState<string>(SCENE_MODE_AUTO);
+  /** 自动识别命中的预设（用于顶栏显示「自动 · 毕业登记」）。 */
+  const [detectedPresetId, setDetectedPresetId] = useState<string | null>(null);
   /** 差异所相对的预设——自定义编译或专属链接载入后仍要记住它。 */
   const [basePresetId, setBasePresetId] = useState<string>(DEFAULT_PRESET_ID);
   const [rulesOpen, setRulesOpen] = useState(false);
@@ -76,6 +109,15 @@ function AppShell() {
   const [sharedNotice, setSharedNotice] = useState<SharedNotice | null>(null);
   const [shareWarning, setShareWarning] = useState<string | null>(null);
 
+  /** 学生自查「自动识别」顶部状态条（流 1 / 流 2）。 */
+  const [autoNotice, setAutoNotice] = useState<
+    { kind: 'high'; presetId: string } | { kind: 'fallback' } | null
+  >(null);
+  /** 流 3：手动锁定时的高置信度切换建议（不打断操作，点击才切）。 */
+  const [sceneSuggestion, setSceneSuggestion] = useState<string | null>(null);
+  /** 流 4：批审 / 学工部按众数自动锁定的规范名。 */
+  const [batchLockLabel, setBatchLockLabel] = useState<string | null>(null);
+
   const mainRef = useRef<HTMLElement>(null);
 
   /** A compiled pack no longer matches a preset, so the switcher shows 自定义标准. */
@@ -90,14 +132,110 @@ function AppShell() {
       const preset = getPresetById(presetId);
       if (!preset) return;
       applyPack(preset.pack, preset.id);
+      setSceneMode(presetId);
+      toast(`已锁定场景：${preset.shortLabel}`, 'success');
     },
-    [applyPack],
+    [applyPack, toast],
+  );
+
+  /** 场景模式切换：'auto' 回到自动识别，具体预设 ID 则手动锁定。 */
+  const handleSceneModeChange = useCallback(
+    (mode: string): void => {
+      if (mode === SCENE_MODE_AUTO) {
+        setSceneMode(SCENE_MODE_AUTO);
+        setDetectedPresetId(null);
+        toast('已切回自动识别（推荐）');
+        return;
+      }
+      handlePresetChange(mode);
+    },
+    [handlePresetChange, toast],
   );
 
   const handleResetToPreset = useCallback((): void => {
     const preset = getPresetById(basePresetId) ?? getDefaultPreset();
     applyPack(preset.pack, preset.id);
+    setSceneMode(SCENE_MODE_AUTO);
   }, [basePresetId, applyPack]);
+
+  /* ---------------------------------------------------------------- */
+  /* 自动识别模式（默认）：4 种清晰交互流                                */
+  /* ---------------------------------------------------------------- */
+
+  /**
+   * 学生自查的单表识别回调。
+   *
+   * - 流 1：自动 + 高置信度 → 自动套用对应场景规则并立即出结果；
+   * - 流 2：自动 + 低置信度（冷门 / 未知表）→ 回退通用公文基础校验；
+   * - 流 3：手动锁定 → 保持锁定，仅在顶部给出不打断的切换建议。
+   *
+   * `#rule=` 专属链接载入的学工部定制规范优先级最高，不参与自动识别。
+   */
+  const handleSingleAutoDetect = useCallback(
+    (result: DetectResult): void => {
+      if (sharedNotice) return;
+
+      if (sceneMode !== SCENE_MODE_AUTO) {
+        // 流 3：用户手动锁定具体预设 —— 绝不擅自覆盖。
+        if (result.confidence === 'high' && result.presetId && result.presetId !== sceneMode) {
+          setSceneSuggestion(result.presetId);
+        } else {
+          setSceneSuggestion(null);
+        }
+        return;
+      }
+
+      setSceneSuggestion(null);
+
+      if (result.confidence === 'high' && result.presetId) {
+        // 流 1
+        const preset = getPresetById(result.presetId);
+        if (!preset) return;
+        setPack(preset.pack);
+        setActivePresetId(preset.id);
+        setBasePresetId(preset.id);
+        setDetectedPresetId(preset.id);
+        setAutoNotice({ kind: 'high', presetId: preset.id });
+        return;
+      }
+
+      // 流 2：回退通用兜底
+      setPack(GENERAL_FALLBACK_RULE_PACK);
+      setActivePresetId(null);
+      setDetectedPresetId(null);
+      setAutoNotice({ kind: 'fallback' });
+    },
+    [sceneMode, sharedNotice],
+  );
+
+  /**
+   * 流 4：班委批审 / 学工部按拖入文件的**众数命中场景**统一锁定本批尺子，
+   * 保证全班评分口径一致；无众数共识时统一采用通用兜底规则包。
+   */
+  const handleBatchAutoDetect = useCallback(
+    (result: BatchMajorityResult): void => {
+      if (sharedNotice) return;
+      if (sceneMode !== SCENE_MODE_AUTO) {
+        setBatchLockLabel(null);
+        return;
+      }
+      if (result.presetId) {
+        const preset = getPresetById(result.presetId);
+        if (!preset) return;
+        setPack(preset.pack);
+        setActivePresetId(preset.id);
+        setBasePresetId(preset.id);
+        setDetectedPresetId(preset.id);
+        setBatchLockLabel(preset.scenario);
+        return;
+      }
+      setPack(GENERAL_FALLBACK_RULE_PACK);
+      setActivePresetId(null);
+      setDetectedPresetId(null);
+      setBatchLockLabel(GENERAL_FALLBACK_RULE_PACK.name);
+    },
+    [sceneMode, sharedNotice],
+  );
 
   /* ---------------------------------------------------------------- */
   /* #rule= 专属链接自动载入闭环                                       */
@@ -117,6 +255,9 @@ function AppShell() {
 
       setPack(parsed.rule.pack);
       setBasePresetId(parsed.rule.presetId);
+      // 优先级红线：#rule= 专属链接载入的学工部定制规范最高，自动覆盖 'auto' 并锁定本院标准。
+      setSceneMode(parsed.rule.presetId);
+      setDetectedPresetId(null);
       // 与预设完全一致时仍可视为该预设；有任何定制则标记为自定义标准。
       setActivePresetId(Object.keys(parsed.rule.overrides).length === 0 ? parsed.rule.presetId : null);
       setSharedNotice({ label: parsed.rule.label, presetId: parsed.rule.presetId });
@@ -132,6 +273,8 @@ function AppShell() {
   const handleRestoreDefault = useCallback((): void => {
     const preset = getPresetById(basePresetId) ?? getDefaultPreset();
     applyPack(preset.pack, preset.id);
+    setSceneMode(SCENE_MODE_AUTO);
+    setDetectedPresetId(null);
     setSharedNotice(null);
     clearRuleHash();
   }, [basePresetId, applyPack]);
@@ -144,6 +287,7 @@ function AppShell() {
     setBusy(true);
     setError(null);
     try {
+      const { generateDemoSample } = await import('./core/demoGenerator');
       const sample = await generateDemoSample(index);
       setSingleSource({
         fileName: sample.fileName,
@@ -162,6 +306,7 @@ function AppShell() {
     setBusy(true);
     setError(null);
     try {
+      const { generateV151DemoSample } = await import('./core/demoGenerator');
       const sample = await generateV151DemoSample(index);
       setSingleSource({
         fileName: sample.fileName,
@@ -182,6 +327,7 @@ function AppShell() {
     setBusy(true);
     setError(null);
     try {
+      const { generateV14DemoSample } = await import('./core/demoGenerator');
       const sample = await generateV14DemoSample(index);
       setSingleSource({
         fileName: sample.fileName,
@@ -197,6 +343,9 @@ function AppShell() {
   }, []);
 
   const buildDemoRawFiles = useCallback(async (): Promise<RawFile[]> => {
+    const { generateAllDemoSamples, generateV151CrossFileDemoFiles } = await import(
+      './core/demoGenerator'
+    );
     const [samples, crossFile] = await Promise.all([
       generateAllDemoSamples(),
       generateV151CrossFileDemoFiles(),
@@ -278,9 +427,8 @@ function AppShell() {
       void loadBatchSamples();
       return;
     }
-    // 典型翻车样表：命名 + 民族 + 政治面貌 + 出生年月四类问题
-    const index = DEMO_SAMPLES.findIndex((sample) => sample.id === 'naming-ethnic');
-    void loadSingleSample(index === -1 ? 1 : index);
+    // 典型翻车样表：命名 + 民族 + 政治面貌 + 出生年月四类问题（`DEMO_SAMPLES[1]`）。
+    void loadSingleSample(1);
   }, [nav, loadBatchSamples, loadSingleSample]);
 
   const handleLoadSample = useCallback(
@@ -359,8 +507,8 @@ function AppShell() {
 
   const handleWatchDemo = useCallback((): void => {
     setNav('student');
-    const index = DEMO_SAMPLES.findIndex((sample) => sample.id === 'naming-ethnic');
-    void loadSingleSample(index === -1 ? 1 : index);
+    // 「先用翻车样表试一把」固定载入「命名 + 民族 + 政治面貌 + 出生年月」样表。
+    void loadSingleSample(1);
   }, [loadSingleSample]);
 
   const presetLabel = useMemo(
@@ -368,41 +516,24 @@ function AppShell() {
     [activePresetId],
   );
 
+  const sceneLabel = useMemo(() => {
+    if (activePresetId === null) return '自定义标准';
+    return sceneModeLabel(sceneMode, detectedPresetId);
+  }, [activePresetId, sceneMode, detectedPresetId]);
+
   const sharedLabel = sharedNotice
     ? sharedNotice.label ?? getPresetById(sharedNotice.presetId)?.scenario ?? '本院'
     : null;
 
   return (
-    <div className="canvas-grid flex h-dvh flex-col">
+    <div className="canvas-grid flex min-h-dvh flex-col">
       <TopBar
         nav={nav}
         onNavChange={handleNavChange}
         onOpenRules={() => setRulesOpen(true)}
-        rulePackName={pack.name}
-        rulePackVersion={pack.version}
-        activePresetId={activePresetId}
-        onPresetChange={handlePresetChange}
-        privacyMasked={masked}
-        onTogglePrivacyMask={toggle}
+        sceneLabel={sceneLabel}
+        sceneAuto={sceneMode === SCENE_MODE_AUTO && activePresetId !== null}
       />
-
-      {masked && (
-        <div role="status" className="border-b border-accent/20 bg-accent/[0.06] px-4 py-1.5 sm:px-6">
-          <div className="mx-auto flex max-w-[1440px] items-center gap-2">
-            <EyeOff className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.75} aria-hidden />
-            <p className="min-w-0 flex-1 text-2xs text-ink">
-              演示打码已开启（仅隐藏界面敏感信息，不影响实际导出修复）
-            </p>
-            <button
-              type="button"
-              onClick={toggle}
-              className="shrink-0 rounded-full px-2 py-0.5 text-2xs font-medium text-accent underline-offset-2 hover:underline"
-            >
-              关闭打码
-            </button>
-          </div>
-        </div>
-      )}
 
       {sharedNotice && (
         <div className="border-b border-accent/20 bg-accent/[0.06] px-4 py-2 sm:px-6">
@@ -447,56 +578,188 @@ function AppShell() {
         </div>
       )}
 
-      <main ref={mainRef} className="min-h-0 flex-1 overflow-y-auto">
-        {nav === 'home' ? (
-          <LandingView
-            busy={busy}
-            onEnterStudent={() => handleNavChange('student')}
-            onWatchDemo={handleWatchDemo}
-            onEnterMonitor={() => handleNavChange('monitor')}
-            onEnterAffairs={() => handleNavChange('affairs')}
-            onPickPreset={handlePickPreset}
-            onOpenTemplateHub={() => setTemplateHubOpen(true)}
-          />
-        ) : nav === 'affairs' ? (
-          <AffairsWorkspace
-            pack={pack}
-            basePresetId={basePresetId}
-            onApplyPack={(next) => applyPack(next, null)}
-            onResetToPreset={handleResetToPreset}
-            onPresetChange={handlePresetChange}
-            onInspect={(source) => {
-              setSingleSource(source);
-              setReview(null);
-              setNav('student');
-            }}
-            onStartReview={handleStartReview}
-            onLoadDemoFiles={buildDemoRawFiles}
-          />
-        ) : nav === 'monitor' ? (
-          batchFiles.length > 0 ? (
-            <BatchWorkspace
-              files={batchFiles}
+      {/* 流 1 / 流 2：自动识别状态条 */}
+      {nav === 'student' && autoNotice && !sharedNotice && (
+        <div role="status" className="border-b border-line bg-surface px-4 py-2 sm:px-6">
+          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-3 gap-y-1">
+            <p className="flex items-center gap-2 text-xs text-ink">
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden />
+              {autoNotice.kind === 'high'
+                ? `已自动识别为《${getPresetById(autoNotice.presetId)?.scenario ?? autoNotice.presetId}》· 点击可改选`
+                : '未归入常见 9 类表，已启用「通用公文基础校验」防误报 · 手动指定场景'}
+            </p>
+            <button
+              type="button"
+              onClick={() => setRulesOpen(true)}
+              className="rounded-full px-2 py-0.5 text-2xs font-medium text-accent underline-offset-2 hover:underline"
+            >
+              改选场景
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 流 3：手动锁定时的非打断切换建议 */}
+      {nav === 'student' && sceneSuggestion && !sharedNotice && (
+        <div role="status" className="border-b border-line bg-surface px-4 py-2 sm:px-6">
+          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-3 gap-y-1">
+            <p className="text-xs text-muted">
+              这份表看起来更像《{getPresetById(sceneSuggestion)?.scenario ?? sceneSuggestion}》，当前已手动锁定其他场景。
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                const target = sceneSuggestion;
+                setSceneSuggestion(null);
+                handlePresetChange(target);
+              }}
+              className="rounded-full px-2 py-0.5 text-2xs font-medium text-accent underline-offset-2 hover:underline"
+            >
+              切换到该场景
+            </button>
+            <button
+              type="button"
+              onClick={() => setSceneSuggestion(null)}
+              className="rounded-full px-2 py-0.5 text-2xs text-subtle underline-offset-2 hover:text-ink"
+            >
+              保持当前
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 流 4：批审 / 学工部大盘顶栏标注本批自动锁定的规范名 */}
+      {(nav === 'monitor' || nav === 'affairs') &&
+        batchLockLabel &&
+        sceneMode === SCENE_MODE_AUTO &&
+        !sharedNotice && (
+          <div role="status" className="border-b border-line bg-surface px-4 py-2 sm:px-6">
+            <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-3 gap-y-1">
+              <p className="flex items-center gap-2 text-xs text-ink">
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden />
+                本批已自动锁定规范：{batchLockLabel}
+              </p>
+              <button
+                type="button"
+                onClick={() => setRulesOpen(true)}
+                className="rounded-full px-2 py-0.5 text-2xs font-medium text-accent underline-offset-2 hover:underline"
+              >
+                改选场景
+              </button>
+            </div>
+          </div>
+        )}
+
+      {/* 整页自然纵向滚动：外层不再锁死视口高度，任何面板都不会被父容器裁切。 */}
+      <main ref={mainRef} className="min-w-0 flex-1">
+        <Suspense fallback={<RouteSkeleton />}>
+          {nav === 'home' ? (
+            <LandingView
+              busy={busy}
+              onEnterStudent={() => handleNavChange('student')}
+              onWatchDemo={handleWatchDemo}
+              onEnterMonitor={() => handleNavChange('monitor')}
+              onEnterAffairs={() => handleNavChange('affairs')}
+              onPickPreset={handlePickPreset}
+              onOpenTemplateHub={() => setTemplateHubOpen(true)}
+            />
+          ) : nav === 'affairs' ? (
+            <AffairsWorkspace
               pack={pack}
-              onFilesChange={setBatchFiles}
+              basePresetId={basePresetId}
+              onApplyPack={(next) => applyPack(next, null)}
+              onResetToPreset={handleResetToPreset}
+              onPresetChange={handlePresetChange}
+              onAutoDetect={handleBatchAutoDetect}
               onInspect={(source) => {
                 setSingleSource(source);
                 setReview(null);
                 setNav('student');
               }}
               onStartReview={handleStartReview}
-              onReset={() => {
-                setBatchFiles([]);
-                setReview(null);
-                setError(null);
-              }}
+              onLoadDemoFiles={buildDemoRawFiles}
             />
+          ) : nav === 'monitor' ? (
+            batchFiles.length > 0 ? (
+              <BatchWorkspace
+                files={batchFiles}
+                pack={pack}
+                onFilesChange={setBatchFiles}
+                onAutoDetect={handleBatchAutoDetect}
+                onInspect={(source) => {
+                  setSingleSource(source);
+                  setReview(null);
+                  setNav('student');
+                }}
+                onStartReview={handleStartReview}
+                onReset={() => {
+                  setBatchFiles([]);
+                  setReview(null);
+                  setError(null);
+                }}
+              />
+            ) : (
+              <UploadPanel
+                mode="batch"
+                busy={busy}
+                error={error}
+                activePresetId={activePresetId}
+                sceneMode={sceneMode}
+                onSceneModeChange={handleSceneModeChange}
+                onFiles={(files) => void handleFiles(files)}
+                onLoadDemo={handleLoadDemo}
+                onLoadSample={handleLoadSample}
+                onLoadV14Sample={(index) => void loadV14Sample(index)}
+                onLoadV151Sample={(index) => void loadV151Sample(index)}
+                onPickPreset={handlePresetChange}
+                onOpenTemplateHub={() => setTemplateHubOpen(true)}
+              />
+            )
+          ) : singleSource ? (
+            isPdfDocument(singleSource.bytes, singleSource.fileName) ? (
+              <PdfWorkspaceView
+                source={singleSource}
+                pack={pack}
+                onReselect={() => setSingleSource(null)}
+              />
+            ) : (
+              <SingleWorkspace
+                source={singleSource}
+                pack={pack}
+                onAutoDetect={handleSingleAutoDetect}
+                onSourceChange={(next) => {
+                  setSingleSource(next);
+                  if (!next) setReview(null);
+                }}
+                review={
+                  review
+                    ? {
+                        position: reviewPosition,
+                        total: reviewList.length,
+                        onlyFailed: review.onlyFailed,
+                        onToggleOnlyFailed: () =>
+                          setReview((prev) =>
+                            prev ? { ...prev, onlyFailed: !prev.onlyFailed } : prev,
+                          ),
+                        onPrev: () => stepReview(-1),
+                        onNext: () => stepReview(1),
+                        onExit: () => {
+                          setReview(null);
+                          setNav('monitor');
+                        },
+                      }
+                    : undefined
+                }
+              />
+            )
           ) : (
             <UploadPanel
-              mode="batch"
+              mode="single"
               busy={busy}
               error={error}
               activePresetId={activePresetId}
+              sceneMode={sceneMode}
+              onSceneModeChange={handleSceneModeChange}
               onFiles={(files) => void handleFiles(files)}
               onLoadDemo={handleLoadDemo}
               onLoadSample={handleLoadSample}
@@ -505,81 +768,36 @@ function AppShell() {
               onPickPreset={handlePresetChange}
               onOpenTemplateHub={() => setTemplateHubOpen(true)}
             />
-          )
-        ) : singleSource ? (
-          isPdfDocument(singleSource.bytes, singleSource.fileName) ? (
-            <PdfWorkspaceView
-              source={singleSource}
-              pack={pack}
-              onReselect={() => setSingleSource(null)}
-            />
-          ) : (
-            <SingleWorkspace
-              source={singleSource}
-              pack={pack}
-              onSourceChange={(next) => {
-                setSingleSource(next);
-                if (!next) setReview(null);
-              }}
-              review={
-                review
-                  ? {
-                      position: reviewPosition,
-                      total: reviewList.length,
-                      onlyFailed: review.onlyFailed,
-                      onToggleOnlyFailed: () =>
-                        setReview((prev) =>
-                          prev ? { ...prev, onlyFailed: !prev.onlyFailed } : prev,
-                        ),
-                      onPrev: () => stepReview(-1),
-                      onNext: () => stepReview(1),
-                      onExit: () => {
-                        setReview(null);
-                        setNav('monitor');
-                      },
-                    }
-                  : undefined
-              }
-            />
-          )
-        ) : (
-          <UploadPanel
-            mode="single"
-            busy={busy}
-            error={error}
-            activePresetId={activePresetId}
-            onFiles={(files) => void handleFiles(files)}
-            onLoadDemo={handleLoadDemo}
-            onLoadSample={handleLoadSample}
-            onLoadV14Sample={(index) => void loadV14Sample(index)}
-            onLoadV151Sample={(index) => void loadV151Sample(index)}
-            onPickPreset={handlePresetChange}
-            onOpenTemplateHub={() => setTemplateHubOpen(true)}
-          />
-        )}
+          )}
+        </Suspense>
       </main>
 
-      <RuleDrawer
-        open={rulesOpen}
-        onClose={() => setRulesOpen(false)}
-        pack={pack}
-        onPackChange={(next) => applyPack(next, null)}
-        onReset={handleResetToPreset}
-        onOpenCompiler={() => {
-          setRulesOpen(false);
-          setCompilerOpen(true);
-        }}
-      />
+      <Suspense fallback={null}>
+        <RuleDrawer
+          open={rulesOpen}
+          onClose={() => setRulesOpen(false)}
+          pack={pack}
+          onPackChange={(next) => applyPack(next, null)}
+          onReset={handleResetToPreset}
+          onOpenCompiler={() => {
+            setRulesOpen(false);
+            setCompilerOpen(true);
+          }}
+          sceneMode={sceneMode}
+          detectedPresetId={detectedPresetId}
+          onSceneModeChange={handleSceneModeChange}
+        />
 
-      <NoticeCompilerModal
-        open={compilerOpen}
-        onClose={() => setCompilerOpen(false)}
-        basePack={pack}
-        activePresetId={activePresetId}
-        onApply={(next) => applyPack(next, null)}
-        onResetToPreset={handleResetToPreset}
-        onSwitchPreset={handlePresetChange}
-      />
+        <NoticeCompilerModal
+          open={compilerOpen}
+          onClose={() => setCompilerOpen(false)}
+          basePack={pack}
+          activePresetId={activePresetId}
+          onApply={(next) => applyPack(next, null)}
+          onResetToPreset={handleResetToPreset}
+          onSwitchPreset={handlePresetChange}
+        />
+      </Suspense>
 
       {templateHubOpen && (
         <Suspense fallback={null}>

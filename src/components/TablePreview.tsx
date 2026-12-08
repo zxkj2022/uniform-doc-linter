@@ -24,6 +24,10 @@ interface TablePreviewProps {
   onSelect: (diagnostic: Diagnostic) => void;
   /** 双击单元格原地编辑后无损写回 .docx。 */
   onCommitCellEdit?: (patch: CellEditPatch) => Promise<void>;
+  /** 悬停「修复」时的淡色预览态：`cellKey → 修复后文本`。 */
+  preview?: Map<string, string> | null;
+  /** 一键修复后按序闪过 300ms 墨绿确认高光。 */
+  confirm?: { nonce: number; keys: string[] } | null;
 }
 
 interface CellIssue {
@@ -42,9 +46,13 @@ export function TablePreview({
   flashNonce,
   onSelect,
   onCommitCellEdit,
+  preview = null,
+  confirm = null,
 }: TablePreviewProps) {
   const cellRefs = useRef(new Map<string, HTMLTableCellElement>());
   const [flashCell, setFlashCell] = useState<string | null>(null);
+  /** 一键修复后按序闪过确认高光的单元格集合。 */
+  const [confirmCells, setConfirmCells] = useState<Set<string>>(() => new Set());
   const { masked } = usePrivacyMask();
   /** 正在原地编辑的单元格。 */
   const [editing, setEditing] = useState<{ key: string; draft: string } | null>(null);
@@ -130,11 +138,42 @@ export function TablePreview({
     const element = cellRefs.current.get(key);
     setFlashCell(null);
     const frame = window.requestAnimationFrame(() => {
-      element?.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+      element?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
       setFlashCell(key);
     });
     return () => window.cancelAnimationFrame(frame);
   }, [activeDiagnostic, flashNonce]);
+
+  /** 一键修复后的按序墨绿确认高光（约 300ms/格，60ms 错峰）。 */
+  useEffect(() => {
+    if (!confirm || confirm.keys.length === 0) return;
+    const timers: number[] = [];
+    confirm.keys.forEach((key, index) => {
+      timers.push(
+        window.setTimeout(() => {
+          setConfirmCells((prev) => {
+            const next = new Set(prev);
+            next.add(key);
+            return next;
+          });
+        }, index * 60),
+      );
+      timers.push(
+        window.setTimeout(
+          () => {
+            setConfirmCells((prev) => {
+              if (!prev.has(key)) return prev;
+              const next = new Set(prev);
+              next.delete(key);
+              return next;
+            });
+          },
+          index * 60 + 320,
+        ),
+      );
+    });
+    return () => timers.forEach((timer) => window.clearTimeout(timer));
+  }, [confirm]);
 
   const renderCell = (tableIndex: number, cell: CellModel) => {
     const key = cellKey(tableIndex, cell.row, cell.col);
@@ -150,11 +189,14 @@ export function TablePreview({
     const center = isLabel || cell.text.length <= 12;
 
     const tone = issue?.severity === 'error' ? 'error' : issue?.severity === 'warning' ? 'warning' : null;
+    const imageUrl = imageUrls[key];
+    const isEditing = editing?.key === key;
+    const previewText = preview?.get(key);
+    const isPreviewing = previewText !== undefined && !isEditing;
     const displayText = masked
       ? maskFieldValue(fieldByCell.get(key), cell.text)
       : cell.text;
-    const imageUrl = imageUrls[key];
-    const isEditing = editing?.key === key;
+    const shownText = isPreviewing ? previewText : displayText;
     /** 非表头内容单元格才允许双击原地改字。 */
     const editable = !!onCommitCellEdit && !isLabel && !cell.continuation;
 
@@ -199,6 +241,8 @@ export function TablePreview({
           tone === 'warning' ? 'bg-warning/[0.04] ring-1 ring-inset ring-warning' : '',
           isActive ? 'outline outline-2 outline-offset-[-2px] outline-accent' : '',
           flashCell === key ? 'cell-flash' : '',
+          isPreviewing ? 'cell-preview' : '',
+          confirmCells.has(key) ? 'cell-confirm' : '',
           issue ? 'cursor-pointer' : '',
         ]
           .filter(Boolean)
@@ -233,7 +277,7 @@ export function TablePreview({
                 className="mx-auto mb-1 max-h-[120px] w-auto rounded-sm border border-line object-contain"
               />
             )}
-            {displayText || <span className="text-muted/50">—</span>}
+            {shownText || <span className="text-muted/50">—</span>}
           </>
         )}
         {issue && (

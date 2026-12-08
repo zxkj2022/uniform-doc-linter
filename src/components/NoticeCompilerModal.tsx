@@ -367,7 +367,7 @@ export function NoticeCompilerModal({
                             type="checkbox"
                             checked={change.enabled}
                             onChange={() => handleToggle(change.id)}
-                            className="mt-0.5 h-4 w-4 shrink-0 accent-[#2563EB]"
+                            className="mt-0.5 h-4 w-4 shrink-0 accent-accent"
                           />
                           <span className="min-w-0 flex-1">
                             <span className="flex flex-wrap items-center gap-2">

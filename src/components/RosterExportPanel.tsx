@@ -126,7 +126,7 @@ export function RosterExportPanel({ items, pack, onClose }: RosterExportPanelPro
                       type="checkbox"
                       checked={checked}
                       onChange={() => toggle(column.key)}
-                      className="h-3.5 w-3.5 accent-[#2563EB]"
+                      className="h-3.5 w-3.5 accent-accent"
                     />
                     {column.label}
                   </label>
@@ -135,12 +135,12 @@ export function RosterExportPanel({ items, pack, onClose }: RosterExportPanelPro
             </div>
           </fieldset>
 
-          <label className="mt-4 flex cursor-pointer items-start gap-2.5 rounded-2xl border border-line bg-canvas px-3 py-2.5">
+          <label className="mt-4 flex cursor-pointer items-start gap-2.5 rounded-lg border border-line bg-canvas px-3 py-2.5">
             <input
               type="checkbox"
               checked={mask}
               onChange={(event) => setMask(event.target.checked)}
-              className="mt-0.5 h-4 w-4 shrink-0 accent-[#2563EB]"
+              className="mt-0.5 h-4 w-4 shrink-0 accent-accent"
             />
             <span className="min-w-0">
               <span className="flex items-center gap-1.5 text-xs font-medium text-ink">
@@ -157,7 +157,7 @@ export function RosterExportPanel({ items, pack, onClose }: RosterExportPanelPro
             <p className="text-2xs uppercase tracking-wide text-muted">
               实时预览（前 {Math.min(PREVIEW_ROWS, rows.length)} 行）
             </p>
-            <div className="mt-2 overflow-x-auto rounded-2xl border border-line">
+            <div className="mt-2 overflow-x-auto rounded-lg border border-line">
               <table className="w-full min-w-[640px] border-collapse text-left text-2xs">
                 <thead>
                   <tr className="bg-canvas">

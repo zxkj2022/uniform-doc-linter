@@ -11,6 +11,7 @@ import {
   QrCode,
   RotateCcw,
   ShieldCheck,
+  SlidersHorizontal,
   Upload,
   Users,
 } from 'lucide-react';
@@ -25,6 +26,8 @@ import {
   type RawFile,
 } from '../core/batch';
 import { SENSITIVE_ID_LABEL } from '../core/crossFileAudit';
+import { detectBatchMajorityPreset, type BatchMajorityResult } from '../core/autoDetectPreset';
+import { BATCH_DEMO_FILE_COUNT } from '../core/demoCatalog';
 import type { ReviewMember } from './BatchWorkspace';
 import { downloadAuditCsv } from '../core/csvExport';
 import { describeTemplate, resolveNaming } from '../core/fileNaming';
@@ -39,8 +42,11 @@ import { useBatch } from '../hooks/useBatch';
 import { usePrivacyMask } from '../hooks/usePrivacyMask';
 import { DEMO_NOTICES } from '../rules/demoNotices';
 import { getPresetById } from '../rules/presets';
-import type { RuleChangeItem, RulePack, SourceFile } from '../types';
+import type { ParsedDocx, RuleChangeItem, RulePack, SourceFile } from '../types';
 import { Button } from './ui';
+import { CircularProgress } from './CircularProgress';
+import { PrivacyMaskToggle } from './PrivacyMaskToggle';
+import { useToast } from './Toast';
 import { RosterExportPanel } from './RosterExportPanel';
 
 const DOCX_PATTERN = /\.docx$/i;
@@ -61,6 +67,8 @@ interface AffairsWorkspaceProps {
   onStartReview?: (members: ReviewMember[], index: number) => void;
   /** 一键载入演示数据。 */
   onLoadDemoFiles: () => Promise<RawFile[]>;
+  /** 流 4：按本批文件的众数命中场景统一锁定尺子。 */
+  onAutoDetect?: (result: BatchMajorityResult) => void;
 }
 
 interface BarDatum {
@@ -118,8 +126,10 @@ export function AffairsWorkspace({
   onInspect,
   onStartReview,
   onLoadDemoFiles,
+  onAutoDetect,
 }: AffairsWorkspaceProps) {
   const { masked } = usePrivacyMask();
+  const detectedRef = useRef<BatchItem[] | null>(null);
   /* ---------------- 模块 A：发布标准 & 专属链接 ---------------- */
   const [noticeText, setNoticeText] = useState('');
   /** 被取消勾选的规则（按 patch 内容记忆，通知或规则包变化后依然准确）。 */
@@ -132,6 +142,15 @@ export function AffairsWorkspace({
   const [qrError, setQrError] = useState<string | null>(null);
   const [cardBusy, setCardBusy] = useState(false);
   const [cardStatus, setCardStatus] = useState<string | null>(null);
+  /** 通知区视图：原文溯源高亮（默认）↔ 编辑通知原文。 */
+  const [noticeView, setNoticeView] = useState<'trace' | 'edit'>('trace');
+  /** 双向高亮：当前悬停的规则 ID（原文片段 ↔ 规则卡片）。 */
+  const [hoveredChangeId, setHoveredChangeId] = useState<string | null>(null);
+  const snippetRefs = useRef(new Map<string, HTMLElement>());
+  const cardRefs = useRef(new Map<string, HTMLLIElement>());
+  const { toast } = useToast();
+  /** 拖拽进入上传区时的柔和吸附反馈。 */
+  const [dragging, setDragging] = useState(false);
 
   const compiled = useMemo(() => compileNoticeLocally(noticeText, pack), [noticeText, pack]);
 
@@ -147,7 +166,64 @@ export function AffairsWorkspace({
   const handleNotice = (value: string): void => {
     setNoticeText(value);
     setApplyStatus(null);
+    // 粘贴 / 编辑原文时直接进入编辑视图，方便继续改。
+    setNoticeView('edit');
   };
+
+  /** 载入演示通知：直接进入「原文溯源高亮视图」，一眼看到命中片段。 */
+  const handleDemoNotice = (value: string): void => {
+    setNoticeText(value);
+    setApplyStatus(null);
+    setNoticeView('trace');
+  };
+
+  /**
+   * 原文溯源高亮视图：把每条命中规则的 `matchedSnippet` 在通知原文里
+   * 渲染成可交互高亮片段（重叠时取先出现的那一条）。
+   */
+  const traceSegments = useMemo(() => {
+    const marks: { start: number; end: number; id: string }[] = [];
+    for (const change of changes) {
+      const snippet = change.matchedSnippet;
+      if (!snippet) continue;
+      let from = 0;
+      for (;;) {
+        const index = noticeText.indexOf(snippet, from);
+        if (index === -1) break;
+        marks.push({ start: index, end: index + snippet.length, id: change.id });
+        from = index + snippet.length;
+      }
+    }
+    marks.sort((a, b) => a.start - b.start || b.end - a.end);
+
+    const segments: { text: string; id: string | null }[] = [];
+    let cursor = 0;
+    for (const mark of marks) {
+      if (mark.start < cursor) continue;
+      if (mark.start > cursor) {
+        segments.push({ text: noticeText.slice(cursor, mark.start), id: null });
+      }
+      segments.push({ text: noticeText.slice(mark.start, mark.end), id: mark.id });
+      cursor = mark.end;
+    }
+    if (cursor < noticeText.length) {
+      segments.push({ text: noticeText.slice(cursor), id: null });
+    }
+    return segments;
+  }, [noticeText, changes]);
+
+  // 悬停右侧规则卡 → 左侧命中原文片段轻滚入视口；反向悬停片段 → 右侧规则卡同步入视口。
+  useEffect(() => {
+    if (!hoveredChangeId) return;
+    snippetRefs.current.get(hoveredChangeId)?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'nearest',
+    });
+    cardRefs.current.get(hoveredChangeId)?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'nearest',
+    });
+  }, [hoveredChangeId]);
 
   const handleToggle = (id: string): void => {
     const target = changes.find((change) => change.id === id);
@@ -174,6 +250,7 @@ export function AffairsWorkspace({
     if (!compiledPack.pack || enabledCount === 0) return;
     onApplyPack(compiledPack.pack);
     setApplyStatus(`已把 ${enabledCount} 条要求写进本院标准，正在生效`);
+    toast(`已应用 ${enabledCount} 条规则到本院标准`, 'success');
   };
 
   const handleGenerateLink = (): void => {
@@ -194,6 +271,7 @@ export function AffairsWorkspace({
     if (!shareUrl) return;
     const ok = await copyText(shareUrl);
     setShareStatus(ok ? '专属链接已复制到剪贴板' : '复制失败，请手动选中复制');
+    toast(ok ? '专属链接已复制' : '复制失败，请手动选中复制', ok ? 'success' : 'warning');
   };
 
   /* ---------------- 真实可扫二维码（按需生成，零外链） ---------------- */
@@ -268,6 +346,17 @@ export function AffairsWorkspace({
 
   const { items, busy } = useBatch(files, pack);
   const stats = useMemo(() => computeStats(items), [items]);
+
+  /** 流 4：整批文件解析完成后做一次众数场景识别，统一锁定本批尺子。 */
+  useEffect(() => {
+    if (!onAutoDetect || items.length === 0) return;
+    if (detectedRef.current === items) return;
+    detectedRef.current = items;
+    const docs = items
+      .map((item) => item.parsed)
+      .filter((doc): doc is ParsedDocx => doc !== null);
+    onAutoDetect(detectBatchMajorityPreset(docs));
+  }, [items, onAutoDetect]);
 
   /** 跨文件撞号 + 理由雷同风控（纯前端本地比对）。 */
   const crossAudit = useMemo(() => auditBatchCrossFiles(items), [items]);
@@ -365,12 +454,13 @@ export function AffairsWorkspace({
     if (items.length === 0) return;
     const name = downloadAuditCsv(items, pack);
     setExportStatus(`已导出 ${name}（${items.length} 条记录）`);
+    toast(`已导出审核台账 · ${items.length} 条记录`, 'success');
   };
 
   return (
     <div className="mx-auto w-full max-w-[1200px] px-4 py-6 sm:px-6 sm:py-8">
       <header className="flex flex-wrap items-start gap-3">
-        <span className="mt-1 h-1.5 w-10 rounded-full bg-[#EA580C]" aria-hidden />
+        <span className="mt-1 h-1.5 w-10 rounded-full bg-accent" aria-hidden />
         <div className="min-w-0">
           <h1 className="text-xl font-semibold tracking-tight text-ink sm:text-2xl">
             学工部 / 辅导员工作台
@@ -379,7 +469,7 @@ export function AffairsWorkspace({
             定规矩 → 发全院 → 终审归档，一站式走完。粘贴群通知就能生成本院标准，发一个链接让全院学生用同一把尺子自查。
           </p>
         </div>
-        <span className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-pass/25 bg-pass/[0.08] px-3 py-1.5 text-2xs font-medium text-[#047857]">
+        <span className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-pass/25 bg-pass/[0.08] px-3 py-1.5 text-2xs font-medium text-pass">
           <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
           学生文档不出本机
         </span>
@@ -387,66 +477,140 @@ export function AffairsWorkspace({
 
       {/* ================= 模块 A ================= */}
       <section aria-label="发布本院检查标准" className="mt-6 grid gap-4 lg:grid-cols-12">
-        <div className="card-surface p-5 lg:col-span-7">
+        {/* ---------------- 左：通知原文（溯源高亮视图 ↔ 编辑原文） ---------------- */}
+        <div className="card-surface p-5 lg:col-span-6">
           <div className="flex flex-wrap items-center gap-2">
-            <FileCode2 className="h-4 w-4 text-[#EA580C]" strokeWidth={1.75} aria-hidden />
+            <FileCode2 className="h-4 w-4 text-accent" strokeWidth={1.75} aria-hidden />
             <h2 className="text-sm font-semibold text-ink">第一步 · 粘贴群通知，生成本院标准</h2>
             <div className="ml-auto flex flex-wrap gap-1.5">
               {DEMO_NOTICES.map((notice) => (
-                <Button key={notice.id} size="sm" onClick={() => handleNotice(notice.text)}>
+                <Button key={notice.id} size="sm" onClick={() => handleDemoNotice(notice.text)}>
                   {notice.buttonLabel}
                 </Button>
               ))}
             </div>
           </div>
 
-          <label htmlFor="affairs-notice" className="mt-3 block text-2xs text-muted">
-            把辅导员群里的通知原文粘进来，系统会在本地把它翻译成一条条可勾选的检查要求
-          </label>
-          <textarea
-            id="affairs-notice"
-            value={noticeText}
-            onChange={(event) => handleNotice(event.target.value)}
-            placeholder="例如：电子版统一命名为 班级-学号-姓名-表名；出生年月统一用 2005年04月；申请理由不少于 200 字；表格严禁跨页。"
-            spellCheck={false}
-            className="thin-scroll mt-2 min-h-[150px] w-full resize-y rounded-2xl border border-line bg-canvas p-3 text-xs leading-relaxed text-ink placeholder:text-muted focus:border-accent focus:bg-surface"
-          />
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <span className="text-2xs text-muted">通知原文</span>
+            <button
+              type="button"
+              onClick={() => setNoticeView((view) => (view === 'trace' ? 'edit' : 'trace'))}
+              className="ml-auto rounded-full border border-line bg-surface px-2.5 py-1 text-2xs font-medium text-ink transition-transform transition-colors duration-150 hover:border-accent/40 active:scale-[0.98]"
+            >
+              {noticeView === 'trace' ? '编辑通知原文' : '查看原文溯源'}
+            </button>
+          </div>
+
+          {noticeView === 'edit' || noticeText.trim() === '' ? (
+            <>
+              <label htmlFor="affairs-notice" className="mt-2 block text-2xs text-muted">
+                把辅导员群里的通知原文粘进来，系统会在本地把它翻译成一条条可勾选的检查要求
+              </label>
+              <textarea
+                id="affairs-notice"
+                value={noticeText}
+                onChange={(event) => handleNotice(event.target.value)}
+                placeholder="例如：电子版统一命名为 班级-学号-姓名-表名；出生年月统一用 2005年04月；申请理由不少于 200 字；表格严禁跨页。"
+                spellCheck={false}
+                className="thin-scroll mt-2 min-h-[150px] w-full resize-y rounded-lg border border-line bg-canvas p-3 text-xs leading-relaxed text-ink placeholder:text-muted focus:border-accent focus:bg-surface"
+              />
+            </>
+          ) : (
+            <div className="thin-scroll mt-2 min-h-[150px] max-h-[260px] overflow-y-auto rounded-lg border border-line bg-canvas p-3 text-xs leading-relaxed text-ink">
+              {traceSegments.map((segment, index) =>
+                segment.id === null ? (
+                  <span key={`plain-${index}`}>{segment.text}</span>
+                ) : (
+                  <mark
+                    key={`hit-${segment.id}-${index}`}
+                    ref={(node) => {
+                      if (node) snippetRefs.current.set(segment.id as string, node);
+                      else snippetRefs.current.delete(segment.id as string);
+                    }}
+                    onMouseEnter={() => setHoveredChangeId(segment.id)}
+                    onMouseLeave={() => setHoveredChangeId(null)}
+                    className={`cursor-pointer rounded-sm px-0.5 transition-colors duration-150 ${
+                      hoveredChangeId === segment.id
+                        ? 'bg-accent/20 text-ink'
+                        : 'bg-accent/[0.08] text-ink'
+                    }`}
+                  >
+                    {segment.text}
+                  </mark>
+                ),
+              )}
+            </div>
+          )}
+
+          <p className="mt-2 text-2xs leading-relaxed text-subtle">
+            悬停右侧任意规则，左侧命中的原文片段会实时亮起；反向悬停原文片段，右侧对应规则同步高亮。
+          </p>
+        </div>
+
+        {/* ---------------- 右：解析出的规则卡片 ---------------- */}
+        <div className="card-surface p-5 lg:col-span-6">
+          <div className="flex items-center gap-2">
+            <SlidersHorizontal className="h-4 w-4 text-accent" strokeWidth={1.75} aria-hidden />
+            <h2 className="text-sm font-semibold text-ink">识别出的检查要求</h2>
+            <span className="tabular ml-auto font-mono text-2xs text-subtle">
+              {changes.length} 条
+            </span>
+          </div>
 
           {changes.length === 0 ? (
             <p className="mt-3 text-2xs leading-relaxed text-muted">
               {noticeText.trim() === ''
-                ? '粘贴通知或点右上角演示按钮，识别出的要求会实时出现在下方。'
+                ? '粘贴通知或点左侧演示按钮，识别出的要求会实时出现在这里。'
                 : '没识别出可确定的格式要求，可换个说法试试（命名、日期、字数、跨页、学号位数、字体）。'}
             </p>
           ) : (
             <ul className="mt-3 space-y-2">
-              {changes.map((change) => (
-                <li key={change.id} className="rounded-2xl border border-line bg-canvas px-3 py-2.5">
-                  <label className="flex cursor-pointer items-start gap-2.5">
-                    <input
-                      type="checkbox"
-                      checked={change.enabled}
-                      onChange={() => handleToggle(change.id)}
-                      className="mt-0.5 h-4 w-4 shrink-0 accent-[#EA580C]"
-                    />
-                    <span className="min-w-0 flex-1">
-                      <span className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-medium text-ink">{change.label}</span>
-                      </span>
-                      <span className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-2xs">
-                        <span className="break-all text-muted">{change.beforeValue}</span>
-                        <span className="text-muted" aria-hidden>
-                          →
+              {changes.map((change) => {
+                const active = hoveredChangeId === change.id;
+                return (
+                  <li
+                    key={change.id}
+                    ref={(node) => {
+                      if (node) cardRefs.current.set(change.id, node);
+                      else cardRefs.current.delete(change.id);
+                    }}
+                    onMouseEnter={() => setHoveredChangeId(change.id)}
+                    onMouseLeave={() => setHoveredChangeId(null)}
+                    className={`rounded-lg border px-3 py-2.5 transition-colors duration-150 ${
+                      active ? 'border-accent bg-accent/[0.05]' : 'border-line bg-canvas'
+                    }`}
+                  >
+                    <label className="flex cursor-pointer items-start gap-2.5">
+                      <input
+                        type="checkbox"
+                        checked={change.enabled}
+                        onChange={() => handleToggle(change.id)}
+                        className="mt-0.5 h-4 w-4 shrink-0 accent-accent"
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-medium text-ink">{change.label}</span>
                         </span>
-                        <span className="break-all font-medium text-pass">{change.afterValue}</span>
+                        <span className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-2xs">
+                          <span className="break-all text-muted line-through">
+                            {change.beforeValue}
+                          </span>
+                          <span className="text-muted" aria-hidden>
+                            →
+                          </span>
+                          <span className="break-all font-medium text-accent">
+                            {change.afterValue}
+                          </span>
+                        </span>
+                        <span className="mt-1 block border-l-2 border-line pl-2 text-2xs leading-relaxed text-muted">
+                          命中原文：{change.matchedSnippet}
+                        </span>
                       </span>
-                      <span className="mt-1 block border-l-2 border-line pl-2 text-2xs leading-relaxed text-muted">
-                        命中原文：{change.matchedSnippet}
-                      </span>
-                    </span>
-                  </label>
-                </li>
-              ))}
+                    </label>
+                  </li>
+                );
+              })}
             </ul>
           )}
 
@@ -479,9 +643,9 @@ export function AffairsWorkspace({
           )}
         </div>
 
-        <div className="card-surface flex flex-col p-5 lg:col-span-5">
+        <div className="card-surface flex flex-col p-5 lg:col-span-12">
           <div className="flex items-center gap-2">
-            <Link2 className="h-4 w-4 text-[#EA580C]" strokeWidth={1.75} aria-hidden />
+            <Link2 className="h-4 w-4 text-accent" strokeWidth={1.75} aria-hidden />
             <h2 className="text-sm font-semibold text-ink">第二步 · 生成本院专属自查链接</h2>
           </div>
 
@@ -489,7 +653,7 @@ export function AffairsWorkspace({
             链接把「本院标准」直接编码在网址里，不需要服务器。学生打开就自动切到学生自查，并套用你的标准。
           </p>
 
-          <dl className="mt-3 grid grid-cols-[76px_1fr] gap-x-3 gap-y-1.5 rounded-2xl border border-line bg-canvas px-3 py-3 text-2xs">
+          <dl className="mt-3 grid grid-cols-[76px_1fr] gap-x-3 gap-y-1.5 rounded-lg border border-line bg-canvas px-3 py-3 text-2xs">
             {summary.map((row) => (
               <div key={row.label} className="contents">
                 <dt className="text-muted">{row.label}</dt>
@@ -521,7 +685,7 @@ export function AffairsWorkspace({
             maxLength={40}
             onChange={(event) => setCollegeLabel(event.target.value)}
             placeholder="例如：机电学院学工办"
-            className="mt-1 w-full rounded-2xl border border-line bg-canvas px-3 py-2 text-xs text-ink placeholder:text-muted focus:border-accent focus:bg-surface"
+            className="mt-1 w-full rounded-lg border border-line bg-canvas px-3 py-2 text-xs text-ink placeholder:text-muted focus:border-accent focus:bg-surface"
           />
 
           <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -568,7 +732,7 @@ export function AffairsWorkspace({
                 readOnly
                 value={shareUrl}
                 onFocus={(event) => event.currentTarget.select()}
-                className="mt-1 w-full rounded-2xl border border-line bg-canvas px-3 py-2 font-mono text-2xs text-ink"
+                className="mt-1 w-full rounded-lg border border-line bg-canvas px-3 py-2 font-mono text-2xs text-ink"
               />
               <a
                 href={shareUrl}
@@ -583,9 +747,9 @@ export function AffairsWorkspace({
 
           {/* 真实可扫二维码实时预览：可直接投影到班会 PPT */}
           {shareUrl && (
-            <div className="mt-3 rounded-2xl border border-line bg-canvas p-3">
+            <div className="mt-3 rounded-lg border border-line bg-canvas p-3">
               <p className="flex items-center gap-1.5 text-2xs font-medium text-ink">
-                <QrCode className="h-3.5 w-3.5 text-[#EA580C]" strokeWidth={1.75} aria-hidden />
+                <QrCode className="h-3.5 w-3.5 text-accent" strokeWidth={1.75} aria-hidden />
                 真实可扫二维码（可直接投影到班会 PPT）
               </p>
               {qrDataUrl ? (
@@ -594,7 +758,7 @@ export function AffairsWorkspace({
                   alt="本院专属自查链接二维码"
                   width={168}
                   height={168}
-                  className="mx-auto mt-2 block h-[168px] w-[168px] rounded-xl bg-white p-1"
+                  className="mx-auto mt-2 block h-[168px] w-[168px] rounded-md bg-white p-1"
                 />
               ) : (
                 <p className="mt-2 text-2xs text-muted">
@@ -615,7 +779,7 @@ export function AffairsWorkspace({
       {/* ================= 模块 B ================= */}
       <section aria-label="院级批量终审" className="card-surface mt-6 p-5">
         <div className="flex flex-wrap items-center gap-2">
-          <Users className="h-4 w-4 text-[#EA580C]" strokeWidth={1.75} aria-hidden />
+          <Users className="h-4 w-4 text-accent" strokeWidth={1.75} aria-hidden />
           <h2 className="text-sm font-semibold text-ink">第三步 · 院级批量终审与导出审核台账</h2>
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <Button
@@ -635,7 +799,7 @@ export function AffairsWorkspace({
                 ) : undefined
               }
             >
-              一键载入演示数据
+              一键载入演示数据（{BATCH_DEMO_FILE_COUNT} 份）
             </Button>
             <Button
               size="sm"
@@ -667,6 +831,7 @@ export function AffairsWorkspace({
                 清空
               </Button>
             )}
+            {items.length > 0 && <PrivacyMaskToggle className="ml-auto" />}
           </div>
           <input
             ref={inputRef}
@@ -683,13 +848,22 @@ export function AffairsWorkspace({
         </div>
 
         <div
-          onDragOver={(event) => event.preventDefault()}
+          onDragOver={(event) => {
+            event.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
           onDrop={(event) => {
             event.preventDefault();
+            setDragging(false);
             const dropped = Array.from(event.dataTransfer.files);
             if (dropped.length > 0) void handleFiles(dropped);
           }}
-          className="mt-3 rounded-2xl border border-dashed border-line bg-canvas px-4 py-6 text-center"
+          className={`mt-3 rounded-lg border border-dashed px-4 py-6 text-center transition-transform transition-colors duration-150 ${
+            dragging
+              ? 'scale-[1.01] border-accent bg-accent/[0.05]'
+              : 'border-line bg-canvas'
+          }`}
         >
           <p className="text-sm font-medium text-ink">
             把全院材料或整个年级的 .zip 压缩包拖到这里
@@ -700,7 +874,7 @@ export function AffairsWorkspace({
         </div>
 
         {uploadError && (
-          <p role="alert" className="mt-3 rounded-2xl border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">
+          <p role="alert" className="mt-3 rounded-lg border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">
             {uploadError}
           </p>
         )}
@@ -709,29 +883,36 @@ export function AffairsWorkspace({
         {items.length > 0 && (
           <>
             <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="rounded-2xl border border-line bg-canvas px-4 py-3">
-                <span className="text-2xs text-muted">终审份数</span>
+              <div className="border-l border-line pl-3">
+                <span className="text-2xs text-subtle">终审份数</span>
                 <p className="tabular mt-1 text-2xl font-semibold text-ink">{stats.total}</p>
               </div>
-              <div className="rounded-2xl border border-line bg-canvas px-4 py-3">
-                <span className="text-2xs text-muted">一次通过</span>
+              <div className="border-l border-line pl-3">
+                <span className="text-2xs text-subtle">一次通过</span>
                 <p className="tabular mt-1 text-2xl font-semibold text-pass">{stats.passed}</p>
               </div>
-              <div className="rounded-2xl border border-line bg-canvas px-4 py-3">
-                <span className="text-2xs text-muted">需退回修改</span>
+              <div className="border-l border-line pl-3">
+                <span className="text-2xs text-subtle">需退回修改</span>
                 <p className="tabular mt-1 text-2xl font-semibold text-error">{stats.rejected}</p>
               </div>
-              <div className="rounded-2xl border border-line bg-canvas px-4 py-3">
-                <span className="text-2xs text-muted">全院合规率</span>
-                <p className="tabular mt-1 text-2xl font-semibold text-ink">
-                  {stats.complianceRate}%
-                </p>
+              <div className="flex items-center gap-3 border-l border-line pl-3">
+                <CircularProgress
+                  value={stats.complianceRate}
+                  size={52}
+                  strokeWidth={3}
+                  tone={stats.complianceRate >= 100 ? 'pass' : 'accent'}
+                  ariaLabel={`全院合规通过率 ${stats.complianceRate}%`}
+                />
+                <div>
+                  <span className="text-2xs text-subtle">合规通过率</span>
+                  <p className="mt-0.5 text-2xs text-subtle">全院合格占比</p>
+                </div>
               </div>
             </div>
 
             <div className="mt-5">
               <div className="flex items-center gap-2">
-                <BarChart3 className="h-4 w-4 text-[#EA580C]" strokeWidth={1.75} aria-hidden />
+                <BarChart3 className="h-4 w-4 text-accent" strokeWidth={1.75} aria-hidden />
                 <h3 className="text-xs font-semibold text-ink">高频卡点分布</h3>
                 <span className="text-2xs text-muted">按出现次数排序</span>
               </div>
@@ -745,7 +926,7 @@ export function AffairsWorkspace({
                         <p className="truncate text-xs text-ink">{bar.headline}</p>
                         <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-canvas">
                           <div
-                            className="h-full rounded-full bg-[#EA580C]"
+                            className="h-full rounded-full bg-accent"
                             style={{ width: `${Math.max(8, Math.round((bar.count / maxBar) * 100))}%` }}
                           />
                         </div>
@@ -760,7 +941,7 @@ export function AffairsWorkspace({
             <div className="mt-5">
               <h3 className="text-xs font-semibold text-ink">终审明细</h3>
               {(crossAudit.collisions.length > 0 || crossAudit.plagiarism.length > 0) && (
-                <div className="mt-2 space-y-1.5 rounded-2xl border border-error/30 bg-error/5 px-3 py-2 text-2xs">
+                <div className="mt-2 space-y-1.5 rounded-lg border border-error/30 bg-error/5 px-3 py-2 text-2xs">
                   <p className="font-medium text-error">跨文件风险警示（纯本地比对）</p>
                   {crossAudit.collisions.map((collision) => (
                     <p key={`${collision.kind}-${collision.value}`} className="break-all text-muted">
@@ -776,7 +957,7 @@ export function AffairsWorkspace({
                   ))}
                 </div>
               )}
-              <ul className="mt-2 divide-y divide-line rounded-2xl border border-line">
+              <ul className="mt-2 divide-y divide-line rounded-lg border border-line">
                 {displayItems.map((item) => {
                   const result = item.result;
                   const name =
@@ -806,8 +987,8 @@ export function AffairsWorkspace({
                       <span
                         className={`rounded-full px-2 py-0.5 text-2xs font-medium ${
                           result?.passed
-                            ? 'bg-pass/10 text-[#047857]'
-                            : 'bg-error/10 text-[#C62828]'
+                            ? 'bg-pass/10 text-pass'
+                            : 'bg-error/10 text-error'
                         }`}
                       >
                         {result ? (result.passed ? '通过' : '需退回修改') : '无法解析'}
