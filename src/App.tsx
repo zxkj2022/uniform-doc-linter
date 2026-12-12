@@ -521,7 +521,7 @@ function AppShell() {
     : null;
 
   return (
-    <div className="canvas-grid flex min-h-dvh flex-col">
+    <div className="flex min-h-dvh flex-col">
       <TopBar
         nav={nav}
         onNavChange={handleNavChange}
@@ -577,8 +577,8 @@ function AppShell() {
       {nav === 'student' && autoNotice && !sharedNotice && (
         <div role="status" className="border-b border-line bg-surface px-4 py-2 sm:px-6">
           <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-3 gap-y-1">
-            <p className="flex items-center gap-2 text-xs text-ink">
-              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden />
+            <p className="auto-tag flex items-center gap-2 px-2 py-1 text-xs">
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-signal" aria-hidden />
               {autoNotice.kind === 'high'
                 ? `已自动识别为《${getPresetById(autoNotice.presetId)?.scenario ?? autoNotice.presetId}》· 点击可改选`
                 : '未归入常见 9 类表，已启用「通用公文基础校验」防误报 · 手动指定场景'}

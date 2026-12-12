@@ -260,7 +260,7 @@ export function UploadPanel({
               const files = Array.from(event.dataTransfer.files);
               if (files.length > 0) onFiles(files);
             }}
-            className={`mt-5 rounded-lg border border-dashed transition-transform transition-colors duration-150 ${
+            className={`canvas-grid mt-5 rounded-lg border border-dashed transition-transform duration-150 ${
               dragging
                 ? 'scale-[1.01] border-accent bg-accent/[0.05]'
                 : 'border-line bg-surface hover:border-accent/40'

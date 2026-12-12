@@ -873,7 +873,7 @@ export function AffairsWorkspace({
             const dropped = Array.from(event.dataTransfer.files);
             if (dropped.length > 0) void handleFiles(dropped);
           }}
-          className={`mt-3 rounded-lg border border-dashed px-4 py-6 text-center transition-transform transition-colors duration-150 ${
+          className={`canvas-grid mt-3 rounded-lg border border-dashed px-4 py-6 text-center transition-transform duration-150 ${
             dragging
               ? 'scale-[1.01] border-accent bg-accent/[0.05]'
               : 'border-line bg-canvas'

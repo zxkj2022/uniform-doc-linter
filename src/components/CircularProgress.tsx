@@ -1,29 +1,6 @@
-/**
- * CircularProgress.tsx — 纯 SVG 细圆环百分比 / 得分组件.
- *
- * 对标 Tremor `ProgressCircle` 的克制语言 + Magic UI `AnimatedCircularProgressBar`
- * 的 `stroke-dashoffset` 过渡，**零第三方依赖**（纯 React + SVG）。
- *
- * 设计约束：
- *  - 圆角端点（`strokeLinecap="round"`）、暖灰轨道（`#E7E5E4`）；
- *  - 只动 `stroke-dashoffset`（`350ms ease-out`），尊重 `prefers-reduced-motion`；
- *  - 中心数字一律 `tabular-nums`，滚升过程不抖动；
- *  - 语义色只出现在这条细弧上，绝不铺满底色。
- */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 export type CircularTone = 'accent' | 'pass' | 'warning' | 'error' | 'muted';
-
-const TONE_STROKE: Record<CircularTone, string> = {
-  accent: '#1E3A5F',
-  pass: '#15803D',
-  warning: '#B45309',
-  error: '#DC2626',
-  muted: '#71717A',
-};
-
-/** 暖灰轨道，与全站 1px 细边框同色。 */
-const TRACK_STROKE = '#E7E5E4';
 
 export interface CircularProgressProps {
   /** 当前值（会被 clamp 到 `[0, max]`）。 */
@@ -58,15 +35,14 @@ function usePrefersReducedMotion(): boolean {
   return reduced;
 }
 
-/** 约 350ms 内把数字从旧值滚到新值，只在渲染层做，不触碰任何业务数据。 */
-function useAnimatedNumber(target: number, reduced: boolean, durationMs = 350): number {
+function useAnimatedNumber(target: number): number {
+  const reduced = usePrefersReducedMotion();
   const [display, setDisplay] = useState(target);
   const fromRef = useRef(target);
 
   useEffect(() => {
     const from = fromRef.current;
-    if (from === target) return;
-    if (reduced) {
+    if (from === target || reduced) {
       fromRef.current = target;
       setDisplay(target);
       return;
@@ -74,22 +50,19 @@ function useAnimatedNumber(target: number, reduced: boolean, durationMs = 350): 
     let frame = 0;
     const started = performance.now();
     const tick = (now: number): void => {
-      const progress = Math.min(1, (now - started) / durationMs);
+      const progress = Math.min(1, Math.max(0, now - started) / 240);
       // ease-out：先快后慢，落在目标值上。
       const eased = 1 - (1 - progress) ** 3;
       const next = from + (target - from) * eased;
+      fromRef.current = next;
       setDisplay(next);
       if (progress < 1) frame = window.requestAnimationFrame(tick);
-      else fromRef.current = target;
     };
     frame = window.requestAnimationFrame(tick);
-    return () => {
-      window.cancelAnimationFrame(frame);
-      fromRef.current = target;
-    };
-  }, [target, reduced, durationMs]);
+    return () => window.cancelAnimationFrame(frame);
+  }, [target, reduced]);
 
-  return display;
+  return reduced ? target : display;
 }
 
 export function CircularProgress({
@@ -103,7 +76,6 @@ export function CircularProgress({
   ariaLabel,
   className = '',
 }: CircularProgressProps) {
-  const reduced = usePrefersReducedMotion();
   const safeMax = max > 0 ? max : 1;
   const clamped = Math.max(0, Math.min(safeMax, value));
   const ratio = clamped / safeMax;

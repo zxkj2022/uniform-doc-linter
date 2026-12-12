@@ -4,209 +4,94 @@
 
 @layer base {
   :root {
-    /* 纸面精校 · 精密出版工具：90% 留给暖纸灰与纯白 */
-    --bg: #f8f8f6;
-    --surface: #ffffff;
-    --ink: #18181b;
-    --muted: #52525b;
-    --subtle: #71717a;
-    --accent: #1e3a5f;
-    --accent-hover: #172e4d;
-    --border: #e7e5e4;
-    --error: #dc2626;
-    --warning: #b45309;
-    --pass: #15803d;
-  }
-
-  html {
-    font-feature-settings: 'tnum' 0;
+    --bg: theme(colors.canvas);
+    --surface: theme(colors.surface);
+    --ink: theme(colors.ink);
+    --muted: theme(colors.muted);
+    --subtle: theme(colors.subtle);
+    --accent: theme(colors.accent);
+    --accent-hover: theme(colors.accent-hover);
+    --signal: theme(colors.signal);
+    --border: theme(colors.line);
+    --error: theme(colors.error);
+    --warning: theme(colors.warning);
+    --pass: theme(colors.pass);
     -webkit-tap-highlight-color: transparent;
   }
 
-  body {
-    background-color: var(--bg);
-    color: var(--ink);
-    overflow-x: hidden;
-  }
-
-  /* Focus ring: single accent outline, visible on keyboard only. */
-  :focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
+  body { background: var(--bg); color: var(--ink); }
+  table { font-variant-numeric: tabular-nums; }
 }
 
 @layer components {
-  .tabular {
+  .tabular, .tabular-nums, .font-mono {
+    font-family: theme(fontFamily.mono);
     font-variant-numeric: tabular-nums;
   }
-
-  /* Swiss grid hairlines: 1px, never blurred. */
-  .hairline {
-    border-color: var(--border);
-  }
-
-  /* 暖纸灰画布 + 极淡中性点阵：留白仍有秩序感，但绝不抢内容 */
+  .hairline { border-color: var(--border); }
   .canvas-grid {
-    background-color: var(--bg);
-    background-image: radial-gradient(rgba(24, 24, 27, 0.045) 1px, transparent 1.2px);
-    background-size: 24px 24px;
-    background-position: -1px -1px;
+    background-image: radial-gradient(rgb(15 23 42 / 5%) 1px, transparent 1.2px);
+    background-size: 18px 18px;
   }
-
-  /* 纸面工作区：1px 细边框 + 极轻层次，几乎不用阴影 */
-  .card-surface {
-    border-radius: 0.75rem;
+  .card-surface, .graphite {
+    border-radius: theme(borderRadius.xl);
     border: 1px solid var(--border);
     background-color: var(--surface);
-    box-shadow: 0 1px 2px 0 rgba(24, 24, 27, 0.04);
   }
-
-  /* 双向联动：定位到目标单元格时的 200ms 轻柔外框脉冲 */
-  .cell-flash {
-    animation: cell-flash 200ms ease-out 1;
+  .graphite {
+    background-color: theme(colors.graphite);
+    border-color: rgb(255 255 255 / 10%);
+    color: #f1f5f9;
   }
-
-  /* 一键修复后的 300ms 墨绿确认高光 */
+  .auto-tag {
+    background: rgb(6 182 212 / 10%);
+    color: #0e7490;
+    border-radius: 10px;
+  }
+  .cell-flash { animation: cell-flash 200ms ease-out; }
   .cell-confirm {
-    animation: cell-confirm 300ms ease-out 1;
+    background-color: #dcfce7;
+    box-shadow: inset 0 0 0 1px var(--pass);
+    animation: cell-confirm 180ms cubic-bezier(.2,.85,.4,1.4);
   }
-
-  /* 悬停「修复」按钮时，左侧单元格的淡色预览态 */
-  .cell-preview {
-    background-color: rgba(30, 58, 95, 0.07);
-  }
-
-  /* 修复通关后的分数跃迁（仅 transform / opacity） */
-  .score-pop {
-    animation: score-pop 220ms cubic-bezier(0.16, 1, 0.3, 1) 1;
-  }
-
-  /* 载入 / 修复时的克制扫描光效：只动 transform + opacity */
+  .cell-preview { background-color: rgb(6 182 212 / 8%); }
+  .score-pop { animation: score-pop 220ms ease-out; }
   .scan-sweep {
-    animation: scan-sweep 900ms linear infinite;
-  }
-
-  /* 抽屉 / 遮罩 200ms 过渡 */
-  .drawer-enter {
-    animation: drawer-in 200ms cubic-bezier(0.16, 1, 0.3, 1) 1;
-  }
-
-  .fade-in {
-    animation: fade-in 150ms ease-out 1;
-  }
-
-  /* 已修好的报错卡：200ms 平滑淡出收起 */
-  .fade-out {
-    animation: fade-out 200ms ease-out 1 forwards;
-  }
-}
-
-@keyframes cell-flash {
-  0% {
-    box-shadow: 0 0 0 0 rgba(30, 58, 95, 0.45);
-  }
-  100% {
-    box-shadow: 0 0 0 6px rgba(30, 58, 95, 0);
-  }
-}
-
-@keyframes cell-confirm {
-  0% {
-    background-color: rgba(21, 128, 61, 0.16);
-  }
-  100% {
-    background-color: transparent;
-  }
-}
-
-@keyframes score-pop {
-  0% {
-    transform: translateY(4px) scale(0.96);
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 10;
+    background: linear-gradient(transparent calc(100% - 24px), rgb(6 182 212 / 12%) calc(100% - 1px), var(--signal) calc(100% - 1px));
     opacity: 0;
+    animation: scan-sweep 300ms linear;
   }
-  100% {
-    transform: translateY(0) scale(1);
-    opacity: 1;
-  }
+  .drawer-enter { animation: drawer-in 200ms ease-out; }
+  .fade-in { animation: fade-in 150ms ease-out; }
+  .fade-out { animation: fade-out 200ms ease-out forwards; }
 }
 
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.graphite :focus-visible {
+  outline: 2px solid theme(colors.highlight);
+  outline-offset: -2px;
+}
+@keyframes cell-flash { from { opacity: .65; } }
+@keyframes cell-confirm { from { transform: scale(.98); } to { transform: scale(1); } }
+@keyframes score-pop { from { transform: translateY(4px); opacity: 0; } }
 @keyframes scan-sweep {
-  0% {
-    transform: translateX(-100%);
-    opacity: 0;
-  }
-  20% {
-    opacity: 1;
-  }
-  80% {
-    opacity: 1;
-  }
-  100% {
-    transform: translateX(300%);
-    opacity: 0;
-  }
+  from { transform: translateY(-100%); opacity: 0; }
+  10%, 85% { opacity: 1; }
+  to { transform: translateY(0); opacity: 0; }
 }
-
-@keyframes drawer-in {
-  0% {
-    transform: translateX(16px);
-    opacity: 0;
-  }
-  100% {
-    transform: translateX(0);
-    opacity: 1;
-  }
-}
-
-@keyframes fade-in {
-  0% {
-    opacity: 0;
-  }
-  100% {
-    opacity: 1;
-  }
-}
-
-@keyframes fade-out {
-  0% {
-    opacity: 1;
-    transform: translateY(0);
-  }
-  100% {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-}
+@keyframes drawer-in { from { transform: translateX(16px); opacity: 0; } }
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes fade-out { to { opacity: 0; transform: translateY(-4px); } }
 
 @media (prefers-reduced-motion: reduce) {
-  .cell-flash,
-  .cell-confirm,
-  .score-pop,
-  .drawer-enter,
-  .fade-in,
-  .fade-out {
-    animation: none;
-  }
-  * {
-    transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
-  }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .scan-sweep { display: none; }
 }
-
-/* Scrollbars stay quiet and thin inside dense panes. */
-.thin-scroll {
-  scrollbar-width: thin;
-  scrollbar-color: #d6d3d1 transparent;
-}
-.thin-scroll::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-.thin-scroll::-webkit-scrollbar-thumb {
-  background-color: #d6d3d1;
-  border-radius: 9999px;
-}
-.thin-scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
+.thin-scroll { scrollbar-width: thin; scrollbar-color: #94a3b8 transparent; }
