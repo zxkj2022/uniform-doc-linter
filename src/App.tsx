@@ -511,11 +511,6 @@ function AppShell() {
     void loadSingleSample(1);
   }, [loadSingleSample]);
 
-  const presetLabel = useMemo(
-    () => getPresetById(activePresetId ?? '')?.shortLabel ?? '自定义标准',
-    [activePresetId],
-  );
-
   const sceneLabel = useMemo(() => {
     if (activePresetId === null) return '自定义标准';
     return sceneModeLabel(sceneMode, detectedPresetId);
@@ -808,10 +803,6 @@ function AppShell() {
           />
         </Suspense>
       )}
-
-      <span className="sr-only" aria-live="polite">
-        当前场景预设：{presetLabel}
-      </span>
     </div>
   );
 }

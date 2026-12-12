@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   Check,
-  ChevronDown,
   Copy,
   FileSpreadsheet,
   Loader2,
@@ -68,6 +67,7 @@ export interface ReviewMember {
 }
 
 type Filter = 'all' | 'failed';
+type BatchTab = 'risk' | 'roster' | 'reject';
 
 async function copyText(text: string): Promise<boolean> {
   try {
@@ -111,10 +111,9 @@ export function BatchWorkspace({
     onAutoDetect(detectBatchMajorityPreset(docs));
   }, [items, onAutoDetect]);
   const [filter, setFilter] = useState<Filter>('all');
+  const [batchTab, setBatchTab] = useState<BatchTab>('risk');
   const [status, setStatus] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
-  const [previewOpen, setPreviewOpen] = useState(true);
-  const [rosterOpen, setRosterOpen] = useState(false);
   const [rosterText, setRosterText] = useState('');
   const [rosterStatus, setRosterStatus] = useState<string | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
@@ -211,6 +210,11 @@ export function BatchWorkspace({
     () => items.filter((item) => (item.result?.autoFixableCount ?? 0) > 0).length,
     [items],
   );
+  /** 需退回本人补填的份数 = 需退回修改份数 - 可自动修复份数。 */
+  const needManualCount = Math.max(0, stats.rejected - fixableCount);
+  /** 三 Tab 的计数徽章：跨文件风控 / 花名册对账 / 群催改清单。 */
+  const riskCount = displayCrossAudit.collisions.length + displayCrossAudit.plagiarism.length;
+  const rosterIssueCount = displayRosterDiff.missing.length + displayRosterDiff.duplicates.length;
 
   const handleCopy = async (): Promise<void> => {
     const ok = await copyText(rejectMessage);
@@ -234,7 +238,6 @@ export function BatchWorkspace({
    */
   const handleFillDemoRoster = (): void => {
     setRosterText(DEMO_ROSTER_TEXT);
-    setRosterOpen(true);
     const allDemo =
       files.length > 0 && files.every((file) => DEMO_SAMPLES.some((s) => s.fileName === file.name));
     const hasDuplicate = rosterDiff.duplicates.length > 0;
@@ -385,6 +388,11 @@ export function BatchWorkspace({
             一键批量修复并导出全班 ZIP
             <span className="tabular font-mono text-2xs text-muted">（{fixableCount} 份可修）</span>
           </Button>
+          {needManualCount > 0 && (
+            <span className="text-2xs leading-relaxed text-warning">
+              其余 {needManualCount} 份含占位废话 / 缺关键信息，需退回本人补填
+            </span>
+          )}
           <Button
             variant="ghost"
             onClick={onReset}
@@ -405,99 +413,96 @@ export function BatchWorkspace({
         </div>
       </section>
 
-      {/* ---------------- 跨文件风控警示区 ---------------- */}
-      {(displayCrossAudit.collisions.length > 0 || displayCrossAudit.plagiarism.length > 0) && (
-        <section aria-label="跨文件风险警示" className="card-surface mt-4 shrink-0 overflow-hidden">
-          <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2">
-            <ShieldAlert className="h-4 w-4 text-error" strokeWidth={1.5} aria-hidden />
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
-              跨文件风险警示（撞号查重 · 理由雷同）
-            </h2>
-            <span className="ml-auto text-2xs text-muted">纯本地比对，不上传任何学生信息</span>
-          </div>
-          <div className="thin-scroll max-h-[220px] space-y-2 overflow-y-auto px-4 py-3">
-            {displayCrossAudit.collisions.map((collision) => (
-              <div
-                key={`${collision.kind}-${collision.value}`}
-                className="rounded-lg border border-line border-l-2 border-l-error bg-surface px-3 py-2 text-2xs"
-              >
-                <p className="font-medium text-error">
-                  撞号预警 · {SENSITIVE_ID_LABEL[collision.kind]}完全相同（{collision.value}）
-                </p>
-                <ul className="mt-1 space-y-0.5">
-                  {collision.members.map((member) => (
-                    <li key={member.id} className="break-all font-mono text-muted">
-                      {member.name || '（未识别姓名）'} · {member.fileName}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
-            {displayCrossAudit.plagiarism.map((pair) => (
-              <div
-                key={`${pair.a.id}-${pair.b.id}`}
-                className="rounded-lg border border-line border-l-2 border-l-warning bg-surface px-3 py-2 text-2xs"
-              >
-                <p className="font-medium text-warning">
-                  雷同预警 · 去噪后相似度 {Math.round(pair.similarity * 100)}%
-                </p>
-                <p className="mt-1 break-all font-mono text-muted">
-                  {pair.a.name || pair.a.fileName} ↔ {pair.b.name || pair.b.fileName}
-                </p>
-                {pair.matchedSnippet && (
-                  <p className="mt-1 border-l-2 border-line pl-2 leading-relaxed text-muted">
-                    重合片段：{pair.matchedSnippet.slice(0, 60)}
-                    {pair.matchedSnippet.length > 60 ? '…' : ''}
-                  </p>
-                )}
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      <section aria-label="花名册对账" className="card-surface mt-4 shrink-0 overflow-hidden">
-        <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
-          <button
-            type="button"
-            onClick={() => setRosterOpen((open) => !open)}
-            aria-expanded={rosterOpen}
-            aria-controls="roster-diff-body"
-            className="inline-flex items-center gap-1.5 rounded border border-transparent px-1 py-0.5 text-left transition-colors duration-150 hover:text-ink"
-          >
-            <ChevronDown
-              className={`h-4 w-4 text-muted transition-transform duration-150 ${
-                rosterOpen ? '' : '-rotate-90'
-              }`}
-              strokeWidth={1.5}
-              aria-hidden
-            />
-            <Users className="h-4 w-4 text-accent" strokeWidth={1.5} aria-hidden />
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
-              花名册对账（查缺交 / 重交）
-            </h2>
-          </button>
-          <CircularProgress
-            value={rosterSubmittedRate}
-            size={32}
-            strokeWidth={2.5}
-            tone={rosterSubmittedRate >= 100 ? 'pass' : 'accent'}
-            ariaLabel={`花名册已提交率 ${rosterSubmittedRate}%`}
-          />
-          <Button
+      {/* ---------------- 批审工具箱：跨文件风控 / 花名册对账 / 群催改清单 3 Tab ---------------- */}
+      <section aria-label="批审工具箱" className="card-surface mt-4 shrink-0 overflow-hidden">
+        <div className="border-b border-line px-4 py-2.5">
+          <Segmented<BatchTab>
             size="sm"
-            className="ml-auto"
-            onClick={handleFillDemoRoster}
-            disabled={busy}
-            icon={<Users className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden />}
-          >
-            一键填入演示全班名单
-          </Button>
+            ariaLabel="批审工具箱切换"
+            value={batchTab}
+            onChange={setBatchTab}
+            options={[
+              { value: 'risk', label: '跨文件风控', count: riskCount },
+              { value: 'roster', label: '花名册对账', count: rosterIssueCount },
+              { value: 'reject', label: '群催改清单', count: stats.rejected },
+            ]}
+          />
         </div>
 
-        {rosterOpen && (
-          <div id="roster-diff-body" className="px-4 py-3">
-            <label htmlFor="roster-paste" className="block text-2xs text-muted">
+        {batchTab === 'risk' && (
+          <div className="px-4 py-3">
+            <p className="flex items-center gap-1.5 text-2xs text-muted">
+              <ShieldAlert className="h-3.5 w-3.5 text-error" strokeWidth={1.5} aria-hidden />
+              撞号查重 · 理由雷同 · 纯本地比对，不上传任何学生信息
+            </p>
+            {riskCount === 0 ? (
+              <p className="mt-2 text-2xs text-muted">未发现跨文件撞号或申请理由雷同。</p>
+            ) : (
+              <div className="thin-scroll mt-2 max-h-[220px] space-y-2 overflow-y-auto">
+                {displayCrossAudit.collisions.map((collision) => (
+                  <div
+                    key={`${collision.kind}-${collision.value}`}
+                    className="rounded-lg border border-line border-l-2 border-l-error bg-surface px-3 py-2 text-2xs"
+                  >
+                    <p className="font-medium text-error">
+                      撞号预警 · {SENSITIVE_ID_LABEL[collision.kind]}完全相同（{collision.value}）
+                    </p>
+                    <ul className="mt-1 space-y-0.5">
+                      {collision.members.map((member) => (
+                        <li key={member.id} className="break-all font-mono text-muted">
+                          {member.name || '（未识别姓名）'} · {member.fileName}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+                {displayCrossAudit.plagiarism.map((pair) => (
+                  <div
+                    key={`${pair.a.id}-${pair.b.id}`}
+                    className="rounded-lg border border-line border-l-2 border-l-warning bg-surface px-3 py-2 text-2xs"
+                  >
+                    <p className="font-medium text-warning">
+                      雷同预警 · 去噪后相似度 {Math.round(pair.similarity * 100)}%
+                    </p>
+                    <p className="mt-1 break-all font-mono text-muted">
+                      {pair.a.name || pair.a.fileName} ↔ {pair.b.name || pair.b.fileName}
+                    </p>
+                    {pair.matchedSnippet && (
+                      <p className="mt-1 border-l-2 border-line pl-2 leading-relaxed text-muted">
+                        重合片段：{pair.matchedSnippet.slice(0, 60)}
+                        {pair.matchedSnippet.length > 60 ? '…' : ''}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {batchTab === 'roster' && (
+          <div className="px-4 py-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <CircularProgress
+                value={rosterSubmittedRate}
+                size={32}
+                strokeWidth={2.5}
+                tone={rosterSubmittedRate >= 100 ? 'pass' : 'accent'}
+                ariaLabel={`花名册已提交率 ${rosterSubmittedRate}%`}
+              />
+              <span className="text-2xs text-muted">花名册已提交率（查缺交 / 重交）</span>
+              <Button
+                size="sm"
+                className="ml-auto"
+                onClick={handleFillDemoRoster}
+                disabled={busy}
+                icon={<Users className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden />}
+              >
+                一键填入演示全班名单
+              </Button>
+            </div>
+
+            <label htmlFor="roster-paste" className="mt-3 block text-2xs text-muted">
               把班级名单整段粘进来（每行「学号 姓名」「姓名 学号」「学号,姓名」或纯姓名都行，表头和序号会自动跳过）
             </label>
             <textarea
@@ -601,42 +606,23 @@ export function BatchWorkspace({
             {rosterStatus && <p className="mt-3 font-mono text-2xs text-muted">{rosterStatus}</p>}
           </div>
         )}
-      </section>
 
-      <section aria-label="班级群退回修改清单预览" className="card-surface mt-4 shrink-0 overflow-hidden">
-        <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
-          <button
-            type="button"
-            onClick={() => setPreviewOpen((open) => !open)}
-            aria-expanded={previewOpen}
-            aria-controls="reject-preview-body"
-            className="inline-flex items-center gap-1.5 rounded border border-transparent px-1 py-0.5 text-left transition-colors duration-150 hover:text-ink"
-          >
-            <ChevronDown
-              className={`h-4 w-4 text-muted transition-transform duration-150 ${
-                previewOpen ? '' : '-rotate-90'
-              }`}
-              strokeWidth={1.5}
-              aria-hidden
-            />
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
-              班级群退回修改清单预览
-            </h2>
-          </button>
-          <Button
-            size="sm"
-            variant="primary"
-            className="ml-auto"
-            onClick={() => void handleCopy()}
-            disabled={busy || items.length === 0}
-            icon={<Copy className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden />}
-          >
-            一键复制清单
-          </Button>
-        </div>
-        {previewOpen && (
-          <div id="reject-preview-body" className="bg-canvas/70 px-4 py-3">
-            <pre className="thin-scroll max-h-[320px] overflow-auto whitespace-pre-wrap break-words font-sans text-xs leading-relaxed text-ink">
+        {batchTab === 'reject' && (
+          <div className="px-4 py-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-2xs text-muted">可直接复制发到班级群，逐人列出需修改项</span>
+              <Button
+                size="sm"
+                variant="primary"
+                className="ml-auto"
+                onClick={() => void handleCopy()}
+                disabled={busy || items.length === 0}
+                icon={<Copy className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden />}
+              >
+                一键复制清单
+              </Button>
+            </div>
+            <pre className="thin-scroll mt-2 max-h-[320px] overflow-auto whitespace-pre-wrap break-words font-sans text-xs leading-relaxed text-ink">
               {displayRejectMessage}
             </pre>
           </div>
@@ -667,8 +653,8 @@ export function BatchWorkspace({
 
         <div className="hidden grid-cols-[minmax(0,1.6fr)_96px_96px_120px_140px] gap-2 border-b border-line bg-canvas px-4 py-2 text-2xs uppercase tracking-wide text-muted sm:grid">
           <span>成员 / 文件</span>
-          <span>Error</span>
-          <span>Warning</span>
+          <span>必须改</span>
+          <span>建议改</span>
           <span>可自动修复</span>
           <span className="text-right">状态与操作</span>
         </div>
@@ -739,11 +725,11 @@ export function BatchWorkspace({
                     <>
                       <div className="flex flex-wrap items-center gap-3 sm:contents">
                         <span className="tabular font-mono text-2xs text-ink sm:text-sm">
-                          <span className="text-muted sm:hidden">Error </span>
+                          <span className="text-muted sm:hidden">必须改 </span>
                           {result?.errorCount ?? 0}
                         </span>
                         <span className="tabular font-mono text-2xs text-ink sm:text-sm">
-                          <span className="text-muted sm:hidden">Warning </span>
+                          <span className="text-muted sm:hidden">建议改 </span>
                           {result?.warningCount ?? 0}
                         </span>
                         <span className="tabular font-mono text-2xs text-ink sm:text-sm">

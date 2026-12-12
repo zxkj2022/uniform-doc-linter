@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { FileCheck2, FileText, FolderArchive, Loader2, ScanSearch, Upload } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, FileCheck2, FileText, FolderArchive, Loader2, ScanSearch, Upload } from 'lucide-react';
 import { batchDemoButtonLabel } from '../core/demoCatalog';
 import { SCENARIO_MATRIX } from '../rules/presets';
 import { SCENE_MODE_AUTO, type WorkbenchMode } from './TopBar';
@@ -31,6 +31,63 @@ const STEPS = [
   { n: '3', title: '点一下自动修好下载', hint: '改完直接下载就能交' },
 ];
 
+interface DemoSampleEntry {
+  key: string;
+  title: string;
+  subtitle?: string;
+  issueCount: number;
+  fileName: string;
+  load: () => void;
+}
+
+/** 右栏默认前置的 4 份最具代表性样表（其余收入「展开全部」折叠区）。 */
+const FEATURED_SAMPLE_META: { key: string; title: string; subtitle: string }[] = [
+  { key: 'naming-ethnic', title: '典型翻车', subtitle: '命名 / 民族 / 面貌 / 出生年月' },
+  { key: 'v14-hidden-traps', title: '隐形雷区', subtitle: '占位废话 / 证件照 / 勾选框' },
+  { key: 'v151-deep-traps', title: '净表综合', subtitle: '修订批注清理' },
+  { key: 'v151-blind-leak', title: '盲审脱敏', subtitle: '论文盲审脱敏' },
+];
+
+function SampleCard({ sample, busy }: { sample: DemoSampleEntry; busy: boolean }) {
+  const compliant = sample.issueCount === 0;
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={sample.load}
+        disabled={busy}
+        className="flex w-full items-start gap-3 rounded-lg border border-line bg-surface px-3.5 py-3 text-left transition-colors duration-150 hover:border-accent/40 hover:bg-accent/[0.03] disabled:cursor-not-allowed disabled:opacity-60"
+      >
+        <FileText
+          className={`mt-0.5 h-4 w-4 shrink-0 ${compliant ? 'text-pass' : 'text-warning'}`}
+          strokeWidth={1.5}
+          aria-hidden
+        />
+        <span className="min-w-0 flex-1">
+          <span className="flex flex-wrap items-center gap-2">
+            <span className="text-sm font-medium text-ink">{sample.title}</span>
+            <span
+              className={`rounded-full border px-2 py-0.5 text-2xs ${
+                compliant
+                  ? 'border-pass/30 bg-pass/5 text-pass'
+                  : 'border-warning/30 bg-warning/5 text-warning'
+              }`}
+            >
+              {compliant ? '合规' : `${sample.issueCount} 类问题`}
+            </span>
+          </span>
+          {sample.subtitle && (
+            <span className="mt-0.5 block text-2xs text-muted">{sample.subtitle}</span>
+          )}
+          <span className="mt-1 block truncate font-mono text-2xs text-muted">
+            {sample.fileName}
+          </span>
+        </span>
+      </button>
+    </li>
+  );
+}
+
 export function UploadPanel({
   mode,
   busy,
@@ -48,6 +105,8 @@ export function UploadPanel({
 }: UploadPanelProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
+  const [scenarioListOpen, setScenarioListOpen] = useState(false);
+  const [samplesExpanded, setSamplesExpanded] = useState(false);
   const isBatch = mode === 'batch';
   /**
    * 演示样表目录按需动态加载：演示工厂（OOXML 生成器）体积较大，
@@ -88,6 +147,60 @@ export function UploadPanel({
       cancelled = true;
     };
   }, []);
+
+  /** 统一演示样表目录：三组按需加载的样表合并成一份，供「前置 4 份 + 展开全部」渲染。 */
+  const allSamples = useMemo<DemoSampleEntry[]>(() => {
+    if (!catalog) return [];
+    const list: DemoSampleEntry[] = [];
+    catalog.samples.forEach((sample, index) => {
+      list.push({
+        key: sample.id,
+        title: sample.label,
+        issueCount: sample.issues.length,
+        fileName: sample.fileName,
+        load: () => onLoadSample(index),
+      });
+    });
+    catalog.v14.forEach((sample, index) => {
+      list.push({
+        key: sample.id,
+        title: sample.label,
+        issueCount: sample.issues.length,
+        fileName: sample.fileName,
+        load: () => onLoadV14Sample(index),
+      });
+    });
+    catalog.v151.forEach((sample, index) => {
+      list.push({
+        key: sample.id,
+        title: sample.label,
+        issueCount: sample.issues.length,
+        fileName: sample.fileName,
+        load: () => onLoadV151Sample(index),
+      });
+    });
+    return list;
+  }, [catalog, onLoadSample, onLoadV14Sample, onLoadV151Sample]);
+
+  const featuredSamples = useMemo<DemoSampleEntry[]>(() => {
+    const byKey = new Map(allSamples.map((sample) => [sample.key, sample]));
+    const result: DemoSampleEntry[] = [];
+    for (const meta of FEATURED_SAMPLE_META) {
+      const base = byKey.get(meta.key);
+      if (base) result.push({ ...base, title: meta.title, subtitle: meta.subtitle });
+    }
+    return result;
+  }, [allSamples]);
+
+  const restSamples = useMemo(() => {
+    const featuredKeys = new Set(FEATURED_SAMPLE_META.map((meta) => meta.key));
+    return allSamples.filter((sample) => !featuredKeys.has(sample.key));
+  }, [allSamples]);
+
+  const scenarioPickLabel =
+    sceneMode === SCENE_MODE_AUTO
+      ? `自动识别（覆盖 ${SCENARIO_MATRIX.length} 类高校高频表，点击手动指定）`
+      : (SCENARIO_MATRIX.find((entry) => entry.presetId === activePresetId)?.title ?? '自定义标准');
 
   // `.doc` is accepted on purpose so the magic-byte guard can explain it
   // instead of the browser silently filtering the file out.
@@ -132,7 +245,7 @@ export function UploadPanel({
           <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted">
             {isBatch
               ? '支持多份 .docx / .doc 或整个 .zip 压缩包；假 .docx 与错学号会被立刻揪出来。'
-              : '哪一格写错了、为什么错、怎么改，全部用大白话标出来；点一下自动修好，下载就能交。'}
+              : '拖入 .docx 或 .pdf，3 秒定位错格并支持一键无损修复。'}
           </p>
 
           <div
@@ -234,7 +347,7 @@ export function UploadPanel({
                   标准空表与避坑指南
                 </span>
                 <span className="mt-0.5 block text-2xs leading-relaxed text-muted">
-                  6 大场景标准 .docx 空表一键下载 · 5 个高频退回坑 · 2 套非套话写作骨架
+                  {SCENARIO_MATRIX.length} 大场景标准 .docx 空表一键下载 · 5 个高频退回坑 · 2 套非套话写作骨架
                 </span>
               </span>
               <span className="ml-auto shrink-0 rounded-full bg-accent px-3 py-1 text-2xs font-semibold text-white">
@@ -246,72 +359,93 @@ export function UploadPanel({
           {!isBatch && (
             <div className="mt-7">
               <h2 className="text-sm font-semibold text-ink">选你要交的表</h2>
-              <p className="mt-1 text-2xs text-muted">
-                默认自动识别；也可以在这里手动锁定某一套检查标准
-              </p>
-              <ul className="mt-3 divide-y divide-line rounded-lg border border-line">
-                <li>
-                  <button
-                    type="button"
-                    onClick={() => onSceneModeChange(SCENE_MODE_AUTO)}
-                    aria-pressed={sceneMode === SCENE_MODE_AUTO}
-                    className={`flex w-full items-start gap-3 px-3.5 py-3 text-left transition-colors duration-150 ${
-                      sceneMode === SCENE_MODE_AUTO
-                        ? 'bg-accent/[0.05]'
-                        : 'hover:bg-canvas'
-                    }`}
-                  >
-                    <span
-                      className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${
-                        sceneMode === SCENE_MODE_AUTO ? 'bg-accent' : 'bg-line'
+              <button
+                type="button"
+                onClick={() => setScenarioListOpen((open) => !open)}
+                aria-expanded={scenarioListOpen}
+                aria-controls="scenario-pick-list"
+                className="mt-2 flex w-full items-center gap-2 rounded-lg border border-line bg-surface px-3.5 py-2.5 text-left transition-colors duration-150 hover:border-accent/40"
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="text-xs font-semibold text-ink">当前标准：</span>
+                  <span className="text-xs text-muted">{scenarioPickLabel}</span>
+                </span>
+                <ChevronDown
+                  className={`h-4 w-4 shrink-0 text-muted transition-transform duration-150 ${
+                    scenarioListOpen ? 'rotate-180' : ''
+                  }`}
+                  strokeWidth={1.75}
+                  aria-hidden
+                />
+              </button>
+              {scenarioListOpen && (
+                <ul
+                  id="scenario-pick-list"
+                  className="mt-2 divide-y divide-line rounded-lg border border-line"
+                >
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => onSceneModeChange(SCENE_MODE_AUTO)}
+                      aria-pressed={sceneMode === SCENE_MODE_AUTO}
+                      className={`flex w-full items-start gap-3 px-3.5 py-3 text-left transition-colors duration-150 ${
+                        sceneMode === SCENE_MODE_AUTO
+                          ? 'bg-accent/[0.05]'
+                          : 'hover:bg-canvas'
                       }`}
-                      aria-hidden
-                    />
-                    <span className="min-w-0">
-                      <span className="block text-xs font-semibold text-ink">
-                        自动识别（推荐）
-                      </span>
-                      <span className="mt-0.5 block text-2xs leading-relaxed text-muted">
-                        拖入表格后按标题与表头特征自动判定；冷门表回退通用公文基础校验
-                      </span>
-                    </span>
-                  </button>
-                </li>
-                {SCENARIO_MATRIX.map((entry) => {
-                  const active =
-                    sceneMode !== SCENE_MODE_AUTO && entry.presetId === activePresetId;
-                  return (
-                    <li key={entry.presetId}>
-                      <button
-                        type="button"
-                        onClick={() => onPickPreset(entry.presetId)}
-                        aria-pressed={active}
-                        className={`flex w-full items-start gap-3 px-3.5 py-3 text-left transition-colors duration-150 ${
-                          active ? 'bg-accent/[0.05]' : 'hover:bg-canvas'
+                    >
+                      <span
+                        className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${
+                          sceneMode === SCENE_MODE_AUTO ? 'bg-accent' : 'bg-line'
                         }`}
-                      >
-                        <span
-                          className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${
-                            active ? 'bg-accent' : 'bg-line'
+                        aria-hidden
+                      />
+                      <span className="min-w-0">
+                        <span className="block text-xs font-semibold text-ink">
+                          自动识别（推荐）
+                        </span>
+                        <span className="mt-0.5 block text-2xs leading-relaxed text-muted">
+                          拖入表格后按标题与表头特征自动判定；冷门表回退通用公文基础校验
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                  {SCENARIO_MATRIX.map((entry) => {
+                    const active =
+                      sceneMode !== SCENE_MODE_AUTO && entry.presetId === activePresetId;
+                    return (
+                      <li key={entry.presetId}>
+                        <button
+                          type="button"
+                          onClick={() => onPickPreset(entry.presetId)}
+                          aria-pressed={active}
+                          className={`flex w-full items-start gap-3 px-3.5 py-3 text-left transition-colors duration-150 ${
+                            active ? 'bg-accent/[0.05]' : 'hover:bg-canvas'
                           }`}
-                          aria-hidden
-                        />
-                        <span className="min-w-0 flex-1">
-                          <span className="flex items-center gap-2">
-                            <span className="text-xs font-semibold text-ink">{entry.title}</span>
-                            <span className="ml-auto shrink-0 text-2xs text-subtle">
-                              {entry.grade}
+                        >
+                          <span
+                            className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${
+                              active ? 'bg-accent' : 'bg-line'
+                            }`}
+                            aria-hidden
+                          />
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-center gap-2">
+                              <span className="text-xs font-semibold text-ink">{entry.title}</span>
+                              <span className="ml-auto shrink-0 text-2xs text-subtle">
+                                {entry.grade}
+                              </span>
+                            </span>
+                            <span className="mt-0.5 block text-2xs leading-relaxed text-muted">
+                              最易踩坑：{entry.pitfall}
                             </span>
                           </span>
-                          <span className="mt-0.5 block text-2xs leading-relaxed text-muted">
-                            最易踩坑：{entry.pitfall}
-                          </span>
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
             </div>
           )}
         </section>
@@ -320,121 +454,49 @@ export function UploadPanel({
           <h2 className="text-sm font-semibold text-ink">
             没有现成文件？用内置演示样表试试
           </h2>
-          <ul className="mt-3 space-y-2">
-            {(catalog?.samples ?? []).map((sample, index) => {
-              const compliant = sample.issues.length === 0;
-              return (
-                <li key={sample.id}>
-                  <button
-                    type="button"
-                    onClick={() => onLoadSample(index)}
-                    disabled={busy}
-                    className="flex w-full items-start gap-3 rounded-lg border border-line bg-surface px-3.5 py-3 text-left transition-colors duration-150 hover:border-accent/40 hover:bg-accent/[0.03] disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    <FileText
-                      className={`mt-0.5 h-4 w-4 shrink-0 ${compliant ? 'text-pass' : 'text-warning'}`}
-                      strokeWidth={1.5}
-                      aria-hidden
-                    />
-                    <span className="min-w-0 flex-1">
-                      <span className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-medium text-ink">{sample.label}</span>
-                        <span
-                          className={`rounded-full border px-2 py-0.5 text-2xs ${
-                            compliant
-                              ? 'border-pass/30 bg-pass/5 text-pass'
-                              : 'border-warning/30 bg-warning/5 text-warning'
-                          }`}
-                        >
-                          {compliant ? '合规' : `${sample.issues.length} 类问题`}
-                        </span>
-                      </span>
-                      <span className="mt-1 block truncate font-mono text-2xs text-muted">
-                        {sample.fileName}
-                      </span>
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+
+          {allSamples.length === 0 ? (
+            <p className="mt-3 text-2xs text-muted">正在准备演示样表…</p>
+          ) : (
+            <>
+              <ul className="mt-3 space-y-2">
+                {featuredSamples.map((sample) => (
+                  <SampleCard key={sample.key} sample={sample} busy={busy} />
+                ))}
+              </ul>
+
+              <button
+                type="button"
+                onClick={() => setSamplesExpanded((open) => !open)}
+                aria-expanded={samplesExpanded}
+                aria-controls="more-samples-list"
+                className="mt-3 flex w-full items-center gap-2 rounded-lg border border-line bg-surface px-3.5 py-2.5 text-left transition-colors duration-150 hover:border-accent/40"
+              >
+                <span className="text-xs font-medium text-ink">
+                  {samplesExpanded ? '收起其余样表' : `展开全部 ${allSamples.length} 份样表`}
+                </span>
+                <ChevronDown
+                  className={`ml-auto h-4 w-4 shrink-0 text-muted transition-transform duration-150 ${
+                    samplesExpanded ? 'rotate-180' : ''
+                  }`}
+                  strokeWidth={1.75}
+                  aria-hidden
+                />
+              </button>
+
+              {samplesExpanded && (
+                <ul id="more-samples-list" className="mt-2 space-y-2">
+                  {restSamples.map((sample) => (
+                    <SampleCard key={sample.key} sample={sample} busy={busy} />
+                  ))}
+                </ul>
+              )}
+            </>
+          )}
+
           <p className="mt-3 text-2xs leading-relaxed text-muted">
             样表由内置工厂在浏览器中实时生成，包含真实的合并单元格与被 Word 拆分的文本碎片。
           </p>
-
-          {(catalog?.v14.length ?? 0) > 0 && !isBatch && (
-            <div className="mt-6">
-              <h2 className="text-sm font-semibold text-ink">
-                校园隐形雷区样表（占位废话 / 证件照 / 勾选框）
-              </h2>
-              <ul className="mt-3 space-y-2">
-                {(catalog?.v14 ?? []).map((sample, index) => (
-                  <li key={sample.id}>
-                    <button
-                      type="button"
-                      onClick={() => onLoadV14Sample(index)}
-                      disabled={busy}
-                      className="flex w-full items-start gap-3 rounded-lg border border-line bg-surface px-3.5 py-3 text-left transition-colors duration-150 hover:border-accent/40 hover:bg-accent/[0.03] disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      <FileText
-                        className="mt-0.5 h-4 w-4 shrink-0 text-warning"
-                        strokeWidth={1.5}
-                        aria-hidden
-                      />
-                      <span className="min-w-0 flex-1">
-                        <span className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-medium text-ink">{sample.label}</span>
-                          <span className="rounded-full border border-warning/30 bg-warning/5 px-2 py-0.5 text-2xs text-warning">
-                            {sample.issues.length} 类问题
-                          </span>
-                        </span>
-                        <span className="mt-1 block truncate font-mono text-2xs text-muted">
-                          {sample.fileName}
-                        </span>
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          {(catalog?.v151.length ?? 0) > 0 && !isBatch && (
-            <div className="mt-6">
-              <h2 className="text-sm font-semibold text-ink">
-                v1.5.1 深度样表（净表黑科技 / 盲审脱敏）
-              </h2>
-              <ul className="mt-3 space-y-2">
-                {(catalog?.v151 ?? []).map((sample, index) => (
-                  <li key={sample.id}>
-                    <button
-                      type="button"
-                      onClick={() => onLoadV151Sample(index)}
-                      disabled={busy}
-                      className="flex w-full items-start gap-3 rounded-lg border border-line bg-surface px-3.5 py-3 text-left transition-colors duration-150 hover:border-accent/40 hover:bg-accent/[0.03] disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      <FileText
-                        className="mt-0.5 h-4 w-4 shrink-0 text-error"
-                        strokeWidth={1.5}
-                        aria-hidden
-                      />
-                      <span className="min-w-0 flex-1">
-                        <span className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-medium text-ink">{sample.label}</span>
-                          <span className="rounded-full border border-error/30 bg-error/5 px-2 py-0.5 text-2xs text-error">
-                            {sample.issues.length} 类问题
-                          </span>
-                        </span>
-                        <span className="mt-1 block truncate font-mono text-2xs text-muted">
-                          {sample.fileName}
-                        </span>
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
         </aside>
       </div>
     </div>

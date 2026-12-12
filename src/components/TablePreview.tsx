@@ -302,17 +302,21 @@ export function TablePreview({
         <span className="tabular font-mono">{parsed.tables.length} 个表格</span>
         <span className="tabular font-mono">{parsed.fonts.length} 种字体</span>
         <span className="tabular font-mono">{parsed.pageBreaks.length} 处分页标记</span>
-        {onCommitCellEdit && (
-          <span className="font-mono">双击单元格可直接原地改字</span>
-        )}
-        <span className="ml-auto hidden items-center gap-3 sm:inline-flex">
-          <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-sm bg-error" aria-hidden /> 错误
+        <span className="ml-auto inline-flex items-center gap-2">
+          {onCommitCellEdit && (
+            <span className="rounded-full border border-accent/30 bg-accent/[0.06] px-2 py-0.5 text-2xs font-medium text-accent">
+              双击单元格可原地改字
+            </span>
+          )}
+          <span className="hidden items-center gap-3 sm:inline-flex">
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2 w-2 rounded-sm bg-error" aria-hidden /> 错误
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2 w-2 rounded-sm bg-warning" aria-hidden /> 警告
+            </span>
+            <span className="font-mono">角标 = 诊断序号</span>
           </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-sm bg-warning" aria-hidden /> 警告
-          </span>
-          <span className="font-mono">角标 = 诊断序号</span>
         </span>
       </div>
 

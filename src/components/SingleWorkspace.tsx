@@ -664,6 +664,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
                 合规通关 · Word 打开零乱版
               </span>
             )}
+            <span className="text-2xs text-muted">双击左侧表格任意单元格可继续原地改字</span>
           </div>
 
           <button

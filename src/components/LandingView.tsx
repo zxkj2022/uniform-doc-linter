@@ -17,7 +17,7 @@ import { CircularProgress } from './CircularProgress';
 import { LocalOnlyNote } from './ui';
 
 /* ------------------------------------------------------------------ */
-/* 演示数据：4 处典型翻车，3 秒立住产品记忆点                            */
+/* 演示数据：3 处必须改 + 1 处建议改，3 秒立住产品记忆点                  */
 /* ------------------------------------------------------------------ */
 
 interface DemoRow {
@@ -84,6 +84,19 @@ function HeroCompareSlider() {
   const [position, setPosition] = useState(34);
   const [dragging, setDragging] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const introTimeoutRef = useRef<number | null>(null);
+  const introFrameRef = useRef<number | null>(null);
+
+  const cancelIntro = useCallback((): void => {
+    if (introTimeoutRef.current !== null) {
+      window.clearTimeout(introTimeoutRef.current);
+      introTimeoutRef.current = null;
+    }
+    if (introFrameRef.current !== null) {
+      window.cancelAnimationFrame(introFrameRef.current);
+      introFrameRef.current = null;
+    }
+  }, []);
 
   const updateFromClientX = useCallback((clientX: number): void => {
     const node = containerRef.current;
@@ -94,14 +107,43 @@ function HeroCompareSlider() {
     setPosition(Math.max(SLIDER_MIN, Math.min(SLIDER_MAX, Math.round(ratio))));
   }, []);
 
-  // 自动演示：用户一旦上手就停，绝不抢控制权。
+  // 首屏微动引导：约 0.6s 后中线做一次轻柔阻尼微动（45% → 56% → 50%），
+  // 用户一旦主动拖动 / 点击 / 键盘调节立即中断；prefers-reduced-motion 下关闭。
   useEffect(() => {
-    if (dragging || reducedMotion) return;
-    const timer = window.setInterval(() => {
-      setPosition((current) => (current >= 78 ? 22 : current + 4));
-    }, 900);
-    return () => window.clearInterval(timer);
-  }, [dragging, reducedMotion]);
+    if (reducedMotion) return;
+    const keyframes: [number, number][] = [
+      [45, 0],
+      [56, 160],
+      [50, 320],
+    ];
+    introTimeoutRef.current = window.setTimeout(() => {
+      const start = performance.now();
+      const step = (now: number): void => {
+        const elapsed = now - start;
+        const last = keyframes[keyframes.length - 1];
+        let next = last[0];
+        for (let i = 0; i < keyframes.length - 1; i += 1) {
+          const [fromPos, fromT] = keyframes[i];
+          const [toPos, toT] = keyframes[i + 1];
+          if (elapsed >= fromT && elapsed <= toT) {
+            const p = (elapsed - fromT) / (toT - fromT);
+            const eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+            next = fromPos + (toPos - fromPos) * eased;
+            break;
+          }
+          if (elapsed > toT) next = toPos;
+        }
+        setPosition(Math.round(next));
+        if (elapsed < last[1]) {
+          introFrameRef.current = window.requestAnimationFrame(step);
+        }
+      };
+      introFrameRef.current = window.requestAnimationFrame(step);
+    }, 600);
+    return () => {
+      cancelIntro();
+    };
+  }, [reducedMotion, cancelIntro]);
 
   useEffect(() => {
     if (!dragging) return;
@@ -121,6 +163,7 @@ function HeroCompareSlider() {
   }, [dragging, updateFromClientX]);
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+    cancelIntro();
     if (event.key === 'ArrowLeft') {
       event.preventDefault();
       setPosition((value) => Math.max(SLIDER_MIN, value - SLIDER_STEP));
@@ -165,11 +208,12 @@ function HeroCompareSlider() {
         onKeyDown={onKeyDown}
         onPointerDown={(event) => {
           event.preventDefault();
+          cancelIntro();
           setDragging(true);
           updateFromClientX(event.clientX);
         }}
         className="select-none px-4 py-4 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
-        style={{ touchAction: 'none' }}
+        style={{ touchAction: 'pan-y' }}
       >
         {/*
           两层图层与分割中线共用同一个定位坐标系（无内边距的 relative 容器），
@@ -215,11 +259,11 @@ function HeroCompareSlider() {
           >
             <div className="flex h-[60px] items-center gap-3 overflow-hidden border-b border-line px-3">
               <CircularProgress
-                value={52}
+                value={60}
                 size={44}
                 strokeWidth={3}
                 tone="error"
-                label="52"
+                label="60"
                 caption="分"
               />
               <div className="min-w-0">
@@ -229,7 +273,7 @@ function HeroCompareSlider() {
                     strokeWidth={1.75}
                     aria-hidden
                   />
-                  <span className="truncate">4 处需要改</span>
+                  <span className="truncate">3 处必须改 + 1 处建议改</span>
                 </p>
                 <p className="mt-0.5 truncate text-2xs text-muted">新建 Word 文档.docx</p>
               </div>
@@ -293,7 +337,7 @@ export function LandingView({
     {
       key: 'student',
       title: '学生自查',
-      body: '交表前 3 秒体检：哪一格写错了、为什么错、怎么改，大白话标出来，点一下自动修好。',
+      body: '拖表秒检、原地改错、一键无损修复，交表前自己先过一遍。',
       action: onEnterStudent,
     },
     {
@@ -328,7 +372,7 @@ export function LandingView({
             </h1>
 
             <p className="mt-5 max-w-xl text-sm leading-relaxed text-muted sm:text-base">
-              交表前 3 秒体检：哪一格写错了、为什么错、怎么改，全部用大白话标出来，点一下自动修好，下载就能交。
+              填错民族、漏改文件名、表格多出空白页？拖进来 3 秒标出每一处硬伤，原地无损修好，字体边框一律不乱。
             </p>
 
             {/* Hero 只留 1 个高对比主按钮 + 1 个克制纯文字链接 */}
@@ -339,7 +383,7 @@ export function LandingView({
                 className="inline-flex items-center gap-2 rounded-full bg-accent px-5 py-3 text-sm font-semibold text-white transition-transform transition-colors duration-150 hover:bg-accent-hover active:scale-[0.98]"
               >
                 <FileCheck2 className="h-4 w-4" strokeWidth={1.75} aria-hidden />
-                上传表格免费体检
+                上传表格立即体检
               </button>
               <button
                 type="button"

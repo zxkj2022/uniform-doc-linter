@@ -112,15 +112,16 @@ await page.getByRole('button', { name: '标准空表与避坑指南' }).first().
 await page.getByRole('dialog', { name: '标准空表与避坑指南' }).waitFor();
 record('1440 · 打开「标准空表与避坑指南」', true);
 
-const scenarioButtons = page.getByRole('dialog').getByRole('navigation', { name: '6 大场景' }).getByRole('button');
+const scenarioNav = page.getByRole('dialog').getByRole('navigation', { name: '9 大场景' });
+const scenarioButtons = scenarioNav.locator('div').nth(1).getByRole('button');
 const scenarioCount = await scenarioButtons.count();
-record('6 大场景切换按钮齐全', scenarioCount === 6, `实际 ${scenarioCount}`);
+record('9 大场景切换按钮齐全', scenarioCount === 9, `实际 ${scenarioCount}`);
 
 for (let i = 0; i < scenarioCount; i += 1) {
   await scenarioButtons.nth(i).click();
   await page.getByRole('heading', { name: '最易被退回的 5 个坑' }).waitFor();
 }
-record('6 大场景逐一切换无异常', true);
+record('9 大场景逐一切换无异常', true);
 
 const pitfalls = await page
   .getByRole('dialog')

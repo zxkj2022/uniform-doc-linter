@@ -1,5 +1,5 @@
 /**
- * presets.ts — 内置场景预设规则包（大一到大四 · 6 大高校高频表格）.
+ * presets.ts — 内置场景预设规则包（大一到大四 · 9 大高校高频表格）.
  *
  * Every preset is plain data validated by `validateRulePack`. Switching a preset
  * is a pure data swap: the same document is immediately re-judged by another
@@ -715,7 +715,7 @@ export interface ScenarioMatrixEntry {
   tone: MatrixTone;
 }
 
-/** 按大一到大四排序的 6 大高频表格。 */
+/** 按大一到大四排序的 9 大高频表格。 */
 export const SCENARIO_MATRIX: ScenarioMatrixEntry[] = [
   {
     presetId: aidPack.id,

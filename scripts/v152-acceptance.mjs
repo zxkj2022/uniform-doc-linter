@@ -289,17 +289,28 @@ const CLIPPED = `(() => {
   );
   check('批审「合规通过率」细圆环渲染', passRing >= 2, `circle 数 ${passRing}`);
 
-  // 高频错误 TOP 3 第 3 项 + 花名册对账栏：零裁切
+  // 高频错误 TOP 3：零裁切（保留在汇总看板内）
   await page.evaluate(
     `(() => {
       const section = document.querySelector('[aria-label="全班质检大盘"]');
       const ol = section.querySelector('ol');
       Array.from(ol.children).forEach((li, i) => li.setAttribute('data-verify', 'top3-' + (i + 1)));
-      document.querySelector('[aria-label="花名册对账"]').setAttribute('data-verify', 'roster');
     })()`,
   );
   const clipped = await page.evaluate(CLIPPED);
-  check('高频错误 TOP 3 与花名册对账栏零裁切', clipped.length === 0, clipped.join(',') || '无裁切');
+  check('高频错误 TOP 3 零裁切', clipped.length === 0, clipped.join(',') || '无裁切');
+
+  // 花名册对账 Tab：切换后再校验微圆环与裁切
+  await page.getByRole('tab', { name: /花名册对账/ }).click();
+  await page.waitForTimeout(250);
+  await page.evaluate(
+    `(() => {
+      const section = document.querySelector('[aria-label="批审工具箱"]');
+      if (section) section.setAttribute('data-verify', 'roster');
+    })()`,
+  );
+  const rosterClipped = await page.evaluate(CLIPPED);
+  check('花名册对账栏零裁切', rosterClipped.length === 0, rosterClipped.join(',') || '无裁切');
 
   // 花名册 32px 微圆环
   const rosterRing = await page.evaluate(

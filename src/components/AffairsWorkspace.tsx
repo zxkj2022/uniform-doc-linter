@@ -151,6 +151,9 @@ export function AffairsWorkspace({
   const { toast } = useToast();
   /** 拖拽进入上传区时的柔和吸附反馈。 */
   const [dragging, setDragging] = useState(false);
+  /** 第二步卡片：写入成功后平滑滚动 + 轻量高亮边框。 */
+  const secondStepRef = useRef<HTMLDivElement>(null);
+  const [secondStepHighlight, setSecondStepHighlight] = useState(false);
 
   const compiled = useMemo(() => compileNoticeLocally(noticeText, pack), [noticeText, pack]);
 
@@ -251,6 +254,12 @@ export function AffairsWorkspace({
     onApplyPack(compiledPack.pack);
     setApplyStatus(`已把 ${enabledCount} 条要求写进本院标准，正在生效`);
     toast(`已应用 ${enabledCount} 条规则到本院标准`, 'success');
+
+    // 步骤衔接：写入成功后平滑滚动到第二步，并给卡片约 1.2s 轻量高亮边框反馈。
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    secondStepRef.current?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+    setSecondStepHighlight(true);
+    window.setTimeout(() => setSecondStepHighlight(false), 1200);
   };
 
   const handleGenerateLink = (): void => {
@@ -643,7 +652,12 @@ export function AffairsWorkspace({
           )}
         </div>
 
-        <div className="card-surface flex flex-col p-5 lg:col-span-12">
+        <div
+          ref={secondStepRef}
+          className={`card-surface flex flex-col p-5 transition-shadow duration-150 lg:col-span-12 ${
+            secondStepHighlight ? 'ring-2 ring-accent' : ''
+          }`}
+        >
           <div className="flex items-center gap-2">
             <Link2 className="h-4 w-4 text-accent" strokeWidth={1.75} aria-hidden />
             <h2 className="text-sm font-semibold text-ink">第二步 · 生成本院专属自查链接</h2>

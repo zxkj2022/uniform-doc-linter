@@ -428,7 +428,7 @@ function photoCell(mode: 'restart' | 'continue'): CellDef {
   return V(mode === 'restart' ? '一寸免冠证件照' : '', 1, mode);
 }
 
-/** 6 大场景共用的大学生基本信息栏（前 4 行）。 */
+/** 9 大场景共用的大学生基本信息栏（前 4 行）。 */
 function identityRows(): RowDef[] {
   return [
     {
