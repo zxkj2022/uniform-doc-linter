@@ -26,7 +26,7 @@ interface TablePreviewProps {
   onCommitCellEdit?: (patch: CellEditPatch) => Promise<void>;
   /** 悬停「修复」时的淡色预览态：`cellKey → 修复后文本`。 */
   preview?: Map<string, string> | null;
-  /** 一键修复后按序闪过 300ms 墨绿确认高光。 */
+  /** 一键修复后在目标坐标显示确认微弹。 */
   confirm?: { nonce: number; keys: string[] } | null;
 }
 
@@ -138,41 +138,21 @@ export function TablePreview({
     const element = cellRefs.current.get(key);
     setFlashCell(null);
     const frame = window.requestAnimationFrame(() => {
-      element?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+      element?.scrollIntoView({
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+        block: 'nearest',
+        inline: 'nearest',
+      });
       setFlashCell(key);
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [activeDiagnostic, flashNonce]);
+  }, [activeDiagnostic, flashNonce, parsed]);
 
-  /** 一键修复后的按序墨绿确认高光（约 300ms/格，60ms 错峰）。 */
   useEffect(() => {
     if (!confirm || confirm.keys.length === 0) return;
-    const timers: number[] = [];
-    confirm.keys.forEach((key, index) => {
-      timers.push(
-        window.setTimeout(() => {
-          setConfirmCells((prev) => {
-            const next = new Set(prev);
-            next.add(key);
-            return next;
-          });
-        }, index * 60),
-      );
-      timers.push(
-        window.setTimeout(
-          () => {
-            setConfirmCells((prev) => {
-              if (!prev.has(key)) return prev;
-              const next = new Set(prev);
-              next.delete(key);
-              return next;
-            });
-          },
-          index * 60 + 320,
-        ),
-      );
-    });
-    return () => timers.forEach((timer) => window.clearTimeout(timer));
+    setConfirmCells(new Set(confirm.keys));
+    const timer = window.setTimeout(() => setConfirmCells(new Set()), 240);
+    return () => window.clearTimeout(timer);
   }, [confirm]);
 
   const renderCell = (tableIndex: number, cell: CellModel) => {
@@ -231,7 +211,19 @@ export function TablePreview({
               }
             : undefined
         }
-        title={editable ? '双击可直接原地改字' : undefined}
+        tabIndex={editable || issue ? 0 : undefined}
+        aria-label={editable ? `Table ${tableIndex} · R${cell.row}C${cell.col}，${shownText || '空白'}，按 Enter 编辑` : undefined}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget) return;
+          if (editable && (event.key === 'Enter' || event.key === 'F2')) {
+            event.preventDefault();
+            setEditing({ key, draft: cell.text });
+          } else if (issue && (event.key === ' ' || event.key === 'Enter')) {
+            event.preventDefault();
+            onSelect(issue.items[0].diagnostic);
+          }
+        }}
+        title={editable ? '双击或按 Enter 可原地改字' : undefined}
         className={[
           'relative border border-slate-300 px-2 py-1.5 align-middle text-[13px] leading-[1.45] whitespace-pre-wrap break-words',
           issue ? 'pr-5' : '',
@@ -253,12 +245,14 @@ export function TablePreview({
             autoFocus
             value={editing.draft}
             rows={Math.min(6, Math.max(1, editing.draft.split('\n').length))}
+            aria-label={`编辑 Table ${tableIndex} · R${cell.row}C${cell.col}`}
             onChange={(event) => setEditing({ key, draft: event.target.value })}
             onBlur={() => commit(editing.draft)}
             onKeyDown={(event) => {
               if (event.key === 'Escape') {
                 event.preventDefault();
                 setEditing(null);
+                window.requestAnimationFrame(() => cellRefs.current.get(key)?.focus());
                 return;
               }
               if (event.key === 'Enter' && !event.shiftKey) {
@@ -304,7 +298,7 @@ export function TablePreview({
         <span className="tabular font-mono">{parsed.pageBreaks.length} 处分页标记</span>
         <span className="ml-auto inline-flex items-center gap-2">
           {onCommitCellEdit && (
-            <span className="rounded-full border border-accent/30 bg-accent/[0.06] px-2 py-0.5 text-2xs font-medium text-accent">
+            <span className="rounded-md border border-line bg-canvas px-2 py-0.5 text-2xs font-medium text-muted">
               双击单元格可原地改字
             </span>
           )}

@@ -61,6 +61,7 @@ interface DiagnosticsPanelProps {
   onPreviewChange?: (diagnostics: Diagnostic[] | null) => void;
   /** 一键修复完成信号：已修好的报错卡片平滑淡出收起。 */
   fadeNonce?: number;
+  displayText: (value: string) => string;
 }
 
 /** 可以直接在卡片里原地补填的错误码。 */
@@ -517,10 +518,10 @@ function DiagnosticActions({
         <div className="mt-2">
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-line">
             <div
-              className={`h-full rounded-full transition-all duration-150 ${
+              className={`h-full origin-left rounded-full transition-transform duration-200 ${
                 length >= minLength ? 'bg-pass' : 'bg-warning'
               }`}
-              style={{ width: `${Math.min(100, Math.round((length / minLength) * 100))}%` }}
+              style={{ transform: `scaleX(${Math.min(1, length / minLength)})` }}
             />
           </div>
           <p className="tabular mt-1 font-mono text-2xs text-muted">
@@ -574,6 +575,7 @@ export function DiagnosticsPanel({
   editing = false,
   onPreviewChange,
   fadeNonce = 0,
+  displayText,
 }: DiagnosticsPanelProps) {
   const [filter, setFilter] = useState<Filter>('all');
   const [openTech, setOpenTech] = useState<string[]>([]);
@@ -620,7 +622,10 @@ export function DiagnosticsPanel({
   useEffect(() => {
     if (!activeId) return;
     const node = cardRefs.current.get(activeId);
-    node?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    node?.scrollIntoView({
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+      block: 'nearest',
+    });
   }, [activeId]);
 
   const previewDiagnostics = (diagnostic: Diagnostic): void => {
@@ -642,8 +647,8 @@ export function DiagnosticsPanel({
               max={pack.scoring.base}
               size={56}
               strokeWidth={3}
-              tone={result.passed ? 'pass' : 'accent'}
-              label={String(Math.round(result.score))}
+              tone="accent"
+              label={result.score}
               caption={`/ ${pack.scoring.base}`}
               ariaLabel={`合规总分 ${Math.round(result.score)} / ${pack.scoring.base}`}
             />
@@ -811,34 +816,34 @@ export function DiagnosticsPanel({
                     <span className="min-w-0">
                       <span className="block text-sm font-semibold text-ink">{human.headline}</span>
                       <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-canvas px-2 py-0.5 text-2xs font-medium text-ink">
-                        <MapPin className="h-3 w-3 text-accent" strokeWidth={1.75} aria-hidden />
+                        <MapPin className="h-3 w-3 text-muted" strokeWidth={1.75} aria-hidden />
                         {human.location}
                       </span>
                     </span>
                   </div>
 
-                  <p className="mt-2 text-xs leading-relaxed text-muted">{human.explanation}</p>
+                  <p className="mt-2 text-xs leading-relaxed text-muted">{displayText(human.explanation)}</p>
 
-                  {/* 行内 Diff：改前（删除线）→ 改后（藏青 / 墨绿强调） */}
+                  {/* 行内 Diff：改前删除线与改后值。 */}
                   {diff && (
                     <p className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1 rounded border border-line bg-canvas px-2.5 py-2 text-xs">
                       {diff.before && (
                         <span className="break-all text-muted line-through decoration-error/70">
-                          {diff.before}
+                          {displayText(diff.before)}
                         </span>
                       )}
                       <ArrowRight className="h-3 w-3 shrink-0 text-subtle" strokeWidth={1.75} aria-hidden />
-                      <span className="break-all font-medium text-accent">{diff.after}</span>
+                      <span className="break-all font-mono font-medium text-ink">{displayText(diff.after)}</span>
                     </p>
                   )}
 
                   <p className="mt-2 flex items-start gap-1.5 rounded-md bg-canvas px-2.5 py-2 text-xs leading-relaxed text-ink">
                     <Wrench
-                      className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent"
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted"
                       strokeWidth={1.75}
                       aria-hidden
                     />
-                    <span>{human.howToFix}</span>
+                    <span>{displayText(human.howToFix)}</span>
                   </p>
                 </button>
 
@@ -860,7 +865,7 @@ export function DiagnosticsPanel({
                   {diagnostic.autoFixable &&
                     diagnostic.fix?.type !== 'cellTextAt' &&
                     diagnostic.fix?.type !== 'docxOp' && (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-accent/30 bg-accent/[0.06] px-2 py-0.5 text-2xs font-medium text-accent">
+                      <span className="inline-flex items-center gap-1 rounded-md border border-line bg-canvas px-2 py-0.5 text-2xs font-medium text-muted">
                         <Wrench className="h-3 w-3" strokeWidth={1.75} aria-hidden />
                         点「一键修复」可自动改好
                       </span>
@@ -884,21 +889,21 @@ export function DiagnosticsPanel({
                 </div>
 
                 {expanded && (
-                  <dl className="mt-2 grid grid-cols-[64px_1fr] gap-x-2 gap-y-1 rounded-md border border-line bg-canvas px-2.5 py-2 text-2xs">
-                    <dt className="text-muted">错误码</dt>
-                    <dd className="break-all font-mono text-ink">{diagnostic.code}</dd>
-                    <dt className="text-muted">原始坐标</dt>
-                    <dd className="break-all font-mono text-ink">
+                  <dl className="technical-card mt-2 grid grid-cols-[64px_minmax(0,1fr)] gap-x-2 gap-y-2 px-3 py-3 text-2xs">
+                    <dt className="text-slate-300">错误码</dt>
+                    <dd className="break-all font-mono text-technical-signal">{diagnostic.code}</dd>
+                    <dt className="text-slate-300">原始坐标</dt>
+                    <dd className="break-all font-mono text-technical-ink">
                       {diagnostic.coordinate || '（文件级）'}
                     </dd>
-                    <dt className="text-muted">原文值</dt>
-                    <dd className="break-all font-mono text-ink">
-                      {diagnostic.originalValue ? `“${diagnostic.originalValue}”` : '（空）'}
+                    <dt className="text-slate-300">原文值</dt>
+                    <dd className="break-all font-mono text-technical-ink">
+                      {diagnostic.originalValue ? `“${displayText(diagnostic.originalValue)}”` : '（空）'}
                     </dd>
-                    <dt className="text-muted">规范要求</dt>
-                    <dd className="break-words text-ink">{diagnostic.expected}</dd>
-                    <dt className="text-muted">引擎原文</dt>
-                    <dd className="break-words text-muted">{diagnostic.message}</dd>
+                    <dt className="text-slate-300">规范要求</dt>
+                    <dd className="break-words text-technical-ink">{displayText(diagnostic.expected)}</dd>
+                    <dt className="text-slate-300">引擎原文</dt>
+                    <dd className="break-words text-slate-300">{displayText(diagnostic.message)}</dd>
                   </dl>
                 )}
               </div>

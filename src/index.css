@@ -4,22 +4,47 @@
 
 @layer base {
   :root {
-    /* 纸面精校 · 精密出版工具：90% 留给暖纸灰与纯白 */
-    --bg: #f8f8f6;
-    --surface: #ffffff;
-    --ink: #18181b;
-    --muted: #52525b;
-    --subtle: #71717a;
-    --accent: #1e3a5f;
-    --accent-hover: #172e4d;
-    --border: #e7e5e4;
-    --error: #dc2626;
-    --warning: #b45309;
-    --pass: #15803d;
+    --bg: #F7F9FC;
+    --bg-rgb: 247 249 252;
+    --surface: #FFFFFF;
+    --surface-rgb: 255 255 255;
+    --ink: #0F172A;
+    --ink-rgb: 15 23 42;
+    --muted: #475569;
+    --muted-rgb: 71 85 105;
+    --subtle: #64748B;
+    --subtle-rgb: 100 116 139;
+    --accent: #2563EB;
+    --accent-rgb: 37 99 235;
+    --accent-hover: #1D4ED8;
+    --accent-hover-rgb: 29 78 216;
+    --signal: #06B6D4;
+    --signal-rgb: 6 182 212;
+    --signal-ink: #0E7490;
+    --signal-ink-rgb: 14 116 144;
+    --signal-soft: rgba(6, 182, 212, 0.10);
+    --signal-soft-alpha: 0.10;
+    --border: rgba(15, 23, 42, 0.08);
+    --border-rgb: var(--ink-rgb);
+    --border-alpha: 0.08;
+    --technical-bg: #0B1220;
+    --technical-bg-rgb: 11 18 32;
+    --technical-ink: #F1F5F9;
+    --technical-ink-rgb: 241 245 249;
+    --technical-signal: #22D3EE;
+    --technical-signal-rgb: 34 211 238;
+    --error: #DC2626;
+    --error-rgb: 220 38 38;
+    --warning: #B45309;
+    --warning-rgb: 180 83 9;
+    --pass: #15803D;
+    --pass-rgb: 21 128 61;
+    --font-mono: 'JetBrains Mono', 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --radius-card: 16px;
+    --radius-control: 10px;
   }
 
   html {
-    font-feature-settings: 'tnum' 0;
     -webkit-tap-highlight-color: transparent;
   }
 
@@ -29,65 +54,83 @@
     overflow-x: hidden;
   }
 
-  /* Focus ring: single accent outline, visible on keyboard only. */
   :focus-visible {
     outline: 2px solid var(--accent);
-    outline-offset: 2px;
+    outline-offset: 3px;
+    box-shadow: 0 0 0 2px var(--surface);
   }
 }
 
 @layer components {
-  .tabular {
+  .tabular,
+  .tabular-nums,
+  .font-mono {
+    font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
 
-  /* Swiss grid hairlines: 1px, never blurred. */
+  :is(button, [role='button'], [role='tab'], [role='slider'], select, input, textarea),
+  .rounded-full:is(.border, [class*='px-']) {
+    border-radius: var(--radius-control);
+  }
+
   .hairline {
     border-color: var(--border);
   }
 
-  /* 暖纸灰画布 + 极淡中性点阵：留白仍有秩序感，但绝不抢内容 */
   .canvas-grid {
     background-color: var(--bg);
-    background-image: radial-gradient(rgba(24, 24, 27, 0.045) 1px, transparent 1.2px);
-    background-size: 24px 24px;
+    background-image: none;
+  }
+
+  .engineering-grid {
+    background-image: radial-gradient(rgb(var(--ink-rgb) / 0.04) 1px, transparent 1.2px);
+    background-size: 18px 18px;
     background-position: -1px -1px;
   }
 
-  /* 纸面工作区：1px 细边框 + 极轻层次，几乎不用阴影 */
   .card-surface {
-    border-radius: 0.75rem;
+    border-radius: 1rem;
     border: 1px solid var(--border);
     background-color: var(--surface);
-    box-shadow: 0 1px 2px 0 rgba(24, 24, 27, 0.04);
+    box-shadow: 0 1px 2px 0 rgb(var(--ink-rgb) / 0.04);
   }
 
-  /* 双向联动：定位到目标单元格时的 200ms 轻柔外框脉冲 */
-  .cell-flash {
-    animation: cell-flash 200ms ease-out 1;
+  .technical-card {
+    border-radius: 1rem;
+    border: 1px solid rgb(var(--surface-rgb) / 0.10);
+    background-color: var(--technical-bg);
+    color: var(--technical-ink);
   }
 
-  /* 一键修复后的 300ms 墨绿确认高光 */
-  .cell-confirm {
-    animation: cell-confirm 300ms ease-out 1;
+  .technical-card:focus-visible,
+  .technical-card :focus-visible {
+    outline: 2px solid var(--technical-signal);
+    outline-offset: 3px;
+    box-shadow: 0 0 0 2px var(--technical-bg);
   }
 
-  /* 悬停「修复」按钮时，左侧单元格的淡色预览态 */
-  .cell-preview {
-    background-color: rgba(30, 58, 95, 0.07);
-  }
-
-  /* 修复通关后的分数跃迁（仅 transform / opacity） */
   .score-pop {
     animation: score-pop 220ms cubic-bezier(0.16, 1, 0.3, 1) 1;
   }
 
-  /* 载入 / 修复时的克制扫描光效：只动 transform + opacity */
-  .scan-sweep {
-    animation: scan-sweep 900ms linear infinite;
+  .inspection-scan {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    overflow: hidden;
+    pointer-events: none;
   }
 
-  /* 抽屉 / 遮罩 200ms 过渡 */
+  .inspection-scan::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-bottom: 1px solid var(--signal);
+    background: linear-gradient(to bottom, transparent calc(100% - 32px), rgb(var(--signal-rgb) / 0.12));
+    animation: inspection-sweep 300ms linear forwards;
+  }
+
   .drawer-enter {
     animation: drawer-in 200ms cubic-bezier(0.16, 1, 0.3, 1) 1;
   }
@@ -96,115 +139,139 @@
     animation: fade-in 150ms ease-out 1;
   }
 
-  /* 已修好的报错卡：200ms 平滑淡出收起 */
   .fade-out {
     animation: fade-out 200ms ease-out 1 forwards;
   }
 }
 
-@keyframes cell-flash {
-  0% {
-    box-shadow: 0 0 0 0 rgba(30, 58, 95, 0.45);
+@layer utilities {
+  .transition-colors {
+    transition-property: transform, opacity;
   }
-  100% {
-    box-shadow: 0 0 0 6px rgba(30, 58, 95, 0);
+}
+
+.cell-preview {
+  background-color: var(--signal-soft);
+}
+
+.cell-flash {
+  position: relative;
+  outline: 2px solid var(--signal-ink);
+  outline-offset: -2px;
+}
+
+.cell-flash::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-color: var(--signal-soft);
+  animation: cell-flash 200ms ease-out 1 forwards;
+}
+
+.cell-confirm {
+  background-color: rgb(var(--pass-rgb) / 0.08);
+  outline: 1px solid var(--pass);
+  outline-offset: -1px;
+  animation: cell-confirm 180ms ease-out 1;
+}
+
+@keyframes cell-flash {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
   }
 }
 
 @keyframes cell-confirm {
-  0% {
-    background-color: rgba(21, 128, 61, 0.16);
+  from {
+    transform: scale(0.98);
   }
-  100% {
-    background-color: transparent;
+  to {
+    transform: scale(1);
   }
 }
 
 @keyframes score-pop {
-  0% {
+  from {
     transform: translateY(4px) scale(0.96);
     opacity: 0;
   }
-  100% {
+  to {
     transform: translateY(0) scale(1);
     opacity: 1;
   }
 }
 
-@keyframes scan-sweep {
+@keyframes inspection-sweep {
   0% {
-    transform: translateX(-100%);
-    opacity: 0;
-  }
-  20% {
+    transform: translateY(-100%);
     opacity: 1;
   }
   80% {
     opacity: 1;
   }
   100% {
-    transform: translateX(300%);
+    transform: translateY(0);
     opacity: 0;
   }
 }
 
 @keyframes drawer-in {
-  0% {
+  from {
     transform: translateX(16px);
     opacity: 0;
   }
-  100% {
+  to {
     transform: translateX(0);
     opacity: 1;
   }
 }
 
 @keyframes fade-in {
-  0% {
+  from {
     opacity: 0;
   }
-  100% {
+  to {
     opacity: 1;
   }
 }
 
 @keyframes fade-out {
-  0% {
+  from {
     opacity: 1;
-    transform: translateY(0);
   }
-  100% {
+  to {
     opacity: 0;
-    transform: translateY(-4px);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cell-flash,
-  .cell-confirm,
-  .score-pop,
-  .drawer-enter,
-  .fade-in,
-  .fade-out {
-    animation: none;
+  .inspection-scan {
+    display: none;
   }
-  * {
-    transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
+
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
   }
 }
 
-/* Scrollbars stay quiet and thin inside dense panes. */
 .thin-scroll {
   scrollbar-width: thin;
-  scrollbar-color: #d6d3d1 transparent;
+  scrollbar-color: rgb(var(--ink-rgb) / 0.18) transparent;
 }
 .thin-scroll::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 .thin-scroll::-webkit-scrollbar-thumb {
-  background-color: #d6d3d1;
+  background-color: rgb(var(--ink-rgb) / 0.18);
   border-radius: 9999px;
 }
 .thin-scroll::-webkit-scrollbar-track {
