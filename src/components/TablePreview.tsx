@@ -3,7 +3,7 @@ import { MoveHorizontal } from 'lucide-react';
 import { cellKey } from '../core/diagnostics';
 import { extractFields, findLabelCells, probeCellImages } from '../core/docxEngine';
 import { readImagePartUrl } from '../core/photoEmbedder';
-import { maskFieldValue } from '../core/privacyMask';
+import { collectSensitiveNames, maskDisplayText, maskFieldValue } from '../core/privacyMask';
 import { usePrivacyMask } from '../hooks/usePrivacyMask';
 import type {
   CellEditPatch,
@@ -28,6 +28,7 @@ interface TablePreviewProps {
   preview?: Map<string, string> | null;
   /** 一键修复后在目标坐标显示确认微弹。 */
   confirm?: { nonce: number; keys: string[] } | null;
+  sensitiveNames?: readonly string[];
 }
 
 interface CellIssue {
@@ -48,6 +49,7 @@ export function TablePreview({
   onCommitCellEdit,
   preview = null,
   confirm = null,
+  sensitiveNames = [],
 }: TablePreviewProps) {
   const cellRefs = useRef(new Map<string, HTMLTableCellElement>());
   const [flashCell, setFlashCell] = useState<string | null>(null);
@@ -99,6 +101,16 @@ export function TablePreview({
     }
     return map;
   }, [parsed, pack, masked]);
+
+  const names = useMemo(
+    () => collectSensitiveNames(...sensitiveNames, extractFields(parsed, pack.fields).name?.value),
+    [parsed, pack.fields, sensitiveNames],
+  );
+  const display = (value: string): string => masked ? maskDisplayText(value, names) : value;
+
+  useEffect(() => {
+    if (masked) setEditing(null);
+  }, [masked]);
 
   const issuesByCell = useMemo(() => {
     const map = new Map<string, CellIssue>();
@@ -170,19 +182,18 @@ export function TablePreview({
 
     const tone = issue?.severity === 'error' ? 'error' : issue?.severity === 'warning' ? 'warning' : null;
     const imageUrl = imageUrls[key];
-    const isEditing = editing?.key === key;
+    const isEditing = !masked && editing?.key === key;
     const previewText = preview?.get(key);
     const isPreviewing = previewText !== undefined && !isEditing;
-    const displayText = masked
-      ? maskFieldValue(fieldByCell.get(key), cell.text)
-      : cell.text;
-    const shownText = isPreviewing ? previewText : displayText;
-    /** 非表头内容单元格才允许双击原地改字。 */
-    const editable = !!onCommitCellEdit && !isLabel && !cell.continuation;
+    const rawShownText = isPreviewing ? previewText : cell.text;
+    const shownText = masked
+      ? display(maskFieldValue(fieldByCell.get(key), rawShownText))
+      : rawShownText;
+    const editable = !!onCommitCellEdit && !masked && !isLabel && !cell.continuation;
 
     const commit = (value: string): void => {
       setEditing(null);
-      if (!onCommitCellEdit) return;
+      if (masked || !onCommitCellEdit) return;
       if (value === cell.text) return;
       void onCommitCellEdit({
         tableIndex,
@@ -212,6 +223,7 @@ export function TablePreview({
             : undefined
         }
         tabIndex={editable || issue ? 0 : undefined}
+        data-cell={`${tableIndex}:${cell.row}:${cell.col}`}
         aria-label={editable ? `Table ${tableIndex} · R${cell.row}C${cell.col}，${shownText || '空白'}，按 Enter 编辑` : undefined}
         onKeyDown={(event) => {
           if (event.target !== event.currentTarget) return;
@@ -225,7 +237,8 @@ export function TablePreview({
         }}
         title={editable ? '双击或按 Enter 可原地改字' : undefined}
         className={[
-          'relative border border-slate-300 px-2 py-1.5 align-middle text-[13px] leading-[1.45] whitespace-pre-wrap break-words',
+          'relative h-8 border border-slate-300 px-2 py-1.5 align-middle text-[13px] leading-[1.45] whitespace-pre-wrap break-words',
+          editable ? 'transition-colors duration-150 hover:bg-accent/[0.04] focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent' : '',
           issue ? 'pr-5' : '',
           center ? 'text-center' : 'text-left',
           isLabel ? 'bg-canvas font-medium text-ink' : 'bg-surface text-ink',
@@ -271,7 +284,7 @@ export function TablePreview({
                 className="mx-auto mb-1 max-h-[120px] w-auto rounded-sm border border-line object-contain"
               />
             )}
-            {shownText || <span className="text-muted/50">—</span>}
+            <span className="block min-h-[1.45em]">{shownText}</span>
           </>
         )}
         {issue && (
@@ -291,31 +304,31 @@ export function TablePreview({
   };
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line px-4 py-2 text-2xs text-muted">
+    <div className="flex min-w-0 flex-col">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-line pb-2 text-2xs text-muted" data-testid="preview-metadata">
         <span className="tabular font-mono">{parsed.tables.length} 个表格</span>
         <span className="tabular font-mono">{parsed.fonts.length} 种字体</span>
         <span className="tabular font-mono">{parsed.pageBreaks.length} 处分页标记</span>
-        <span className="ml-auto inline-flex items-center gap-2">
+        <span className="inline-flex max-w-full flex-wrap items-center gap-2 sm:ml-auto">
           {onCommitCellEdit && (
             <span className="rounded-md border border-line bg-canvas px-2 py-0.5 text-2xs font-medium text-muted">
-              双击单元格可原地改字
+              {masked ? '隐私打码中，关闭后可改字' : '双击单元格可原地改字'}
             </span>
           )}
-          <span className="hidden items-center gap-3 sm:inline-flex">
+          <span className="inline-flex flex-wrap items-center gap-3">
             <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-sm bg-error" aria-hidden /> 错误
+              <span className="h-2 w-2 rounded-sm bg-error" aria-hidden /> 必须改
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-sm bg-warning" aria-hidden /> 警告
+              <span className="h-2 w-2 rounded-sm bg-warning" aria-hidden /> 建议改
             </span>
             <span className="font-mono">角标 = 诊断序号</span>
           </span>
         </span>
       </div>
 
-      <div className="thin-scroll flex-1 overflow-auto px-3 py-4 sm:px-6">
-        <div className="card-surface mx-auto w-full max-w-[900px] p-4 sm:p-6">
+      <div className="min-w-0 py-4">
+        <div className="card-surface mx-auto w-full min-w-0 max-w-[900px] p-4 sm:p-6">
           {parsed.blocks.map((block, index) => {
             if (block.kind === 'paragraph') {
               const isTitle = index === 0;
@@ -328,7 +341,7 @@ export function TablePreview({
                       : 'mb-2 text-xs leading-relaxed text-muted'
                   }
                 >
-                  {block.text}
+                  {display(block.text)}
                 </p>
               );
             }
@@ -369,9 +382,11 @@ export function TablePreview({
                     className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-canvas to-transparent sm:hidden"
                   />
                 </div>
-                <p className="mt-1 font-mono text-2xs text-muted">
-                  Table {table.index} · {table.rows.length} 行 × {table.columnCount} 列
-                </p>
+                <div className="mt-2 flex justify-end">
+                  <span className="tabular rounded-full border border-slate-200/70 bg-slate-50 px-2 py-0.5 font-mono text-[10px] text-muted" data-testid="table-ruler">
+                    表 {table.index} · {table.rows.length}×{table.columnCount}
+                  </span>
+                </div>
               </div>
             );
           })}

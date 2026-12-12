@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   Check,
@@ -26,9 +26,8 @@ import { SENSITIVE_ID_LABEL } from '../core/crossFileAudit';
 import { detectBatchMajorityPreset, type BatchMajorityResult } from '../core/autoDetectPreset';
 import { DEMO_SAMPLES } from '../core/demoGenerator';
 import {
-  maskFileName,
-  maskName,
-  maskStudentId,
+  collectSensitiveNames,
+  maskDisplayText,
   maskValidationResult,
 } from '../core/privacyMask';
 import {
@@ -37,6 +36,7 @@ import {
   DEMO_ROSTER_TEXT,
   parseRosterText,
   type RosterEntry,
+  type SubmissionRef,
 } from '../core/rosterDiff';
 import { useBatch } from '../hooks/useBatch';
 import { usePrivacyMask } from '../hooks/usePrivacyMask';
@@ -120,6 +120,26 @@ export function BatchWorkspace({
   const { toast } = useToast();
 
   const stats = useMemo(() => computeStats(items), [items]);
+  const roster = useMemo(() => parseRosterText(rosterText), [rosterText]);
+  /** 跨文件风控与名单匹配必须使用真实值，避免不同姓名或号码打码后碰撞。 */
+  const crossAudit = useMemo(() => auditBatchCrossFiles(items), [items]);
+  const rosterDiff = useMemo(() => buildRosterDiff(items, roster), [items, roster]);
+  const crossRisk = useMemo(() => crossRiskMemberIds(crossAudit), [crossAudit]);
+  const sensitiveNames = useMemo(
+    () =>
+      collectSensitiveNames(
+        ...items.flatMap((item) => [
+          item.result?.fields.name?.value,
+          extractNameFromFileName(item.fileName),
+        ]),
+        ...roster.map((entry) => entry.name),
+      ),
+    [items, roster],
+  );
+  const text = useCallback(
+    (value: string): string => (masked ? maskDisplayText(value, sensitiveNames) : value),
+    [masked, sensitiveNames],
+  );
 
   /**
    * 展示层脱敏副本：仅用于预览与大盘；复制、修复、导出全部走真实 `items`，
@@ -127,21 +147,54 @@ export function BatchWorkspace({
    */
   const displayItems = useMemo<BatchItem[]>(() => {
     if (!masked) return items;
-    return items.map((item) => {
-      const realName =
-        item.result?.fields.name?.value?.trim() || extractNameFromFileName(item.fileName);
-      return {
-        ...item,
-        fileName: maskFileName(item.fileName, realName),
-        result: item.result ? maskValidationResult(item.result) : null,
-      };
-    });
-  }, [items, masked]);
+    return items.map((item) => ({
+      ...item,
+      fileName: text(item.fileName),
+      result: item.result ? maskValidationResult(item.result, sensitiveNames) : null,
+      error: item.error === null ? null : text(item.error),
+      formatIssue: item.formatIssue
+        ? {
+            ...item.formatIssue,
+            title: text(item.formatIssue.title),
+            message: text(item.formatIssue.message),
+            steps: item.formatIssue.steps.map(text),
+          }
+        : null,
+      pdf: item.pdf
+        ? {
+            ...item.pdf,
+            fileName: text(item.pdf.fileName),
+            name: item.pdf.name === null ? null : text(item.pdf.name),
+            studentId: item.pdf.studentId === null ? null : text(item.pdf.studentId),
+            pageTexts: item.pdf.pageTexts.map(text),
+            fullText: text(item.pdf.fullText),
+            result: maskValidationResult(item.pdf.result, sensitiveNames),
+          }
+        : item.pdf,
+    }));
+  }, [items, masked, sensitiveNames, text]);
 
-  /** 跨文件撞号 + 理由雷同风控（纯前端本地比对）。 */
-  const crossAudit = useMemo(() => auditBatchCrossFiles(items), [items]);
-  const crossRisk = useMemo(() => crossRiskMemberIds(crossAudit), [crossAudit]);
-  const displayCrossAudit = useMemo(() => auditBatchCrossFiles(displayItems), [displayItems]);
+  const displayCrossAudit = useMemo(() => {
+    if (!masked) return crossAudit;
+    const memberText = <T extends { name: string; fileName: string }>(member: T): T => ({
+      ...member,
+      name: text(member.name),
+      fileName: text(member.fileName),
+    });
+    return {
+      collisions: crossAudit.collisions.map((collision) => ({
+        ...collision,
+        value: text(collision.value),
+        members: collision.members.map(memberText),
+      })),
+      plagiarism: crossAudit.plagiarism.map((pair) => ({
+        ...pair,
+        a: memberText(pair.a),
+        b: memberText(pair.b),
+        matchedSnippet: text(pair.matchedSnippet),
+      })),
+    };
+  }, [crossAudit, masked, text]);
   const reviewMembers = useMemo<ReviewMember[]>(
     () =>
       items.map((item) => ({
@@ -156,28 +209,40 @@ export function BatchWorkspace({
     () => buildRejectMessage(items, crossAudit),
     [items, crossAudit],
   );
-  const displayRejectMessage = useMemo(
-    () => buildRejectMessage(displayItems, displayCrossAudit),
-    [displayItems, displayCrossAudit],
-  );
+  const displayRejectMessage = useMemo(() => text(rejectMessage), [rejectMessage, text]);
 
-  const roster = useMemo(() => parseRosterText(rosterText), [rosterText]);
-  const displayRoster = useMemo<RosterEntry[]>(
-    () =>
-      masked
-        ? roster.map((entry) => ({
-            ...entry,
-            name: entry.name === '' ? '' : maskName(entry.name),
-            studentId: entry.studentId === '' ? '' : maskStudentId(entry.studentId),
-          }))
-        : roster,
-    [roster, masked],
-  );
-  const rosterDiff = useMemo(() => buildRosterDiff(items, roster), [items, roster]);
-  const displayRosterDiff = useMemo(
-    () => buildRosterDiff(displayItems, displayRoster),
-    [displayItems, displayRoster],
-  );
+  const displayRosterDiff = useMemo(() => {
+    if (!masked) return rosterDiff;
+    const entryText = (entry: RosterEntry): RosterEntry => ({
+      ...entry,
+      name: text(entry.name),
+      studentId: text(entry.studentId),
+      raw: text(entry.raw),
+    });
+    const submissionText = (submission: SubmissionRef): SubmissionRef => ({
+      ...submission,
+      name: text(submission.name),
+      studentId: text(submission.studentId),
+      fileName: text(submission.fileName),
+    });
+    const matchText = (match: { entry: RosterEntry; submission: SubmissionRef }) => ({
+      entry: entryText(match.entry),
+      submission: submissionText(match.submission),
+    });
+    return {
+      ...rosterDiff,
+      submittedPassed: rosterDiff.submittedPassed.map(matchText),
+      submittedNeedsFix: rosterDiff.submittedNeedsFix.map(matchText),
+      missing: rosterDiff.missing.map(entryText),
+      duplicates: rosterDiff.duplicates.map((group) => ({
+        ...group,
+        name: text(group.name),
+        studentId: text(group.studentId),
+        fileNames: group.fileNames.map(text),
+      })),
+      unexpected: rosterDiff.unexpected.map(submissionText),
+    };
+  }, [rosterDiff, masked, text]);
   /** 花名册已提交率（折叠条右侧 32px 微圆环）。 */
   const rosterSubmittedRate = useMemo(() => {
     const total = displayRosterDiff.rosterSize;
@@ -192,13 +257,7 @@ export function BatchWorkspace({
       }),
     [rosterDiff, pack],
   );
-  const displayReminder = useMemo(
-    () =>
-      buildMissingReminder(displayRosterDiff.missing, {
-        formName: pack.fileName.defaultFormName,
-      }),
-    [displayRosterDiff, pack],
-  );
+  const displayReminder = useMemo(() => text(reminder), [reminder, text]);
   const visible = useMemo(
     () =>
       filter === 'all'
@@ -295,12 +354,14 @@ export function BatchWorkspace({
 
   /** 进入连审流：保留当前过滤后的序号，键盘 ← / → 可直接切下一份。 */
   const startReview = (item: BatchItem): void => {
+    const index = items.findIndex((member) => member.id === item.id);
+    const original = items[index];
+    if (!original) return;
     if (!onStartReview) {
-      inspectItem(item);
+      inspectItem(original);
       return;
     }
-    const index = reviewMembers.findIndex((member) => member.fileName === item.fileName);
-    onStartReview(reviewMembers, index === -1 ? 0 : index);
+    onStartReview(reviewMembers, index);
   };
 
   return (
@@ -354,7 +415,7 @@ export function BatchWorkspace({
                   return (
                     <li key={entry.code} className="text-2xs">
                       <div className="flex items-baseline gap-2">
-                        <span className="min-w-0 truncate text-ink">{entry.title}</span>
+                        <span className="min-w-0 truncate text-ink">{text(entry.title)}</span>
                         <span className="tabular ml-auto shrink-0 font-mono text-muted">
                           {entry.count}
                         </span>
@@ -409,7 +470,7 @@ export function BatchWorkspace({
             一键汇总成花名册 (.xlsx / .csv)
           </Button>
           <PrivacyMaskToggle className="ml-auto" />
-          {status && <span className="font-mono text-2xs text-muted">{status}</span>}
+          {status && <span className="font-mono text-2xs text-muted">{text(status)}</span>}
         </div>
       </section>
 
@@ -439,9 +500,9 @@ export function BatchWorkspace({
               <p className="mt-2 text-2xs text-muted">未发现跨文件撞号或申请理由雷同。</p>
             ) : (
               <div className="thin-scroll mt-2 max-h-[220px] space-y-2 overflow-y-auto">
-                {displayCrossAudit.collisions.map((collision) => (
+                {displayCrossAudit.collisions.map((collision, index) => (
                   <div
-                    key={`${collision.kind}-${collision.value}`}
+                    key={`${collision.kind}-${index}`}
                     className="rounded-lg border border-line border-l-2 border-l-error bg-surface px-3 py-2 text-2xs"
                   >
                     <p className="font-medium text-error">
@@ -507,8 +568,15 @@ export function BatchWorkspace({
             </label>
             <textarea
               id="roster-paste"
-              value={rosterText}
+              value={text(rosterText)}
+              readOnly={masked}
               onChange={(event) => setRosterText(event.target.value)}
+              onPaste={(event) => {
+                if (!masked) return;
+                event.preventDefault();
+                setRosterText(event.clipboardData.getData('text'));
+              }}
+              title={masked ? '隐私打码已开启，可重新粘贴名单；手动编辑请先关闭打码。' : undefined}
               spellCheck={false}
               placeholder={'2024010101 林清扬\n2024010102 陆知行'}
               className="thin-scroll mt-2 min-h-[120px] w-full resize-y rounded-lg border border-line bg-canvas p-3 font-mono text-xs leading-relaxed text-ink placeholder:text-muted focus:border-accent focus:bg-surface"
@@ -556,9 +624,9 @@ export function BatchWorkspace({
                   </Button>
                 </div>
                 <ul className="mt-2 flex flex-wrap gap-1.5">
-                  {displayRosterDiff.missing.map((entry) => (
+                  {displayRosterDiff.missing.map((entry, index) => (
                     <li
-                      key={entry.studentId || entry.name}
+                      key={index}
                       className="rounded-full border border-error/30 bg-error/5 px-2.5 py-1 text-2xs text-error"
                     >
                       {entry.name || '（未识别姓名）'}
@@ -578,9 +646,9 @@ export function BatchWorkspace({
               <div className="mt-3">
                 <h3 className="text-xs font-semibold text-ink">疑似重复提交</h3>
                 <ul className="mt-2 space-y-1.5">
-                  {displayRosterDiff.duplicates.map((group) => (
+                  {displayRosterDiff.duplicates.map((group, index) => (
                     <li
-                      key={`${group.studentId}-${group.name}`}
+                      key={index}
                       className="rounded-lg border border-warning/30 bg-warning/5 px-3 py-2 text-2xs"
                     >
                       <span className="font-medium text-ink">
@@ -591,8 +659,8 @@ export function BatchWorkspace({
                       )}
                       <span className="ml-2 text-warning">提交了 {group.fileNames.length} 份</span>
                       <ul className="mt-1 space-y-0.5">
-                        {group.fileNames.map((fileName) => (
-                          <li key={fileName} className="break-all font-mono text-muted">
+                        {group.fileNames.map((fileName, fileIndex) => (
+                          <li key={fileIndex} className="break-all font-mono text-muted">
                             {fileName}
                           </li>
                         ))}
@@ -603,7 +671,7 @@ export function BatchWorkspace({
               </div>
             )}
 
-            {rosterStatus && <p className="mt-3 font-mono text-2xs text-muted">{rosterStatus}</p>}
+            {rosterStatus && <p className="mt-3 font-mono text-2xs text-muted">{text(rosterStatus)}</p>}
           </div>
         )}
 
@@ -668,9 +736,10 @@ export function BatchWorkspace({
           <ul className="divide-y divide-line">
             {visible.map((item) => {
               const result = item.result;
+              const original = items.find((member) => member.id === item.id)!;
               const name =
                 result?.fields.name?.value.trim() ||
-                extractNameFromFileName(item.fileName) ||
+                text(extractNameFromFileName(original.fileName)) ||
                 '（未填姓名）';
               const studentId = result?.fields.studentId?.value.trim() || '—';
               const outlier = result?.diagnostics.find(

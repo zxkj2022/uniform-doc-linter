@@ -119,9 +119,11 @@ function AppShell() {
   const [batchLockLabel, setBatchLockLabel] = useState<string | null>(null);
 
   const mainRef = useRef<HTMLElement>(null);
+  const customPackAppliedRef = useRef(false);
 
   /** A compiled pack no longer matches a preset, so the switcher shows 自定义标准. */
   const applyPack = useCallback((next: RulePack, presetId: string | null): void => {
+    customPackAppliedRef.current = presetId === null;
     setPack(next);
     setActivePresetId(presetId);
     if (presetId) setBasePresetId(presetId);
@@ -142,6 +144,7 @@ function AppShell() {
   const handleSceneModeChange = useCallback(
     (mode: string): void => {
       if (mode === SCENE_MODE_AUTO) {
+        customPackAppliedRef.current = false;
         setSceneMode(SCENE_MODE_AUTO);
         setDetectedPresetId(null);
         toast('已切回自动识别（推荐）');
@@ -173,7 +176,7 @@ function AppShell() {
    */
   const handleSingleAutoDetect = useCallback(
     (result: DetectResult): void => {
-      if (sharedNotice) return;
+      if (sharedNotice || customPackAppliedRef.current) return;
 
       if (sceneMode !== SCENE_MODE_AUTO) {
         // 流 3：用户手动锁定具体预设 —— 绝不擅自覆盖。
@@ -214,7 +217,7 @@ function AppShell() {
    */
   const handleBatchAutoDetect = useCallback(
     (result: BatchMajorityResult): void => {
-      if (sharedNotice) return;
+      if (sharedNotice || customPackAppliedRef.current) return;
       if (sceneMode !== SCENE_MODE_AUTO) {
         setBatchLockLabel(null);
         return;
@@ -253,6 +256,7 @@ function AppShell() {
         return;
       }
 
+      customPackAppliedRef.current = true;
       setPack(parsed.rule.pack);
       setBasePresetId(parsed.rule.presetId);
       // 优先级红线：#rule= 专属链接载入的学工部定制规范最高，自动覆盖 'auto' 并锁定本院标准。

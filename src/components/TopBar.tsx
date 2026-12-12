@@ -36,6 +36,7 @@ export interface TopBarProps {
  *  - 右：合并后的单入口「场景 / 规则包」紧凑按钮。
  */
 export function TopBar({ nav, onNavChange, onOpenRules, sceneLabel, sceneAuto }: TopBarProps) {
+  const headerRef = useRef<HTMLElement>(null);
   const tabRefs = useRef(new Map<string, HTMLButtonElement>());
   const listRef = useRef<HTMLDivElement>(null);
   const [indicator, setIndicator] = useState<{ left: number; width: number; visible: boolean }>({
@@ -55,13 +56,25 @@ export function TopBar({ nav, onNavChange, onOpenRules, sceneLabel, sceneAuto }:
 
   useLayoutEffect(measure, [measure]);
 
+  useLayoutEffect(() => {
+    const header = headerRef.current;
+    if (!header) return;
+    const updateHeight = (): void => {
+      document.documentElement.style.setProperty('--app-header-height', `${header.getBoundingClientRect().height}px`);
+    };
+    updateHeight();
+    const observer = new ResizeObserver(updateHeight);
+    observer.observe(header);
+    return () => observer.disconnect();
+  }, []);
+
   useEffect(() => {
     window.addEventListener('resize', measure);
     return () => window.removeEventListener('resize', measure);
   }, [measure]);
 
   return (
-    <header className="sticky top-0 z-30 border-b border-line bg-surface/95 backdrop-blur">
+    <header ref={headerRef} className="sticky top-0 z-30 border-b border-line bg-surface/95 backdrop-blur">
       {/*
         移动端：品牌 + 场景入口占第一行，3 个核心 Tab 独占第二行（绝不相互挤压）；
         桌面端：三组元素收敛在同一行。

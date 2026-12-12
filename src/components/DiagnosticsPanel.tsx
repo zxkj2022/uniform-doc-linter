@@ -15,6 +15,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { sortDiagnostics } from '../core/diagnostics';
+import { usePrivacyMask } from '../hooks/usePrivacyMask';
 import { inlineDiffOf } from '../core/fixPreview';
 import { formatPassSummary, humanizeDiagnostic } from '../core/humanize';
 import { CircularProgress } from './CircularProgress';
@@ -577,10 +578,10 @@ export function DiagnosticsPanel({
   fadeNonce = 0,
   displayText,
 }: DiagnosticsPanelProps) {
+  const { masked } = usePrivacyMask();
   const [filter, setFilter] = useState<Filter>('all');
   const [openTech, setOpenTech] = useState<string[]>([]);
-  /** 「已通过 N 项」默认折叠成单行，避免已通过项刷屏。 */
-  const [passOpen, setPassOpen] = useState(false);
+  const [passOpen, setPassOpen] = useState<boolean | null>(null);
   /** 一键修复后正在淡出的「已修好」卡片。 */
   const [ghosts, setGhosts] = useState<Diagnostic[]>([]);
   const cardRefs = useRef(new Map<string, HTMLLIElement>());
@@ -600,8 +601,8 @@ export function DiagnosticsPanel({
     if (filter === 'pass') return [];
     return sorted.filter((item) => item.severity === filter);
   }, [sorted, issues, filter]);
-  /** 切到「已通过」筛选时直接展开，切回其他筛选时保持用户的手动选择。 */
-  const passExpanded = filter === 'pass' || passOpen;
+  const allPassed = result.errorCount === 0 && result.warningCount === 0;
+  const passExpanded = filter === 'pass' || (passOpen ?? (filter === 'all' && allPassed));
 
   // 一键修复完成后：把「刚消失的报错卡」以淡出动画收场，随后汇入底部已通过折叠条。
   useEffect(() => {
@@ -638,7 +639,7 @@ export function DiagnosticsPanel({
   };
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex min-w-0 flex-col">
       <div className="border-b border-line px-4 py-3">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <div className="flex items-center gap-3">
@@ -685,7 +686,8 @@ export function DiagnosticsPanel({
           <input
             id="blind-terms"
             type="text"
-            value={(blindTerms ?? []).join('，')}
+            value={displayText((blindTerms ?? []).join('，'))}
+            readOnly={masked}
             onChange={(event) =>
               onBlindTermsChange(
                 event.target.value
@@ -717,6 +719,12 @@ export function DiagnosticsPanel({
         </section>
       )}
 
+      {masked && (onApplyEdits || onApplyOperations || onEmbedPhoto) && (
+        <p className="border-b border-line px-4 py-2 text-2xs text-muted">
+          隐私打码中，关闭后可原地补填；一键修复仍使用原文。
+        </p>
+      )}
+
       <div className="border-b border-line px-4 py-2">
         <Segmented<Filter>
           size="sm"
@@ -732,8 +740,8 @@ export function DiagnosticsPanel({
         />
       </div>
 
-      <ul className="thin-scroll flex-1 divide-y divide-line overflow-y-auto">
-        {visible.length === 0 && filter !== 'pass' && ghosts.length === 0 && (
+      <ul className="min-w-0 divide-y divide-line">
+        {visible.length === 0 && filter !== 'pass' && !(filter === 'all' && allPassed) && ghosts.length === 0 && (
           <li className="px-4 py-8 text-center text-sm text-muted">这一类下面没有问题</li>
         )}
 
@@ -744,7 +752,7 @@ export function DiagnosticsPanel({
               <Check className="mt-0.5 h-4 w-4 shrink-0 text-pass" strokeWidth={2} aria-hidden />
               <span className="min-w-0">
                 <span className="block text-sm font-semibold text-ink">
-                  {humanizeDiagnostic(ghost, pack).headline}
+                  {displayText(humanizeDiagnostic(ghost, pack).headline)}
                 </span>
                 <span className="mt-0.5 block text-2xs text-pass">已修复</span>
               </span>
@@ -768,9 +776,9 @@ export function DiagnosticsPanel({
                 >
                   <Check className="h-3.5 w-3.5 shrink-0 text-pass" strokeWidth={2} aria-hidden />
                   <span className="truncate text-xs font-medium text-ink">
-                    {formatPassSummary(diagnostic, pack)}
+                    {displayText(formatPassSummary(diagnostic, pack))}
                   </span>
-                  <span className="ml-auto shrink-0 text-2xs text-muted">{human.location}</span>
+                  <span className="ml-auto shrink-0 text-2xs text-muted">{displayText(human.location)}</span>
                 </button>
               </li>
             );
@@ -814,10 +822,10 @@ export function DiagnosticsPanel({
                       {number}
                     </span>
                     <span className="min-w-0">
-                      <span className="block text-sm font-semibold text-ink">{human.headline}</span>
+                      <span className="block text-sm font-semibold text-ink">{displayText(human.headline)}</span>
                       <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-canvas px-2 py-0.5 text-2xs font-medium text-ink">
                         <MapPin className="h-3 w-3 text-muted" strokeWidth={1.75} aria-hidden />
-                        {human.location}
+                        {displayText(human.location)}
                       </span>
                     </span>
                   </div>
@@ -847,7 +855,7 @@ export function DiagnosticsPanel({
                   </p>
                 </button>
 
-                {(onApplyEdits || onApplyOperations || onEmbedPhoto) && (
+                {!masked && (onApplyEdits || onApplyOperations || onEmbedPhoto) && (
                   <DiagnosticActions
                     diagnostic={diagnostic}
                     pack={pack}
@@ -916,7 +924,7 @@ export function DiagnosticsPanel({
           <li className="border-t border-line">
             <button
               type="button"
-              onClick={() => setPassOpen((open) => !open)}
+              onClick={() => setPassOpen(!passExpanded)}
               aria-expanded={passExpanded}
               aria-controls="passed-summary-body"
               className="flex w-full items-center gap-2 px-4 py-3 text-left transition-colors duration-150 hover:bg-canvas"
@@ -951,10 +959,10 @@ export function DiagnosticsPanel({
                         aria-hidden
                       />
                       <span className="truncate text-xs text-ink">
-                        {formatPassSummary(diagnostic, pack)}
+                        {displayText(formatPassSummary(diagnostic, pack))}
                       </span>
                       <span className="ml-auto shrink-0 text-2xs text-muted">
-                        {humanizeDiagnostic(diagnostic, pack).location}
+                        {displayText(humanizeDiagnostic(diagnostic, pack).location)}
                       </span>
                     </button>
                   </li>

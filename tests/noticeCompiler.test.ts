@@ -12,7 +12,7 @@ import {
 } from '../src/core/llmNoticeCompiler';
 import { inspectBytes } from '../src/core/pipeline';
 import { withNamingTemplate } from '../src/core/fileNaming';
-import { validateRulePack } from '../src/core/ruleEngine';
+import { validateDocument, validateRulePack } from '../src/core/ruleEngine';
 import { DEMO_NOTICES } from '../src/rules/demoNotices';
 import { SCENARIO_PRESETS, meritPack, partyPack } from '../src/rules/presets';
 import { scholarshipRulePack } from '../src/rules/scholarshipRulePack';
@@ -209,6 +209,22 @@ describe('noticeCompiler · 应用后实时改变校验与修复结果', () => {
     ).toBe('error');
   });
 
+  it('同值 YYYY.MM 通知仍保留显式来源，应用后覆盖文档中文说明', async () => {
+    const compiled = compileNoticeLocally('日期格式统一使用 YYYY.MM。', pack);
+    expect(findChange(compiled.changes, 'dateFormat')?.patch).toEqual({ kind: 'dateFormat', targetFormat: 'YYYY.MM' });
+    const explicit = applyRuleChanges(pack, compiled.changes);
+    expect(explicit.dates.enforceFormat).toBe(true);
+    expect(pack.dates.enforceFormat).toBeUndefined();
+    expect(findChange(compileNoticeLocally('日期格式统一使用 YYYY.MM。', explicit).changes, 'dateFormat')).toBeUndefined();
+
+    const inspected = await inspectBytes(await buildForm(), fileName, pack);
+    inspected.parsed.paragraphs = ['日期格式统一使用 YYYY年MM月'];
+    const before = validateDocument(inspected.parsed, pack);
+    const after = validateDocument(inspected.parsed, explicit);
+    expect(before.diagnostics.find((diagnostic) => diagnostic.code === 'DATE_STYLE_MISMATCH')?.expected).toContain('年');
+    expect(after.diagnostics.filter((diagnostic) => diagnostic.code.startsWith('DATE_'))).toEqual([]);
+  });
+
   it('取消勾选的变更不会生效', () => {
     const compiled = compileNoticeLocally(scholarshipNotice.text, pack);
     const onlyNaming = compiled.changes.map((change) => ({
@@ -218,6 +234,7 @@ describe('noticeCompiler · 应用后实时改变校验与修复结果', () => {
     const next = applyRuleChanges(pack, onlyNaming);
     expect(next.fileName.templateTokens).toEqual(['className', 'studentId', 'name', 'docTitle']);
     expect(next.dates.targetFormat).toBe('YYYY.MM');
+    expect(next.dates.enforceFormat).toBeUndefined();
     expect(next.layout.pageBreakSeverity).toBe('warning');
   });
 

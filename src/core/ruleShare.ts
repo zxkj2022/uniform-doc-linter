@@ -124,7 +124,10 @@ export function buildRuleOverrides(base: RulePack, current: RulePack): SharedRul
     overrides.naming = { tokens: [...currentNaming.tokens], separator: currentNaming.separator };
   }
 
-  if (base.dates.targetFormat !== current.dates.targetFormat) {
+  if (
+    base.dates.targetFormat !== current.dates.targetFormat ||
+    (current.dates.enforceFormat === true && base.dates.enforceFormat !== true)
+  ) {
     overrides.dateFormat = current.dates.targetFormat;
   }
 
@@ -169,7 +172,10 @@ export function applyRuleOverrides(base: RulePack, overrides: SharedRuleOverride
   }
 
   if (overrides.dateFormat) {
-    next = { ...next, dates: { ...next.dates, targetFormat: overrides.dateFormat } };
+    next = {
+      ...next,
+      dates: { ...next.dates, targetFormat: overrides.dateFormat, enforceFormat: true },
+    };
   }
 
   if (overrides.longText) {
@@ -446,7 +452,8 @@ export function decodeRuleShare(token: string): SharedRule {
   const preset = getPresetById(presetId);
   if (!preset) fail(`链接指向的预设不存在：${presetId}`);
 
-  const applied = applyRuleOverrides(preset.pack, overrides);
+  const customized = applyRuleOverrides(preset.pack, overrides);
+  const applied = { ...customized, dates: { ...customized.dates, enforceFormat: true } };
   // 最后一道闸：产出的规则包必须能通过引擎的合法性校验。
   const pack = validateRulePack(JSON.parse(JSON.stringify(applied)) as unknown);
 

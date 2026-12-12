@@ -76,7 +76,7 @@ async function buildForm(
 }
 
 function withDateFormat(targetFormat: RulePack['dates']['targetFormat']): RulePack {
-  return { ...pack, dates: { targetFormat } };
+  return { ...pack, dates: { targetFormat, enforceFormat: true } };
 }
 
 describe('demoGenerator · 合法 .docx 产出', () => {
@@ -244,6 +244,191 @@ describe('ruleEngine · 纯函数校验器', () => {
     expect(roundTrip.dates.targetFormat).toBe('YYYY.MM');
     expect(() => parseRulePack('{}')).toThrow();
     expect(() => parseRulePack('not json')).toThrow();
+  });
+});
+
+describe('日期规则来源、自适应与无损修复', () => {
+  const fileName = DEMO_SAMPLES[0].fileName;
+
+  async function dateForm(
+    values: Parameters<typeof buildForm>[0] = {},
+    instruction = '',
+    headerInstruction = false,
+  ): Promise<Uint8Array> {
+    const parsed = await parseDocx(await buildForm(values), fileName);
+    for (const paragraph of parsed.paragraphNodes) {
+      if ((paragraph.textContent ?? '').includes('YYYY.MM')) paragraph.parentNode!.removeChild(paragraph);
+    }
+    if (instruction) {
+      if (headerInstruction) {
+        const label = parsed.tables[0].rows[0].find((cell) => cell.text === '出生年月')!;
+        setCellText(label.tc, `出生年月（${instruction}）`);
+      } else {
+        const paragraph = parsed.paragraphNodes.find((node) => node.parentNode &&
+          (node.textContent ?? '').includes('国家奖学金申请表'))!;
+        const text = paragraph.getElementsByTagName('w:t').item(0)!;
+        text.textContent = `${text.textContent}；${instruction}`;
+      }
+    }
+    return rebuildDocx(parsed);
+  }
+
+  async function assertUnchangedParts(before: Uint8Array, after: Uint8Array): Promise<void> {
+    const original = await JSZip.loadAsync(before);
+    const fixed = await JSZip.loadAsync(after);
+    expect(Object.keys(fixed.files).sort()).toEqual(Object.keys(original.files).sort());
+    for (const [name, entry] of Object.entries(original.files)) {
+      if (entry.dir || name === 'word/document.xml') continue;
+      expect(await fixed.file(name)!.async('uint8array'), name).toEqual(await entry.async('uint8array'));
+    }
+    expect(await verifyPackage(after)).toEqual([]);
+  }
+
+  it('无说明时规范中文年月不产生日期告警，且原规则包不变', async () => {
+    const snapshot = JSON.stringify(pack);
+    const { result } = await inspectBytes(await dateForm({ birth: '2005年03月', enrollment: '2024年09月' }), fileName, pack);
+    expect(result.diagnostics.filter((diagnostic) => diagnostic.code.startsWith('DATE_'))).toEqual([]);
+    expect(JSON.stringify(pack)).toBe(snapshot);
+  });
+
+  it('无说明且全表点号年月规范补零时保留点号预设', async () => {
+    const { result } = await inspectBytes(await dateForm(), fileName, pack);
+    expect(result.diagnostics.filter((diagnostic) => diagnostic.code.startsWith('DATE_'))).toEqual([]);
+  });
+
+  it('点号与中文混用提示表内格式不统一，一次修成中文且保留所有未改部件', async () => {
+    const bytes = await dateForm({ birth: '2005年03月', enrollment: '2024.09' });
+    const { parsed, result } = await inspectBytes(bytes, fileName, pack);
+    const date = result.diagnostics.find((diagnostic) => diagnostic.code === 'DATE_STYLE_MISMATCH');
+    expect(date).toMatchObject({ fieldKey: 'enrollmentDate', severity: 'warning', expected: '2024年09月', autoFixable: true });
+    expect(date?.message).toContain('表内年月格式不统一');
+    const fixed = await fixDocument(parsed, result);
+    const after = await inspectBytes(fixed.bytes, fixed.fileName, pack);
+    expect(after.result.fields.enrollmentDate.value).toBe('2024年09月');
+    expect(after.result.diagnostics.filter((diagnostic) => diagnostic.code.startsWith('DATE_'))).toEqual([]);
+    await assertUnchangedParts(bytes, fixed.bytes);
+  });
+
+  it.each([
+    ['日期格式统一使用 YYYY.MM', '2024.09'],
+    ['年月格式统一使用 YYYY-MM', '2024-09'],
+    ['日期格式统一使用 YYYY年MM月', '2024年09月'],
+    ['日期填写示例：2024.09', '2024.09'],
+    ['日期填写示例：2024-09', '2024-09'],
+    ['日期填写示例：2024年09月', '2024年09月'],
+  ])('正文说明优先：%s', async (instruction, expected) => {
+    const bytes = await dateForm({ enrollment: '2024/9/1' }, instruction);
+    const { result } = await inspectBytes(bytes, fileName, pack);
+    expect(result.diagnostics.find((diagnostic) => diagnostic.fieldKey === 'enrollmentDate' && diagnostic.code === 'DATE_IRREGULAR')?.expected).toBe(expected);
+  });
+
+  it('表头年月格式说明可识别，不改字段坐标和提取方式', async () => {
+    const { result } = await inspectBytes(await dateForm({ enrollment: '2024.09' }, '格式 YYYY-MM', true), fileName, pack);
+    expect(result.diagnostics.find((diagnostic) => diagnostic.fieldKey === 'enrollmentDate' && diagnostic.code.startsWith('DATE_'))?.expected).toBe('2024-09');
+    expect(result.fields.enrollmentDate).toMatchObject({ tableIndex: 1, row: 3, col: 5 });
+  });
+
+  it('无关数据格中的年月、模板和伪日期说明不会被当作文档说明', async () => {
+    const { result } = await inspectBytes(await dateForm({
+      birth: '2005年03月', enrollment: '2024年09月',
+      reason: ['日期格式统一使用 YYYY-MM；例如 2024-09，但这段是申请理由里的普通数据。'],
+      award: '2024.09',
+    }), fileName, pack);
+    expect(result.diagnostics.filter((diagnostic) => diagnostic.code.startsWith('DATE_'))).toEqual([]);
+  });
+
+  it('无效月份的说明样例不能设定格式', async () => {
+    const { result } = await inspectBytes(await dateForm({ birth: '2005年03月', enrollment: '2024年09月' }, '日期填写示例：2024.13'), fileName, pack);
+    expect(result.diagnostics.filter((diagnostic) => diagnostic.code.startsWith('DATE_'))).toEqual([]);
+  });
+
+  it.each(['2006年7月', '2006.7', '2006年7月8日', '2006.7.8', '2006-7-8', '2006/7/8'])(
+    '可识别并无损修复 %s 到各显式目标格式', async (raw) => {
+      for (const targetFormat of ['YYYY.MM', 'YYYY-MM', 'YYYY年MM月'] as const) {
+        const explicit = withDateFormat(targetFormat);
+        const bytes = await dateForm({ birth: raw, idCard: makeIdCard('330106', 2006, 7, 15, 42) });
+        const { parsed, result } = await inspectBytes(bytes, fileName, explicit);
+        const diagnostic = result.diagnostics.find((item) => item.fieldKey === 'birthYearMonth' && item.code.startsWith('DATE_'));
+        const expected = parseYearMonth(raw, targetFormat).canonical;
+        expect(diagnostic?.expected).toBe(expected);
+        expect(diagnostic?.autoFixable).toBe(true);
+        if (raw === '2006年7月' || raw === '2006.7') expect(diagnostic?.severity).toBe('warning');
+        const fixed = await fixDocument(parsed, result);
+        const after = await inspectBytes(fixed.bytes, fixed.fileName, explicit);
+        expect(after.result.fields.birthYearMonth.value).toBe(expected);
+        expect(after.result.diagnostics.filter((item) => item.code.startsWith('DATE_'))).toEqual([]);
+        await assertUnchangedParts(bytes, fixed.bytes);
+      }
+    },
+  );
+
+  it('自适应模式缺零仍为 warning，修复到默认中文补零', async () => {
+    const { parsed, result } = await inspectBytes(await dateForm({ birth: '2005年3月', enrollment: '2024年09月' }), fileName, pack);
+    expect(result.diagnostics.find((diagnostic) => diagnostic.fieldKey === 'birthYearMonth' && diagnostic.code.startsWith('DATE_'))).toMatchObject({
+      severity: 'warning', expected: '2005年03月', autoFixable: true,
+    });
+    const fixed = await fixDocument(parsed, result);
+    expect((await inspectBytes(fixed.bytes, fixed.fileName, pack)).result.fields.birthYearMonth.value).toBe('2005年03月');
+  });
+
+  it.each(['2006年13月', '2006.13', '2006/13/8', '2006-13-08'])('非法月份 %s 必须阻断且不能自动编造修复', async (birth) => {
+    const { parsed, result } = await inspectBytes(await dateForm({ birth }), fileName, pack);
+    const invalid = result.diagnostics.find((diagnostic) => diagnostic.fieldKey === 'birthYearMonth' && diagnostic.code === 'DATE_OUT_OF_RANGE');
+    expect(invalid).toMatchObject({ severity: 'error', autoFixable: false });
+    expect(invalid?.fix).toBeUndefined();
+    expect(result.passed).toBe(false);
+    const fixed = await fixDocument(parsed, result);
+    const after = await inspectBytes(fixed.bytes, fixed.fileName, pack);
+    expect(after.result.fields.birthYearMonth.value).toBe(birth);
+    expect(after.result.diagnostics.some((diagnostic) => diagnostic.code === 'DATE_OUT_OF_RANGE')).toBe(true);
+  });
+
+  it('显式日期规则覆盖文档说明，交叉核验和时间轴共用有效格式', async () => {
+    const document = await parseDocx(await dateForm({ birth: '2006年07月', enrollment: '2010.09' }, '日期格式统一 YYYY年MM月'), fileName);
+    const row = document.tables[0].rows.find((cells) => cells[0].text === '获奖情况')!;
+    setCellText(row[0].tc, '填表日期');
+    setCellText(row[1].tc, '2007.01');
+    const bytes = await rebuildDocx(document);
+    const explicit = withDateFormat('YYYY-MM');
+    const { result } = await inspectBytes(bytes, fileName, explicit);
+    expect(result.diagnostics.find((diagnostic) => diagnostic.code === 'DATE_STYLE_MISMATCH')?.expected).toBe('2006-07');
+    expect(result.diagnostics.find((diagnostic) => diagnostic.code === 'CROSS_BIRTH_MISMATCH')?.expected).toBe('2005-03');
+    expect(result.diagnostics.some((diagnostic) => diagnostic.code === 'TIMELINE_INCONSISTENT')).toBe(true);
+    expect(result.diagnostics.find((diagnostic) => diagnostic.code === 'STALE_APPLICATION_DATE')?.expected).toBe(parseYearMonth(`${new Date().getFullYear()}年${new Date().getMonth() + 1}月`, 'YYYY-MM').canonical);
+
+    const adaptive = await inspectBytes(bytes, fileName, pack);
+    expect(adaptive.result.diagnostics.find((diagnostic) => diagnostic.code === 'CROSS_BIRTH_MISMATCH')?.expected).toBe('2005年03月');
+    expect(adaptive.result.diagnostics.some((diagnostic) => diagnostic.code === 'TIMELINE_INCONSISTENT')).toBe(true);
+    expect(adaptive.result.diagnostics.find((diagnostic) => diagnostic.code === 'STALE_APPLICATION_DATE')?.expected).toBe(parseYearMonth(`${new Date().getFullYear()}年${new Date().getMonth() + 1}月`, 'YYYY年MM月').canonical);
+  });
+
+  it('Hero 60 分示例保留日期 warning，修复后 100 分且 ZIP 结构与未改部件完整', async () => {
+    const sample = samples.find((item) => item.meta.id === 'naming-ethnic')!;
+    const { parsed, result } = await inspectBytes(sample.bytes, sample.fileName, pack);
+    expect(result.score).toBe(60);
+    expect(result.errorCount).toBe(3);
+    expect(result.warningCount).toBe(1);
+    expect(result.diagnostics.find((diagnostic) => diagnostic.fieldKey === 'birthYearMonth' && diagnostic.code === 'DATE_STYLE_MISMATCH')).toMatchObject({
+      severity: 'warning', expected: '2005.09',
+    });
+    const fixed = await fixDocument(parsed, result);
+    const after = await inspectBytes(fixed.bytes, fixed.fileName, pack);
+    expect(after.result.score).toBe(100);
+    expect(after.result.passed).toBe(true);
+    expect(after.result.errorCount).toBe(0);
+    expect(after.result.warningCount).toBe(0);
+    await assertUnchangedParts(sample.bytes, fixed.bytes);
+  });
+
+  it('enforceFormat 仅接受可选布尔值', () => {
+    for (const enforceFormat of [undefined, false, true]) {
+      expect(() => validateRulePack({ ...pack, dates: { ...pack.dates, enforceFormat } })).not.toThrow();
+    }
+    for (const enforceFormat of [null, 'true', 'false', 0, 1, {}, []]) {
+      expect(() => validateRulePack({ ...pack, dates: { ...pack.dates, enforceFormat } })).toThrow('enforceFormat');
+    }
+    const { dates: _dates, ...missingDates } = pack;
+    expect(() => validateRulePack(missingDates)).toThrow();
   });
 });
 

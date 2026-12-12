@@ -13,7 +13,7 @@ import {
   Undo2,
   Wrench,
 } from 'lucide-react';
-import { downloadBlob } from '../core/batch';
+import { downloadBlob, extractNameFromFileName } from '../core/batch';
 import { numberIssues } from '../core/diagnostics';
 import { applyCellEditsLosslessDetailed, applyDocxOperations, toDocxBlob } from '../core/docxEngine';
 import {
@@ -27,7 +27,7 @@ import { detectRecommendedPreset, type DetectResult } from '../core/autoDetectPr
 import { humanizeCoordinate } from '../core/humanize';
 import { embedPhotoLossless, renderIdPhotoPng } from '../core/photoEmbedder';
 import { fixDocument } from '../core/pipeline';
-import { maskFreeText, maskName, maskValidationResult } from '../core/privacyMask';
+import { collectSensitiveNames, maskDisplayText } from '../core/privacyMask';
 import { useInspection } from '../hooks/useInspection';
 import { usePrivacyMask } from '../hooks/usePrivacyMask';
 import type {
@@ -140,24 +140,14 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
     [result],
   );
 
-  /**
-   * 展示层脱敏副本：`result` 本身（诊断定位、修复补丁、导出文件名）保持原样，
-   * 只有渲染用的 `displayResult` 被打了码，所以无损写回与下载不受影响。
-   */
-  const displayResult = useMemo(
-    () => (masked && result ? maskValidationResult(result) : result),
-    [masked, result],
+  const sensitiveNames = useMemo(
+    () => collectSensitiveNames(result?.fields.name?.value, extractNameFromFileName(source.fileName)),
+    [result, source.fileName],
   );
-
-  const realName = result?.fields.name?.value ?? '';
-  const displayText = (value: string): string => {
-    if (!masked) return value;
-    let out = maskFreeText(value);
-    if (realName !== '') out = out.split(realName).join(maskName(realName));
-    return out;
-  };
-
+  const displayText = (value: string): string =>
+    masked ? maskDisplayText(value, sensitiveNames) : value;
   const fixableCount = result?.autoFixableCount ?? 0;
+  const downloadPrimary = !!result && result.errorCount === 0 && fixableCount === 0;
   /** Discovery → fix → export is closed: hand the primary CTA to the download. */
   const fixCompleted = applied.length > 0 && fixableCount === 0;
   const [scanNonce, setScanNonce] = useState(0);
@@ -442,14 +432,14 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
       const outcome = await runFix();
       if (outcome) {
         downloadBlob(outcome.blob, outcome.fileName);
-        toast(`已导出 ${outcome.fileName}`, 'success');
+        toast(`已导出 ${displayText(outcome.fileName)}`, 'success');
       }
       return;
     }
     downloadBlob(toDocxBlob(source.bytes), result.suggestedFileName);
     void draftStore.clear().catch(() => undefined);
     setStatus(`已导出 ${result.suggestedFileName}`);
-    toast(`已导出 ${result.suggestedFileName}`, 'success');
+    toast(`已导出 ${displayText(result.suggestedFileName)}`, 'success');
   };
 
   if (formatIssue) {
@@ -479,11 +469,11 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
   }
 
   return (
-    <div className="flex flex-col">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-surface/70 px-4 py-2.5 sm:px-6">
-        <div className="min-w-0">
-          <p className="truncate font-mono text-sm text-ink">{displayText(source.fileName)}</p>
-          <p className="truncate text-2xs text-muted">
+    <div className="mx-auto flex w-full min-w-0 max-w-[1440px] flex-col px-4 sm:px-6" data-testid="single-workspace">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-surface/70 py-2.5" data-testid="file-toolbar">
+        <div className="min-w-0 max-w-full flex-1 basis-52">
+          <p className="break-all font-mono text-sm text-ink">{displayText(source.fileName)}</p>
+          <p className="break-words text-2xs text-muted">
             {source.origin === 'demo'
               ? `演示样表 · ${source.label ?? ''}`
               : source.origin === 'batch'
@@ -492,7 +482,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
           </p>
         </div>
 
-        <div className="ml-auto flex flex-wrap items-center gap-2">
+        <div className="flex max-w-full min-w-0 flex-wrap items-center gap-2 sm:ml-auto">
           <PrivacyMaskToggle />
           <button
             type="button"
@@ -524,7 +514,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
             <Trash2 className="h-4 w-4" strokeWidth={1.75} aria-hidden />
           </button>
           <Button
-            variant={fixCompleted ? 'ghost' : 'primary'}
+            variant={fixableCount === 0 ? 'ghost' : 'primary'}
             onClick={() => void runFix()}
             onHoverChange={(hovering) =>
               setPreviewDiagnostics(
@@ -553,7 +543,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
             </span>
           </Button>
           <Button
-            variant={fixCompleted ? 'primary' : 'secondary'}
+            variant={downloadPrimary ? 'primary' : 'secondary'}
             onClick={() => void handleDownload()}
             disabled={fixing || busy || !result}
             icon={<Download className="h-4 w-4" strokeWidth={1.75} aria-hidden />}
@@ -573,7 +563,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
       {review && (
         <div
           role="status"
-          className="flex flex-wrap items-center gap-2 border-b border-accent/25 bg-accent/[0.05] px-4 py-2 sm:px-6"
+          className="flex flex-wrap items-center gap-2 border-b border-accent/25 bg-accent/[0.05] min-w-0 py-2"
         >
           <span className="tabular font-mono text-xs font-medium text-ink">
             第 {review.position + 1} / {review.total} 份
@@ -620,10 +610,10 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
       {draft && (
         <div
           role="status"
-          className="flex flex-wrap items-center gap-2 border-b border-warning/25 bg-warning/[0.06] px-4 py-2 sm:px-6"
+          className="flex flex-wrap items-center gap-2 border-b border-warning/25 bg-warning/[0.06] min-w-0 py-2"
         >
           <p className="min-w-0 flex-1 text-2xs text-ink">
-            检测到上次未下载的本地表格进度（{draft.fileName} · {formatDraftTime(draft.savedAt)}），只保存在本机浏览器
+            检测到上次未下载的本地表格进度（{displayText(draft.fileName)} · {formatDraftTime(draft.savedAt)}），只保存在本机浏览器
           </p>
           <button
             type="button"
@@ -643,7 +633,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
       )}
 
       {diffs.length > 0 && (
-        <div className="border-b border-pass/30 bg-pass/[0.06] px-4 py-3 sm:px-6">
+        <div className="min-w-0 border-b border-pass/30 bg-pass/[0.06] py-3">
           <div className="flex flex-wrap items-center gap-3">
             <p className="score-pop font-mono text-sm font-semibold tabular-nums text-pass sm:text-base">
               合规评分{' '}
@@ -686,11 +676,11 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
                   className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 rounded-md border border-white/10 px-2.5 py-2 text-xs"
                 >
                   <span className="rounded-md border border-white/10 px-2 py-0.5 text-2xs text-slate-300">
-                    {item.source}
+                    {displayText(item.source)}
                   </span>
-                  <span className="font-medium text-technical-ink">{item.field}</span>
+                  <span className="font-medium text-technical-ink">{displayText(item.field)}</span>
                   {item.coordinate && (
-                    <span className="break-all font-mono text-2xs text-slate-300" title={humanizeCoordinate(item.coordinate, item.field)}>
+                    <span className="break-all font-mono text-2xs text-slate-300" title={displayText(humanizeCoordinate(item.coordinate, item.field))}>
                       {item.coordinate}
                     </span>
                   )}
@@ -706,13 +696,13 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
             </ul>
           )}
 
-          {status && <p className="mt-2 font-mono text-2xs text-muted">{status}</p>}
+          {status && <p className="mt-2 font-mono text-2xs text-muted">{displayText(status)}</p>}
         </div>
       )}
 
       {diffs.length === 0 && result?.passed && !busy && (
-        <div className="border-b border-pass/25 bg-pass/[0.05] px-4 py-2.5 sm:px-6">
-          <p className="flex items-center gap-2 text-xs font-medium text-pass">
+        <div className="min-w-0 border-b border-pass/25 bg-pass/[0.05] py-2.5">
+          <p className="flex min-w-0 items-start gap-2 text-xs font-medium text-pass">
             <Check className="h-4 w-4" strokeWidth={2} aria-hidden />
             这份表已经合规，可以直接下载提交。
           </p>
@@ -720,12 +710,12 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
       )}
 
       {diffs.length === 0 && status && (
-        <div className="border-b border-line bg-canvas px-4 py-2 sm:px-6">
-          <p className="font-mono text-2xs text-ink">{status}</p>
+        <div className="border-b border-line bg-canvas min-w-0 py-2">
+          <p className="break-words font-mono text-2xs text-ink">{displayText(status)}</p>
         </div>
       )}
 
-      <div className="border-b border-line px-4 py-2 lg:hidden">
+      <div className="min-w-0 border-b border-line py-2 lg:hidden">
         <Segmented<MobileTab>
           size="sm"
           ariaLabel="视图切换"
@@ -742,11 +732,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
         />
       </div>
 
-      {/*
-        桌面端双栏各自内部滚动（视口高度减去顶栏）；移动端单栏随整页自然滚动，
-        外层不锁死高度，因此任何内容都不会被父容器裁切。
-      */}
-      <div className="grid lg:h-[calc(100dvh-3.5rem)] lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_400px] xl:grid-cols-[minmax(0,1fr)_440px]">
+      <div className="grid min-w-0 items-start gap-5 py-4 lg:grid-cols-[minmax(0,1fr)_400px] xl:grid-cols-[minmax(0,1fr)_440px]">
         <section
           aria-label="文档表格预览"
           className={`relative min-w-0 lg:min-h-0 ${
@@ -754,11 +740,12 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
           } lg:block`}
         >
           <div key={scanNonce} className="inspection-scan" aria-hidden="true" />
-          {parsed && displayResult ? (
+          {parsed && result ? (
             <TablePreview
               parsed={parsed}
               pack={pack}
-              diagnostics={displayResult.diagnostics}
+              diagnostics={result.diagnostics}
+              sensitiveNames={sensitiveNames}
               numbers={numbers}
               activeId={activeId}
               flashNonce={flashNonce}
@@ -777,13 +764,14 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
 
         <aside
           aria-label="问题清单"
-          className={`min-w-0 border-line bg-surface/60 lg:min-h-0 lg:border-l ${
+          data-testid="diagnostics-sidebar"
+          className={`thin-scroll min-w-0 rounded-lg border border-line bg-surface lg:sticky lg:top-[calc(var(--app-header-height,57px)+16px)] lg:max-h-[calc(100dvh-var(--app-header-height,57px)-32px)] lg:overflow-y-auto ${
             mobileTab === 'diagnostics' ? 'block' : 'hidden'
           } lg:block`}
         >
-          {displayResult ? (
+          {result ? (
             <DiagnosticsPanel
-              result={displayResult}
+              result={result}
               pack={pack}
               numbers={numbers}
               activeId={activeId}

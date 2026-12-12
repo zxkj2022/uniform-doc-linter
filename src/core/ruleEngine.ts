@@ -280,6 +280,85 @@ export function parseYearMonth(raw: string, target: DateTargetFormat): YearMonth
   return failed;
 }
 
+const DATE_INSTRUCTION = /格式|统一|填写|填报|写(?:为|成|作)|使用|采用|说明|要求|例如|示例|如[：:]?/;
+const DATE_SUBJECT = /日期|年月|出生时间|入学时间|入团时间|毕业时间/;
+
+function dateFormatInstruction(text: string): DateTargetFormat | null {
+  const template = text.match(/YYYY\s*(?:\.\s*MM|-\s*MM|年\s*MM\s*月)/i)?.[0];
+  if (template && (DATE_SUBJECT.test(text) || DATE_INSTRUCTION.test(text))) {
+    if (template.includes('年')) return 'YYYY年MM月';
+    return template.includes('.') ? 'YYYY.MM' : 'YYYY-MM';
+  }
+  if (!DATE_SUBJECT.test(text) || !DATE_INSTRUCTION.test(text)) return null;
+  for (const match of text.matchAll(/(?:19|20)\d{2}\s*(?:年\s*\d{1,2}\s*月|[.-]\s*\d{1,2})(?!\d)/g)) {
+    const sample = parseYearMonth(match[0], 'YYYY年MM月');
+    if (!sample.ok) continue;
+    if (sample.style === 'cn') return 'YYYY年MM月';
+    return sample.style === 'dot' ? 'YYYY.MM' : 'YYYY-MM';
+  }
+  return null;
+}
+
+function resolveDateRules(
+  parsed: ParsedDocx,
+  pack: RulePack,
+  fields: Record<string, FieldExtraction>,
+): { pack: RulePack; mixedStyles: boolean } {
+  if (pack.dates.enforceFormat) return { pack, mixedStyles: false };
+
+  const valueCells = new Set(Object.values(fields).map((field) => field.tc));
+  const labels = new Set(findLabelCells(parsed.tables, pack.fields).map((hit) => hit.cell.tc));
+  const instructions = [...parsed.paragraphs];
+  for (const table of parsed.tables) {
+    for (const row of table.rows) {
+      for (const cell of row) {
+        if (cell.continuation || valueCells.has(cell.tc)) continue;
+        const text = cell.text.trim();
+        if (
+          labels.has(cell.tc) ||
+          (cell.col === 1 && /^(?:(?:填表|填写|填报)?(?:说明|须知|要求)|注意事项|注[：:])/.test(text)) ||
+          /^(?:出生年月|出生日期|入学时间|入学年月|入团时间|毕业年月|日期|年月)\s*[（(:：]/.test(text)
+        ) {
+          instructions.push(text);
+        }
+      }
+    }
+  }
+  for (const text of instructions) {
+    const targetFormat = dateFormatInstruction(text);
+    if (targetFormat) {
+      return { pack: { ...pack, dates: { ...pack.dates, targetFormat } }, mixedStyles: false };
+    }
+  }
+
+  const dateFields = pack.fields.filter((field) => field.kind === 'yearMonth');
+  const aliases = [
+    ['出生年月', '出生日期', '出生时间'],
+    ['入学时间', '入学年月', '入校时间'],
+    ['入团时间', '入团年月'],
+    ['毕业时间', '毕业年月', '毕业日期'],
+    ['填表日期', '申请日期', '落款日期', '日期'],
+  ];
+  const probes: FieldRule[] = aliases.map((items, index) => ({
+    key: `dateProbe${index}`,
+    label: items[0],
+    aliases: items,
+    required: false,
+    kind: 'yearMonth',
+  }));
+  const dates = extractFields(parsed, [...dateFields, ...probes]);
+  const values = Object.values(dates).map((field) => field.value.trim()).filter(Boolean);
+  const parsedDates = values.map((value) => parseYearMonth(value, 'YYYY.MM'));
+  const styles = new Set(parsedDates.filter((date) => date.ok).map((date) => date.style));
+  const uniformDots = pack.dates.targetFormat === 'YYYY.MM' && values.length > 0 &&
+    parsedDates.every((date, index) => date.ok && date.canonical === values[index]);
+  const targetFormat: DateTargetFormat = uniformDots ? 'YYYY.MM' : 'YYYY年MM月';
+  return {
+    pack: { ...pack, dates: { ...pack.dates, targetFormat } },
+    mixedStyles: styles.size > 1,
+  };
+}
+
 export function countMeaningfulChars(value: string): number {
   return value.replace(/\s/g, '').length;
 }
@@ -381,6 +460,7 @@ function checkYearMonthField(
   field: FieldRule,
   extraction: FieldExtraction,
   out: DiagnosticCollector,
+  mixedStyles: boolean,
 ): void {
   const target = pack.dates.targetFormat;
   const value = extraction.value.trim();
@@ -443,7 +523,7 @@ function checkYearMonthField(
     layer: 'field',
     severity: 'warning',
     expected: parsed.canonical,
-    message: `当前规则包要求 ${target} 格式（可在右上角「规则包」切换为 ${alternativeDateFormats(
+    message: `${mixedStyles ? '表内年月格式不统一，' : ''}当前规则包要求 ${target} 格式（可在右上角「规则包」切换为 ${alternativeDateFormats(
       target,
     )}），建议统一为“${parsed.canonical}”`,
     autoFixable: fixable,
@@ -456,6 +536,7 @@ function checkField(
   field: FieldRule,
   extraction: FieldExtraction,
   out: DiagnosticCollector,
+  mixedDateStyles: boolean,
 ): void {
   const value = extraction.value.trim();
   const base = fieldBase(field, extraction);
@@ -628,7 +709,7 @@ function checkField(
     }
 
     case 'yearMonth': {
-      checkYearMonthField(pack, field, extraction, out);
+      checkYearMonthField(pack, field, extraction, out, mixedDateStyles);
       return;
     }
 
@@ -765,6 +846,7 @@ function checkCrossField(
     }
 
     if (rule.kind === 'idBirthYearMonth') {
+      const expectedBirth = formatYearMonth(idCheck.birthYear, idCheck.birthMonth, pack.dates.targetFormat);
       const parsed = parseYearMonth(target.value.trim(), pack.dates.targetFormat);
       if (!parsed.ok) continue; // format already reported on the field layer
       if (parsed.year === idCheck.birthYear && parsed.month === idCheck.birthMonth) {
@@ -777,8 +859,8 @@ function checkCrossField(
           coordinate: target.coordinate,
           location: { tableIndex: target.tableIndex, row: target.row, col: target.col },
           originalValue: target.value.trim(),
-          expected: idCheck.birth,
-          message: `身份证第 7–12 位推算年月为“${idCheck.birth}”，与表内一致`,
+          expected: expectedBirth,
+          message: `身份证第 7–12 位推算年月为“${expectedBirth}”，与表内一致`,
           autoFixable: false,
         });
         continue;
@@ -792,8 +874,8 @@ function checkCrossField(
         coordinate: target.coordinate,
         location: { tableIndex: target.tableIndex, row: target.row, col: target.col },
         originalValue: target.value.trim(),
-        expected: idCheck.birth,
-        message: `身份证第 7–12 位推算年月为“${idCheck.birth}”，与表内“${target.value.trim()}”矛盾`,
+        expected: expectedBirth,
+        message: `身份证第 7–12 位推算年月为“${expectedBirth}”，与表内“${target.value.trim()}”矛盾`,
         autoFixable: false,
       });
     }
@@ -1986,6 +2068,8 @@ export function validateDocument(parsed: ParsedDocx, pack: RulePack): Validation
   const started = performance.now();
   const out = new DiagnosticCollector();
   const fields = extractFields(parsed, pack.fields);
+  const dateRules = resolveDateRules(parsed, pack, fields);
+  const effectivePack = dateRules.pack;
 
   const suggestedFileName = checkFileName(pack, parsed, fields, out);
   checkLayout(pack, parsed, out);
@@ -2009,16 +2093,16 @@ export function validateDocument(parsed: ParsedDocx, pack: RulePack): Validation
       }
       continue;
     }
-    checkField(pack, field, extraction, out);
+    checkField(effectivePack, field, extraction, out, dateRules.mixedStyles);
   }
 
-  checkCrossField(pack, fields, out);
+  checkCrossField(effectivePack, fields, out);
 
   // v1.4 · 4 类校园隐形雷区
   checkPhotoCells(pack, parsed, out);
   checkPlaceholderResidual(parsed, pack, out);
   checkCheckboxes(parsed, pack, out);
-  checkTimeline(pack, parsed, out);
+  checkTimeline(effectivePack, parsed, out);
 
   // v1.5.1 · 净表黑科技 + 复杂结构
   checkCleanTable(parsed, out);
@@ -2027,8 +2111,8 @@ export function validateDocument(parsed: ParsedDocx, pack: RulePack): Validation
 
   // v1.5.1 · 场景深度校验
   if (pack.features?.internshipRange) checkInternshipRange(parsed, fields, out);
-  if (pack.features?.graduateDeep) checkGraduateDeep(pack, fields, out);
-  if (pack.features?.thesis) checkThesisFlow(parsed, pack, fields, out);
+  if (pack.features?.graduateDeep) checkGraduateDeep(effectivePack, fields, out);
+  if (pack.features?.thesis) checkThesisFlow(parsed, effectivePack, fields, out);
   if (pack.features?.academic) checkAcademicApprovals(parsed, out);
 
   const diagnostics = out.all();
@@ -2198,6 +2282,10 @@ export function assertRulePack(raw: unknown): RulePack {
     throw new Error(
       `规则包 dates.targetFormat 必须为 ${DATE_TARGET_FORMATS.join(' / ')} 之一`,
     );
+  }
+
+  if (dates?.enforceFormat !== undefined && typeof dates.enforceFormat !== 'boolean') {
+    throw new Error('规则包 dates.enforceFormat 必须为布尔值');
   }
 
   const studentId = source.studentId as Record<string, unknown> | undefined;

@@ -19,7 +19,7 @@ import type { Diagnostic, FieldExtraction, ValidationResult } from '../types';
 
 /** 姓名脱敏：保留首字（两字名再保留末字），其余打星号。 */
 export function maskName(value: string): string {
-  const text = value.trim();
+  const text = value.replace(/\s/g, '');
   if (text === '') return value;
   const chars = [...text];
   if (chars.length === 1) return text;
@@ -125,6 +125,7 @@ export function maskByKind(kind: MaskKind, value: string): string {
 
 /** 按规则包字段 key 脱敏；未知字段退回「内嵌号码自动脱敏」。 */
 export function maskFieldValue(fieldKey: string | null | undefined, value: string): string {
+  if (fieldKey === 'name' && collectSensitiveNames(value).length === 0) return value;
   return maskByKind(maskKindOf(fieldKey), value);
 }
 
@@ -132,18 +133,18 @@ export function maskFieldValue(fieldKey: string | null | undefined, value: strin
 /* 展示层结构脱敏（生成新对象，绝不原地修改）                           */
 /* ------------------------------------------------------------------ */
 
-export function maskDiagnostic(diagnostic: Diagnostic): Diagnostic {
-  const kind = maskKindOf(diagnostic.fieldKey);
+export function maskDiagnostic(diagnostic: Diagnostic, names: readonly string[] = []): Diagnostic {
   return {
     ...diagnostic,
-    originalValue: maskByKind(kind, diagnostic.originalValue),
-    expected: maskFreeText(diagnostic.expected),
-    message: maskFreeText(diagnostic.message),
+    title: maskDisplayText(diagnostic.title, names),
+    originalValue: maskDisplayText(maskFieldValue(diagnostic.fieldKey, diagnostic.originalValue), names),
+    expected: maskDisplayText(diagnostic.expected, names),
+    message: maskDisplayText(diagnostic.message, names),
   };
 }
 
-export function maskFieldExtraction(field: FieldExtraction): FieldExtraction {
-  return { ...field, value: maskFieldValue(field.key, field.value) };
+export function maskFieldExtraction(field: FieldExtraction, names: readonly string[] = []): FieldExtraction {
+  return { ...field, value: maskDisplayText(maskFieldValue(field.key, field.value), names) };
 }
 
 /**
@@ -151,22 +152,42 @@ export function maskFieldExtraction(field: FieldExtraction): FieldExtraction {
  * 脱敏，但 `diagnostics` 的 id / code / location / fix 完全保持原样，所以打分、
  * 定位与「一键修复」逻辑不受任何影响。
  */
-export function maskValidationResult(result: ValidationResult): ValidationResult {
+export function maskValidationResult(result: ValidationResult, knownNames: readonly string[] = []): ValidationResult {
+  const names = collectSensitiveNames(...knownNames, result.fields.name?.value);
   const fields: Record<string, FieldExtraction> = {};
   for (const [key, field] of Object.entries(result.fields)) {
-    fields[key] = maskFieldExtraction(field);
+    fields[key] = maskFieldExtraction(field, names);
   }
   return {
     ...result,
+    fileName: maskDisplayText(result.fileName, names),
     fields,
-    diagnostics: result.diagnostics.map(maskDiagnostic),
-    suggestedFileName: maskFreeText(result.suggestedFileName),
+    diagnostics: result.diagnostics.map((diagnostic) => maskDiagnostic(diagnostic, names)),
+    suggestedFileName: maskDisplayText(result.suggestedFileName, names),
   };
 }
 
-/** 展示层文本统一入口：空串原样返回，其余按内嵌号码规则脱敏。 */
-export function maskDisplayText(value: string): string {
-  return maskFreeText(value);
+const NAME_PLACEHOLDERS = new Set([
+  '姓名', '学生姓名', '真实姓名', '本人姓名', '申请人', '申请人姓名', '签名', '签字',
+  '张三', '李四', '王五', '赵六', '示例', '样例', '示例姓名', '测试', '测试姓名',
+  '无', '暂无', '未填', '未填写', '待填', '待填写', '空白', '不详',
+  '学院', '院系', '学校', '专业', '班级', '学号', '性别', '民族', '出生年月',
+  '入学时间', '日期', '辅导员', '推荐理由', '申请理由', '主要事迹', '院系意见', '学校意见',
+]);
+
+export function collectSensitiveNames(...candidates: (string | null | undefined)[]): string[] {
+  return [...new Set(candidates.map((value) => (value ?? '').replace(/\s/g, '')))]
+    .filter((value) => /^[\u3400-\u9fff]{2,6}$/.test(value) && !NAME_PLACEHOLDERS.has(value))
+    .sort((a, b) => b.length - a.length);
+}
+
+/** 已知姓名可跨空格传播到任意展示文本；不改动原始字段、补丁或 XML。 */
+export function maskDisplayText(value: string, names: readonly string[] = []): string {
+  const out = maskFreeText(value);
+  const validNames = collectSensitiveNames(...names);
+  if (validNames.length === 0) return out;
+  const pattern = validNames.map((name) => [...name].join('[\\s\\u3000]*')).join('|');
+  return out.replace(new RegExp(pattern, 'gu'), (match) => maskName(match));
 }
 
 /**
@@ -174,8 +195,5 @@ export function maskDisplayText(value: string): string {
  * （如 `2024010101-陆知行-国家奖学金申请表.docx` → `2024****01-陆*行-…`）。
  */
 export function maskFileName(fileName: string, name: string | null | undefined): string {
-  let out = maskFreeText(fileName);
-  const trimmed = (name ?? '').trim();
-  if (trimmed !== '') out = out.split(trimmed).join(maskName(trimmed));
-  return out;
+  return maskDisplayText(fileName, collectSensitiveNames(name));
 }

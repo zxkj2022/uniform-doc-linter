@@ -412,7 +412,7 @@ function isNoOpPatch(pack: RulePack, patch: RulePatch): boolean {
       );
     }
     case 'dateFormat':
-      return pack.dates.targetFormat === patch.targetFormat;
+      return pack.dates.targetFormat === patch.targetFormat && pack.dates.enforceFormat === true;
     case 'longTextMinLength': {
       const field = fieldOf(pack, patch.fieldKey);
       return !!field && (field.minLength ?? 0) === patch.minLength;
@@ -508,7 +508,10 @@ function applyPatch(pack: RulePack, patch: RulePatch): RulePack {
       return withNamingTemplate(pack, patch.tokens, patch.separator);
 
     case 'dateFormat':
-      return { ...pack, dates: { ...pack.dates, targetFormat: patch.targetFormat } };
+      return {
+        ...pack,
+        dates: { ...pack.dates, targetFormat: patch.targetFormat, enforceFormat: true },
+      };
 
     case 'longTextMinLength': {
       const exists = pack.fields.some((field) => field.key === patch.fieldKey);

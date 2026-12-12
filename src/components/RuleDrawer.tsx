@@ -145,7 +145,7 @@ export function RuleDrawer({
   const handleImport = async (file: File): Promise<void> => {
     try {
       const next = parseRulePack(await file.text());
-      onPackChange(next);
+      onPackChange({ ...next, dates: { ...next.dates, enforceFormat: true } });
       setImportError(null);
     } catch (error) {
       setImportError(error instanceof Error ? error.message : '规则包导入失败');
@@ -348,7 +348,7 @@ export function RuleDrawer({
                     ariaLabel="日期写法"
                     value={pack.dates.targetFormat}
                     onChange={(targetFormat) =>
-                      commit({ ...pack, dates: { ...pack.dates, targetFormat } })
+                      commit({ ...pack, dates: { ...pack.dates, targetFormat, enforceFormat: true } })
                     }
                     options={DATE_TARGET_FORMATS.map((format) => ({
                       value: format,

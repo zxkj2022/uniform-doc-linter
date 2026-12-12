@@ -34,7 +34,7 @@ import { describeTemplate, resolveNaming } from '../core/fileNaming';
 import { humanizeDiagnostic } from '../core/humanize';
 import { exportNoticeCard } from '../core/noticeCardExport';
 import { applyRuleChanges, compileNoticeLocally } from '../core/noticeCompiler';
-import { maskFileName, maskValidationResult } from '../core/privacyMask';
+import { collectSensitiveNames, maskDisplayText, maskFileName, maskValidationResult } from '../core/privacyMask';
 import { generateQrSvg } from '../core/qrCode';
 import { buildRuleOverrides, buildRuleShareUrl } from '../core/ruleShare';
 import { yearMonthExample } from '../core/ruleEngine';
@@ -380,6 +380,15 @@ export function AffairsWorkspace({
     [items],
   );
 
+  const sensitiveNames = useMemo(
+    () => collectSensitiveNames(...items.flatMap((item) => [
+      item.result?.fields.name?.value,
+      extractNameFromFileName(item.fileName),
+    ])),
+    [items],
+  );
+  const displayText = (value: string): string => masked ? maskDisplayText(value, sensitiveNames) : value;
+
   /** 展示层脱敏副本：仅用于终审明细列表；导出与修复始终走真实 `items`。 */
   const displayItems = useMemo<BatchItem[]>(() => {
     if (!masked) return items;
@@ -388,11 +397,12 @@ export function AffairsWorkspace({
         item.result?.fields.name?.value?.trim() || extractNameFromFileName(item.fileName);
       return {
         ...item,
-        fileName: maskFileName(item.fileName, realName),
-        result: item.result ? maskValidationResult(item.result) : null,
+        fileName: maskDisplayText(maskFileName(item.fileName, realName), sensitiveNames),
+        error: item.error ? maskDisplayText(item.error, sensitiveNames) : item.error,
+        result: item.result ? maskValidationResult(item.result, sensitiveNames) : null,
       };
     });
-  }, [items, masked]);
+  }, [items, masked, sensitiveNames]);
 
   const bars: BarDatum[] = useMemo(() => {
     const counts = new Map<string, { count: number; headline: string }>();
@@ -889,10 +899,10 @@ export function AffairsWorkspace({
 
         {uploadError && (
           <p role="alert" className="mt-3 rounded-lg border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">
-            {uploadError}
+            {displayText(uploadError)}
           </p>
         )}
-        {exportStatus && <p className="mt-3 text-2xs text-pass">{exportStatus}</p>}
+        {exportStatus && <p className="mt-3 text-2xs text-pass">{displayText(exportStatus)}</p>}
 
         {items.length > 0 && (
           <>
@@ -937,7 +947,7 @@ export function AffairsWorkspace({
                   {bars.map((bar) => (
                     <li key={bar.code} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
                       <div className="min-w-0">
-                        <p className="truncate text-xs text-ink">{bar.headline}</p>
+                        <p className="truncate text-xs text-ink">{displayText(bar.headline)}</p>
                         <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-canvas">
                           <div
                             className="h-full rounded-full bg-accent"
@@ -959,13 +969,13 @@ export function AffairsWorkspace({
                   <p className="font-medium text-error">跨文件风险警示（纯本地比对）</p>
                   {crossAudit.collisions.map((collision) => (
                     <p key={`${collision.kind}-${collision.value}`} className="break-all text-muted">
-                      撞号 · {SENSITIVE_ID_LABEL[collision.kind]} {collision.value}：
-                      {collision.members.map((member) => member.name || member.fileName).join(' / ')}
+                      撞号 · {SENSITIVE_ID_LABEL[collision.kind]} {displayText(collision.value)}：
+                      {displayText(collision.members.map((member) => member.name || member.fileName).join(' / '))}
                     </p>
                   ))}
                   {crossAudit.plagiarism.map((pair) => (
                     <p key={`${pair.a.id}-${pair.b.id}`} className="break-all text-muted">
-                      雷同 · {pair.a.name || pair.a.fileName} ↔ {pair.b.name || pair.b.fileName}{' '}
+                      雷同 · {displayText(pair.a.name || pair.a.fileName)} ↔ {displayText(pair.b.name || pair.b.fileName)}{' '}
                       相似度 {Math.round(pair.similarity * 100)}%
                     </p>
                   ))}
@@ -983,7 +993,7 @@ export function AffairsWorkspace({
                       key={item.id}
                       className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5"
                     >
-                      <span className="text-sm font-medium text-ink">{name}</span>
+                      <span className="text-sm font-medium text-ink">{displayText(name)}</span>
                       <span className="truncate font-mono text-2xs text-muted">{item.fileName}</span>
                       {crossRisk.collisions.has(item.id) && (
                         <span className="rounded-full bg-error/10 px-2 py-0.5 text-2xs text-error">
@@ -1010,16 +1020,18 @@ export function AffairsWorkspace({
                       <button
                         type="button"
                         onClick={() => {
+                          const original = items.find((entry) => entry.id === item.id);
+                          if (!original) return;
                           if (!onStartReview) {
                             onInspect({
-                              fileName: item.fileName,
-                              bytes: item.bytes,
+                              fileName: original.fileName,
+                              bytes: original.bytes,
                               origin: 'batch',
                             });
                             return;
                           }
                           const index = reviewMembers.findIndex(
-                            (member) => member.fileName === item.fileName,
+                            (member) => member.fileName === original.fileName,
                           );
                           onStartReview(reviewMembers, index === -1 ? 0 : index);
                         }}

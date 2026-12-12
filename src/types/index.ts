@@ -107,6 +107,8 @@ export interface RulePack {
   /** Year-month target style shared by every `yearMonth` field. */
   dates: {
     targetFormat: DateTargetFormat;
+    /** Shared or manually applied date standards take precedence over document hints. */
+    enforceFormat?: boolean;
   };
   /** Legal length of the 学号 field, in digits. */
   studentId: {

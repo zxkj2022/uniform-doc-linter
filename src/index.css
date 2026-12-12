@@ -51,7 +51,7 @@
   body {
     background-color: var(--bg);
     color: var(--ink);
-    overflow-x: hidden;
+    overflow-x: clip;
   }
 
   :focus-visible {

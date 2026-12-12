@@ -8,9 +8,10 @@ import {
 } from '../src/rules/presets';
 import { scholarshipRulePack } from '../src/rules/scholarshipRulePack';
 import { DEMO_NOTICES } from '../src/rules/demoNotices';
-import { validateRulePack } from '../src/core/ruleEngine';
+import { validateDocument, validateRulePack } from '../src/core/ruleEngine';
 import { applyRuleChanges, compileNoticeLocally } from '../src/core/noticeCompiler';
 import {
+  applyRuleOverrides,
   buildRuleOverrides,
   buildRuleShareUrl,
   decodeRuleShare,
@@ -32,7 +33,8 @@ import {
   humanizeSummary,
 } from '../src/core/humanize';
 import { inspectBatch, type BatchItem } from '../src/core/batch';
-import { generateAllDemoSamples } from '../src/core/demoGenerator';
+import { DEMO_SAMPLES, buildDemoDocx, generateAllDemoSamples } from '../src/core/demoGenerator';
+import { inspectBytes } from '../src/core/pipeline';
 import type { Diagnostic, RulePack } from '../src/types';
 
 const pack = scholarshipRulePack;
@@ -110,13 +112,14 @@ function encodeRaw(payload: unknown): string {
 }
 
 describe('v1.3 · ruleShare 专属规则链接', () => {
-  it('未定制时编码为空差异，解码后与预设完全一致', () => {
+  it('未定制时编码为空差异，链接仍将预设日期作为显式标准应用', () => {
     const token = encodeRuleShare({ pack, presetId: pack.id });
     const decoded = decodeRuleShare(token);
     expect(decoded.presetId).toBe(pack.id);
     expect(decoded.label).toBeNull();
     expect(decoded.overrides).toEqual({});
-    expect(JSON.stringify(decoded.pack)).toBe(JSON.stringify(pack));
+    expect(decoded.pack).toEqual({ ...pack, dates: { ...pack.dates, enforceFormat: true } });
+    expect(pack.dates.enforceFormat).toBeUndefined();
   });
 
   it('定制规则包编码 → 解码后与发布方规则包逐字段一致', () => {
@@ -136,6 +139,20 @@ describe('v1.3 · ruleShare 专属规则链接', () => {
     expect(decoded.overrides.pageBreakSeverity).toBe('error');
     expect(decoded.overrides.studentId).toEqual({ min: 12, max: 12 });
     expect(JSON.stringify(decoded.pack)).toBe(JSON.stringify(current));
+  });
+
+  it('同值手动日期仍编码成显式差异，apply 和 decode 均覆盖文档说明', async () => {
+    const manual = { ...pack, dates: { ...pack.dates, enforceFormat: true } };
+    const overrides = buildRuleOverrides(pack, manual);
+    expect(overrides.dateFormat).toBe('YYYY.MM');
+    expect(applyRuleOverrides(pack, overrides).dates.enforceFormat).toBe(true);
+    const decoded = decodeRuleShare(encodeRuleShare({ pack: manual, presetId: pack.id }));
+    expect(decoded.pack.dates.enforceFormat).toBe(true);
+    const sample = DEMO_SAMPLES[0];
+    const { parsed } = await inspectBytes(await buildDemoDocx(sample.spec), sample.fileName, pack);
+    parsed.paragraphs = ['日期格式统一使用 YYYY年MM月'];
+    expect(validateDocument(parsed, pack).diagnostics.some((diagnostic) => diagnostic.code === 'DATE_STYLE_MISMATCH')).toBe(true);
+    expect(validateDocument(parsed, decoded.pack).diagnostics.filter((diagnostic) => diagnostic.code.startsWith('DATE_'))).toEqual([]);
   });
 
   it('差异计算只包含真正改动过的维度', () => {
@@ -368,7 +385,7 @@ describe('v1.3 · humanize 人话翻译', () => {
   });
 
   it('日期人话文案跟随规则包的日期写法实时变化', () => {
-    const cnPack: RulePack = { ...pack, dates: { targetFormat: 'YYYY年MM月' } };
+    const cnPack: RulePack = { ...pack, dates: { targetFormat: 'YYYY年MM月', enforceFormat: true } };
     const human = humanizeDiagnostic(makeDiagnostic({ code: 'DATE_STYLE_MISMATCH' }), cnPack);
     expect(human.explanation).toContain('2005年04月');
   });

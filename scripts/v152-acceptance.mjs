@@ -923,6 +923,8 @@ for (const [width, height] of [[1440, 900], [390, 844], [1024, 900], [1920, 1080
   const confirms = await page.evaluate(() => window.__stage2Animations.filter((event) => event.classes.includes('cell-confirm')));
   check('stage2 修复时可见 cell-confirm 播放 180ms 动画', confirms.some((event) => event.visible && event.name === 'cell-confirm' && event.duration.includes(180)), JSON.stringify(confirms));
   check('stage2 修复结束显示「已全部修复」且可下载规范文档', await page.getByRole('button', { name: /^已全部修复/ }).isVisible() && await page.getByRole('button', { name: '下载规范 .docx', exact: true }).isEnabled());
+  check('stage2 满分默认展开已通过核验', await page.getByRole('button', { name: /已通过.*项规范核验/ }).getAttribute('aria-expanded') === 'true');
+  check('stage2 满分不展示空白类别提示', await page.getByText('这一类下面没有问题', { exact: true }).count() === 0);
 
   const diffButton = page.locator('button[aria-controls="edit-diff-body"]');
   await diffButton.click();
