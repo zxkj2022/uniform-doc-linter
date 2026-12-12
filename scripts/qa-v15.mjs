@@ -189,7 +189,8 @@ const hasRealNameBefore = /陆知行|林清扬|周予安|陈知夏/.test(beforeT
 record('打码前显示真实姓名', hasRealNameBefore);
 
 await page.getByRole('button', { name: '隐私打码' }).click();
-await page.getByText('演示打码已开启（仅隐藏界面敏感信息，不影响实际导出修复）').waitFor();
+await page.getByRole('button', { name: '打码中', exact: true }).waitFor();
+record('打码按钮已进入开启状态', await page.getByRole('button', { name: '打码中', exact: true }).getAttribute('aria-pressed') === 'true');
 await page.waitForTimeout(400);
 const maskedText = await page.locator('section[aria-label="全班成员核验明细"]').innerText();
 const stillHasRealName = /陆知行|林清扬|周予安|陈知夏/.test(maskedText);

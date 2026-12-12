@@ -13,6 +13,7 @@ import {
   scenarioGroupOfPreset,
   type ScenarioGroupId,
 } from '../core/templateGenerator';
+import { BrandLogo } from './BrandLogo';
 import { CircularProgress } from './CircularProgress';
 import { LocalOnlyNote } from './ui';
 
@@ -61,42 +62,14 @@ const SLIDER_MIN = 0;
 const SLIDER_MAX = 100;
 const SLIDER_STEP = 2;
 
-function usePrefersReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(false);
-  useEffect(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return;
-    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
-    setReduced(query.matches);
-    const onChange = (event: MediaQueryListEvent): void => setReduced(event.matches);
-    query.addEventListener('change', onChange);
-    return () => query.removeEventListener('change', onChange);
-  }, []);
-  return reduced;
-}
-
 /**
  * 对标 `react-compare-slider` / `img-comparison-slider` 的交互标准：
- * 鼠标拖拽、触控滑动、键盘 ←/→ 无障碍调节（`aria-valuenow` 完整），
- * 并在 `prefers-reduced-motion` 下关闭自动演示。
+ * 鼠标拖拽、触控滑动、键盘 ←/→ 无障碍调节（`aria-valuenow` 完整）。
  */
 function HeroCompareSlider() {
-  const reducedMotion = usePrefersReducedMotion();
   const [position, setPosition] = useState(34);
   const [dragging, setDragging] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
-  const introTimeoutRef = useRef<number | null>(null);
-  const introFrameRef = useRef<number | null>(null);
-
-  const cancelIntro = useCallback((): void => {
-    if (introTimeoutRef.current !== null) {
-      window.clearTimeout(introTimeoutRef.current);
-      introTimeoutRef.current = null;
-    }
-    if (introFrameRef.current !== null) {
-      window.cancelAnimationFrame(introFrameRef.current);
-      introFrameRef.current = null;
-    }
-  }, []);
 
   const updateFromClientX = useCallback((clientX: number): void => {
     const node = containerRef.current;
@@ -106,44 +79,6 @@ function HeroCompareSlider() {
     const ratio = ((clientX - rect.left) / rect.width) * 100;
     setPosition(Math.max(SLIDER_MIN, Math.min(SLIDER_MAX, Math.round(ratio))));
   }, []);
-
-  // 首屏微动引导：约 0.6s 后中线做一次轻柔阻尼微动（45% → 56% → 50%），
-  // 用户一旦主动拖动 / 点击 / 键盘调节立即中断；prefers-reduced-motion 下关闭。
-  useEffect(() => {
-    if (reducedMotion) return;
-    const keyframes: [number, number][] = [
-      [45, 0],
-      [56, 160],
-      [50, 320],
-    ];
-    introTimeoutRef.current = window.setTimeout(() => {
-      const start = performance.now();
-      const step = (now: number): void => {
-        const elapsed = now - start;
-        const last = keyframes[keyframes.length - 1];
-        let next = last[0];
-        for (let i = 0; i < keyframes.length - 1; i += 1) {
-          const [fromPos, fromT] = keyframes[i];
-          const [toPos, toT] = keyframes[i + 1];
-          if (elapsed >= fromT && elapsed <= toT) {
-            const p = (elapsed - fromT) / (toT - fromT);
-            const eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
-            next = fromPos + (toPos - fromPos) * eased;
-            break;
-          }
-          if (elapsed > toT) next = toPos;
-        }
-        setPosition(Math.round(next));
-        if (elapsed < last[1]) {
-          introFrameRef.current = window.requestAnimationFrame(step);
-        }
-      };
-      introFrameRef.current = window.requestAnimationFrame(step);
-    }, 600);
-    return () => {
-      cancelIntro();
-    };
-  }, [reducedMotion, cancelIntro]);
 
   useEffect(() => {
     if (!dragging) return;
@@ -163,7 +98,6 @@ function HeroCompareSlider() {
   }, [dragging, updateFromClientX]);
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
-    cancelIntro();
     if (event.key === 'ArrowLeft') {
       event.preventDefault();
       setPosition((value) => Math.max(SLIDER_MIN, value - SLIDER_STEP));
@@ -188,12 +122,19 @@ function HeroCompareSlider() {
   const fixed = position >= 50;
 
   return (
-    <div className="card-surface overflow-hidden">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-line px-4 py-2.5">
-        <span className="text-2xs font-medium text-muted">修复前 / 修复后</span>
-        <span className="ml-auto inline-flex min-w-0 items-center gap-1 text-2xs text-subtle">
-          <MoveHorizontal className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
-          <span className="truncate">拖动中线，看红框错格被擦成规范公文</span>
+    <div className="technical-card overflow-hidden rounded-[16px] border border-white/10 bg-[#0B1220]">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-white/10 px-4 py-3">
+        <div className="inline-flex shrink-0 items-center gap-2 text-technical-ink">
+          <BrandLogo size={22} variant="dark" />
+          <span className="text-2xs font-medium">修复前 / 修复后</span>
+        </div>
+        <span className="inline-flex w-full min-w-0 items-start gap-1 text-2xs text-slate-300 sm:ml-auto sm:w-auto">
+          <MoveHorizontal
+            className="h-3.5 w-3.5 shrink-0 text-technical-signal"
+            strokeWidth={1.75}
+            aria-hidden
+          />
+          <span className="min-w-0">拖动中线，看红框错格被擦成规范公文</span>
         </span>
       </div>
 
@@ -208,11 +149,10 @@ function HeroCompareSlider() {
         onKeyDown={onKeyDown}
         onPointerDown={(event) => {
           event.preventDefault();
-          cancelIntro();
           setDragging(true);
           updateFromClientX(event.clientX);
         }}
-        className="select-none px-4 py-4 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+        className="select-none px-6 py-4 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-signal"
         style={{ touchAction: 'pan-y' }}
       >
         {/*
@@ -221,7 +161,7 @@ function HeroCompareSlider() {
         */}
         <div ref={containerRef} className="relative">
           {/* 底层：修复后的工整公文版面 */}
-          <div className="border border-line bg-surface">
+          <div className="border border-line bg-surface text-ink">
             <div className="flex h-[60px] items-center gap-3 overflow-hidden border-b border-line px-3">
               <CircularProgress
                 value={100}
@@ -254,7 +194,7 @@ function HeroCompareSlider() {
           {/* 上层：标注了红框与批注线的翻车申请表（按分割位置裁切） */}
           <div
             aria-hidden
-            className="pointer-events-none absolute inset-0 overflow-hidden border border-line bg-surface"
+            className="pointer-events-none absolute inset-0 overflow-hidden border border-line bg-surface text-ink"
             style={{ clipPath: `inset(0 ${100 - position}% 0 0)` }}
           >
             <div className="flex h-[60px] items-center gap-3 overflow-hidden border-b border-line px-3">
@@ -296,17 +236,17 @@ function HeroCompareSlider() {
           {/* 分割中线 + 手柄（与 clip-path 共享同一坐标系） */}
           <div
             aria-hidden
-            className="pointer-events-none absolute inset-y-0 w-[2px] -translate-x-1/2 bg-accent"
+            className="pointer-events-none absolute inset-y-0 w-[2px] -translate-x-1/2 bg-signal"
             style={{ left: `${position}%` }}
           >
-            <span className="absolute left-1/2 top-1/2 flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-line bg-surface shadow-panel">
-              <MoveHorizontal className="h-3.5 w-3.5 text-accent" strokeWidth={2} />
+            <span className="absolute left-1/2 top-1/2 flex h-11 w-11 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-[10px] border-2 border-signal bg-white shadow-panel">
+              <MoveHorizontal className="h-5 w-5 text-cyan-800" strokeWidth={2} />
             </span>
           </div>
         </div>
       </div>
 
-      <p className="border-t border-line px-4 py-2.5 text-2xs text-subtle">
+      <p className="border-t border-white/10 px-4 py-3 text-2xs leading-relaxed text-technical-ink">
         {fixed
           ? '只改写填错的那几格，字体、边框、页眉页脚一律不动。'
           : '左：翻车原稿（红框 = 会被退回的错格）· 右：一键无损精校后的公文版面。'}
@@ -357,17 +297,20 @@ export function LandingView({
   return (
     <div className="mx-auto w-full max-w-[1200px] px-4 pb-16 sm:px-6">
       {/* ---------------- 第 1 屏：Hero ---------------- */}
-      <section aria-label="首屏" className="py-12 sm:py-16 lg:py-20">
+      <section aria-label="首屏" className="engineering-grid py-12 sm:py-16 lg:py-20">
         <div className="grid items-center gap-10 lg:grid-cols-12 lg:gap-12">
           <div className="min-w-0 lg:col-span-5">
             <p className="text-2xs font-medium uppercase tracking-[0.14em] text-subtle">
               高校表格格式质检 · 纯浏览器本地运行
             </p>
 
-            <h1 className="mt-5 text-3xl font-semibold leading-[1.16] tracking-tight text-ink sm:text-[2.75rem] lg:text-[3.25rem]">
+            <h1 className="mt-5 text-3xl font-bold leading-[1.16] tracking-[-0.02em] text-ink sm:text-[2.75rem] lg:text-[3.25rem]">
               大学四年的 Word 表格，
-              <span className="mt-1 block border-b-2 border-accent pb-1 font-bold text-accent">
-                一次填对，零返工
+              <span className="mt-1 block">
+                一次填对，
+                <span className="bg-signal-soft px-0.5 font-extrabold text-accent">
+                  零返工
+                </span>
               </span>
             </h1>
 
@@ -380,7 +323,7 @@ export function LandingView({
               <button
                 type="button"
                 onClick={onEnterStudent}
-                className="inline-flex items-center gap-2 rounded-full bg-accent px-5 py-3 text-sm font-semibold text-white transition-transform transition-colors duration-150 hover:bg-accent-hover active:scale-[0.98]"
+                className="inline-flex min-h-11 items-center gap-2 rounded-[10px] bg-accent px-5 py-2.5 text-sm font-semibold text-white transition-transform duration-200 hover:bg-accent-hover active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100"
               >
                 <FileCheck2 className="h-4 w-4" strokeWidth={1.75} aria-hidden />
                 上传表格立即体检
@@ -389,7 +332,7 @@ export function LandingView({
                 type="button"
                 onClick={onWatchDemo}
                 disabled={busy}
-                className="text-sm font-medium text-muted underline-offset-4 transition-colors duration-150 hover:text-ink hover:underline disabled:cursor-not-allowed disabled:opacity-60"
+                className="rounded-[10px] text-sm font-medium text-muted underline-offset-4 hover:text-ink hover:underline disabled:cursor-not-allowed disabled:opacity-60"
               >
                 先用翻车样表试一把 →
               </button>
@@ -421,7 +364,7 @@ export function LandingView({
                 <button
                   type="button"
                   onClick={role.action}
-                  className="group flex w-full items-start gap-4 py-4 text-left transition-colors duration-150 hover:bg-canvas"
+                  className="group flex w-full items-start gap-4 rounded-[10px] py-4 text-left hover:bg-canvas"
                 >
                   <span className="tabular-nums pt-1 font-mono text-2xs text-subtle">
                     {String(index + 1).padStart(2, '0')}
@@ -433,7 +376,7 @@ export function LandingView({
                     </span>
                   </span>
                   <ArrowRight
-                    className="mt-1 h-4 w-4 shrink-0 text-subtle transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-ink"
+                    className="mt-1 h-4 w-4 shrink-0 text-subtle group-hover:text-ink motion-safe:transition-transform motion-safe:duration-200 motion-safe:group-hover:translate-x-0.5"
                     strokeWidth={1.75}
                     aria-hidden
                   />
@@ -448,7 +391,7 @@ export function LandingView({
       <section aria-label="大一到大四表格索引" className="border-t border-line py-12 sm:py-16">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <h2 className="text-xl font-semibold tracking-tight text-ink sm:text-2xl">
+            <h2 className="text-xl font-semibold tracking-tight text-ink tabular-nums sm:text-2xl">
               大一到大四 · 9 张最常翻车的表
             </h2>
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted">
@@ -458,7 +401,7 @@ export function LandingView({
           <button
             type="button"
             onClick={onOpenTemplateHub}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-accent underline-offset-4 transition-colors duration-150 hover:text-accent-hover hover:underline"
+            className="inline-flex items-center gap-1.5 rounded-[10px] text-xs font-medium text-muted underline-offset-4 hover:text-ink hover:underline"
           >
             <FileText className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
             标准空表与避坑指南
@@ -470,8 +413,8 @@ export function LandingView({
             type="button"
             aria-pressed={group === 'all'}
             onClick={() => setGroup('all')}
-            className={`text-xs font-medium transition-colors duration-150 ${
-              group === 'all' ? 'text-ink underline underline-offset-4' : 'text-subtle hover:text-ink'
+            className={`rounded-[10px] text-xs font-medium tabular-nums ${
+              group === 'all' ? 'text-accent underline underline-offset-4' : 'text-subtle hover:text-ink'
             }`}
           >
             全部 9 类
@@ -482,8 +425,8 @@ export function LandingView({
               type="button"
               aria-pressed={group === item.id}
               onClick={() => setGroup(item.id)}
-              className={`text-xs font-medium transition-colors duration-150 ${
-                group === item.id ? 'text-ink underline underline-offset-4' : 'text-subtle hover:text-ink'
+              className={`rounded-[10px] text-xs font-medium tabular-nums ${
+                group === item.id ? 'text-accent underline underline-offset-4' : 'text-subtle hover:text-ink'
               }`}
             >
               {item.label}
@@ -497,7 +440,7 @@ export function LandingView({
               <button
                 type="button"
                 onClick={() => onPickPreset(entry.presetId)}
-                className="group flex w-full items-start gap-4 py-4 text-left transition-colors duration-150 hover:bg-canvas"
+                className="group flex w-full items-start gap-4 rounded-[10px] py-4 text-left hover:bg-canvas"
               >
                 <span className="tabular-nums pt-1 font-mono text-2xs text-subtle">
                   {String(index + 1).padStart(2, '0')}
@@ -505,7 +448,7 @@ export function LandingView({
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-baseline gap-2">
                     <span className="text-sm font-semibold text-ink">{entry.title}</span>
-                    <span className="text-2xs text-subtle">{entry.grade}</span>
+                    <span className="text-2xs text-subtle tabular-nums">{entry.grade}</span>
                   </span>
                   <span className="mt-1 block text-xs leading-relaxed text-muted">
                     {entry.tagline}
@@ -516,7 +459,7 @@ export function LandingView({
                   </span>
                 </span>
                 <ArrowRight
-                  className="mt-1 h-4 w-4 shrink-0 text-subtle transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-ink"
+                  className="mt-1 h-4 w-4 shrink-0 text-subtle group-hover:text-ink motion-safe:transition-transform motion-safe:duration-200 motion-safe:group-hover:translate-x-0.5"
                   strokeWidth={1.75}
                   aria-hidden
                 />

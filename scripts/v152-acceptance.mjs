@@ -50,6 +50,38 @@ async function buildColdDocx() {
 const COLD_PATH = '/tmp/复学申请表.docx';
 writeFileSync(COLD_PATH, await buildColdDocx());
 
+/** 标题 + 5 个毕业场景强表头，避免把「切换场景」当成上传异类材料。 */
+async function buildGraduateDocx() {
+  const rows = [
+    ['姓名', '陆知行'],
+    ['生源地', '浙江省杭州市'],
+    ['学制', '四年'],
+    ['就业意向', '软件研发'],
+    ['培养方式', '普通全日制'],
+    ['个人鉴定', '在校期间认真完成学业，积极参与实践。'],
+  ];
+  const escape = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const cell = (text) =>
+    `<w:tc><w:tcPr><w:tcW w:w="4500" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>${escape(text)}</w:t></w:r></w:p></w:tc>`;
+  const zip = new JSZip();
+  zip.file(
+    '[Content_Types].xml',
+    '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+  );
+  zip.file(
+    '_rels/.rels',
+    '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+  );
+  zip.file(
+    'word/document.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>毕业生登记表</w:t></w:r></w:p><w:tbl><w:tblPr><w:tblW w:w="9000" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="4500"/><w:gridCol w:w="4500"/></w:tblGrid>${rows.map((row) => `<w:tr>${row.map(cell).join('')}</w:tr>`).join('')}</w:tbl><w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:body></w:document>`,
+  );
+  return zip.generateAsync({ type: 'nodebuffer' });
+}
+
+const GRADUATE_PATH = '/tmp/毕业生登记表.docx';
+writeFileSync(GRADUATE_PATH, await buildGraduateDocx());
+
 async function openPage(width, height) {
   const context = await browser.newContext({ viewport: { width, height } });
   const page = await context.newPage();
@@ -253,10 +285,14 @@ const CLIPPED = `(() => {
   );
 
   // 行内 Diff
-  const diffCount = await page.evaluate(
-    `Array.from(document.querySelectorAll('li')).filter((li) => li.querySelector('.line-through') && li.querySelector('.text-accent')).length`,
+  const diffCount = await page.evaluate(() =>
+    [...document.querySelectorAll('[aria-label="问题清单"] li')].filter((item) => {
+      const before = item.querySelector('.line-through');
+      const after = before?.parentElement?.querySelector('.font-mono');
+      return before?.textContent?.trim() && after?.textContent?.trim();
+    }).length,
   );
-  check('报错卡内渲染行内 Diff（删除线 → 藏青）', diffCount > 0, `命中 ${diffCount} 条`);
+  check('报错卡呈现修改前后文本', diffCount > 0, `命中 ${diffCount} 条`);
 
   await page.screenshot({ path: `${OUT}/1440-student.png`, fullPage: false });
 
@@ -351,7 +387,7 @@ const CLIPPED = `(() => {
   await page.waitForTimeout(500);
   const radios = page.locator('button[role="menuitemradio"]');
   check('规则抽屉呈现「自动识别（推荐）」+ 9 套预设', (await radios.count()) === 10, `实际 ${await radios.count()}`);
-  await radios.nth(2).click();
+  await page.getByRole('menuitemradio', { name: /评优评先/ }).click();
   await page.waitForTimeout(700);
   await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
@@ -359,11 +395,32 @@ const CLIPPED = `(() => {
   const lockedLabel = await page.evaluate(
     `document.querySelector('header button[title*="切换表格场景"]')?.textContent.trim() ?? ''`,
   );
-  check('手动锁定后顶栏不再显示「自动识别」', !lockedLabel.includes('自动识别'), lockedLabel);
-  const suggestion = await page.evaluate(
-    `document.body.innerText.includes('这看起来更像') || document.body.innerText.includes('看起来更像')`,
+  check('手动锁定后顶栏不再显示「自动识别」', lockedLabel.includes('评优评先') && !lockedLabel.includes('自动识别'), lockedLabel);
+  await page.getByRole('button', { name: '更换文件', exact: true }).click();
+  await page.locator('input[type="file"]').first().setInputFiles(GRADUATE_PATH);
+  await page.waitForSelector('[aria-label="文档表格预览"] table', { timeout: 20000 });
+  const suggestionReady = await page.waitForFunction(() =>
+    Array.from(document.querySelectorAll('[role="status"]')).some((node) =>
+      node.textContent.includes('看起来更像') && node.textContent.includes('毕业生'),
+    ),
+  null, { timeout: 20000 }).then(() => true, () => false);
+  const suggestion = await page.evaluate(() => {
+    const label = document.querySelector('header button[title*="切换表格场景"]')?.textContent.trim() ?? '';
+    const status = Array.from(document.querySelectorAll('[role="status"]')).find((node) =>
+      node.textContent.includes('看起来更像') && node.textContent.includes('毕业生'),
+    );
+    return {
+      label,
+      text: status?.textContent.trim() ?? '',
+      canKeep: Array.from(status?.querySelectorAll('button') ?? []).some((button) => button.textContent.trim() === '保持当前'),
+      dialogOpen: Boolean(document.querySelector('[role="dialog"]')),
+    };
+  });
+  check(
+    '手动锁定时给出不打断的切换建议（流 3）',
+    suggestionReady && suggestion.label === lockedLabel && suggestion.canKeep && !suggestion.dialogOpen,
+    `上传毕业生登记表后仍为 ${suggestion.label}；${suggestion.text}`,
   );
-  check('手动锁定时给出不打断的切换建议（流 3）', suggestion);
   await page.screenshot({ path: `${OUT}/1440-locked.png`, fullPage: false });
 
   // ---------- #rule= 专属链接覆盖自动模式 ----------
@@ -516,6 +573,437 @@ const CLIPPED = `(() => {
 
   await context.close();
 }
+
+/* ------------------------------------------------------------------ */
+/* 第二阶段：冷白画布、暗色技术区、真实交互与减少动态                     */
+/* ------------------------------------------------------------------ */
+
+const stage2FontRequests = [];
+
+async function openStage2Page(width, height, reducedMotion = 'no-preference') {
+  const context = await browser.newContext({ viewport: { width, height }, reducedMotion });
+  context.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
+    const external = url.origin !== new URL(BASE).origin;
+    if (external && (request.resourceType() === 'font' || /\.(?:woff2?|ttf|otf)(?:$|\?)/i.test(url.href) || /(^|\.)fonts\.(?:googleapis|gstatic)\.com$/.test(url.hostname))) {
+      stage2FontRequests.push(request.url());
+    }
+  });
+  const page = await context.newPage();
+  page.on('console', (msg) => {
+    if (msg.type() === 'error' || msg.type() === 'warning') {
+      consoleIssues.push(`[stage2 ${width} ${reducedMotion}] ${msg.type()}: ${msg.text()}`);
+    }
+  });
+  page.on('pageerror', (error) => consoleIssues.push(`[stage2 ${width} ${reducedMotion}] pageerror: ${error.message}`));
+  await page.addInitScript(() => {
+    window.__stage2Animations = [];
+    document.addEventListener('animationstart', (event) => {
+      const element = event.target;
+      if (!(element instanceof Element)) return;
+      const style = getComputedStyle(element, event.pseudoElement || null);
+      const properties = new Set();
+      const visit = (rules) => {
+        for (const rule of rules) {
+          if (rule.type === CSSRule.KEYFRAMES_RULE && rule.name === event.animationName) {
+            for (const frame of rule.cssRules) {
+              for (const property of frame.style) properties.add(property);
+            }
+          } else if (rule.cssRules) visit(rule.cssRules);
+        }
+      };
+      for (const sheet of document.styleSheets) {
+        try { visit(sheet.cssRules); } catch { /* 跨域样式不影响本地动画取证。 */ }
+      }
+      let visible = style.display !== 'none' && style.visibility !== 'hidden' && Number(style.opacity) > 0;
+      const rect = element.getBoundingClientRect();
+      let left = Math.max(rect.left, 0);
+      let top = Math.max(rect.top, 0);
+      let right = Math.min(rect.right, innerWidth);
+      let bottom = Math.min(rect.bottom, innerHeight);
+      for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+        const parentStyle = getComputedStyle(parent);
+        visible &&= parentStyle.display !== 'none' && parentStyle.visibility !== 'hidden' && Number(parentStyle.opacity) > 0;
+        const bounds = parent.getBoundingClientRect();
+        if (/(auto|scroll|hidden|clip)/.test(parentStyle.overflowX)) {
+          left = Math.max(left, bounds.left);
+          right = Math.min(right, bounds.right);
+        }
+        if (/(auto|scroll|hidden|clip)/.test(parentStyle.overflowY)) {
+          top = Math.max(top, bounds.top);
+          bottom = Math.min(bottom, bounds.bottom);
+        }
+      }
+      window.__stage2Animations.push({
+        name: event.animationName,
+        pseudo: event.pseudoElement,
+        classes: Array.from(element.classList),
+        duration: style.animationDuration.split(',').map((value) => parseFloat(value) * (value.trim().endsWith('ms') ? 1 : 1000)),
+        properties: Array.from(properties),
+        visible: visible && right > left && bottom > top,
+      });
+    }, true);
+  });
+  return { context, page };
+}
+
+// 对比度使用每个文本节点实际继承的前景色和逐层合成的 computed background。
+async function inspectStage2Surface(locator) {
+  return locator.evaluate((root) => {
+    const rgba = (value) => {
+      const parts = value.match(/[\d.]+/g)?.map(Number) ?? [];
+      return [parts[0] ?? 0, parts[1] ?? 0, parts[2] ?? 0, parts[3] ?? 1];
+    };
+    const over = (front, back) => [
+      ...front.slice(0, 3).map((channel, index) => channel * front[3] + back[index] * (1 - front[3])),
+      1,
+    ];
+    const background = (element) => {
+      const layers = [];
+      for (let node = element; node; node = node.parentElement) layers.push(rgba(getComputedStyle(node).backgroundColor));
+      return layers.reverse().reduce((back, front) => over(front, back), [255, 255, 255, 1]);
+    };
+    const luminance = (color) => color.slice(0, 3).map((channel) => {
+      const value = channel / 255;
+      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    }).reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+    const ratio = (front, back) => {
+      const values = [luminance(front), luminance(back)].sort((a, b) => b - a);
+      return (values[0] + 0.05) / (values[1] + 0.05);
+    };
+    const darkText = [];
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      const element = node.parentElement;
+      if (!node.textContent.trim() || element.closest('svg, style, script, .sr-only')) continue;
+      const style = getComputedStyle(element);
+      if (style.display === 'none' || style.visibility === 'hidden') continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const bounds = range.getBoundingClientRect();
+      if (bounds.width <= 1 || bounds.height <= 1) continue;
+      const bg = background(element);
+      if (luminance(bg) >= 0.15) continue;
+      const fg = rgba(style.color);
+      for (let parent = element; parent; parent = parent.parentElement) fg[3] *= Number(getComputedStyle(parent).opacity);
+      darkText.push({ text: node.textContent.trim().slice(0, 60), ratio: ratio(over(fg, bg), bg), bg: bg.slice(0, 3) });
+    }
+    const style = getComputedStyle(root);
+    const outline = rgba(style.outlineColor);
+    return {
+      technical: root.classList.contains('technical-card'),
+      background: style.backgroundColor,
+      paintedBackground: background(root).slice(0, 3),
+      darkTextCount: darkText.length,
+      minimum: darkText.length ? Math.min(...darkText.map((item) => item.ratio)) : 0,
+      failures: darkText.filter((item) => item.ratio < 4.5),
+      focusVisible: root === document.activeElement && root.matches(':focus-visible'),
+      outlineColor: style.outlineColor,
+      outlineWidth: parseFloat(style.outlineWidth),
+      outlineStyle: style.outlineStyle,
+      outlineContrast: outline[3] ? ratio(over(outline, background(root)), background(root)) : 0,
+    };
+  });
+}
+
+async function checkStage2Dark(locator, name) {
+  const surface = await inspectStage2Surface(locator);
+  check(`${name}：实际背景为 rgb(11,18,32)`, surface.technical && surface.background === 'rgb(11, 18, 32)' && surface.paintedBackground.join(',') === '11,18,32', surface.background);
+  check(`${name}：暗底可见文本对比度 ≥ 4.5`, surface.darkTextCount > 0 && surface.failures.length === 0, `文本 ${surface.darkTextCount}，最低 ${surface.minimum.toFixed(2)}；${JSON.stringify(surface.failures)}`);
+}
+
+async function checkStage2Focus(page, locator, name) {
+  await page.keyboard.press('Tab');
+  await locator.focus();
+  const surface = await inspectStage2Surface(locator);
+  check(name, surface.focusVisible && surface.outlineWidth >= 2 && surface.outlineStyle !== 'none' && surface.outlineContrast >= 3, `${surface.outlineColor} / ${surface.outlineWidth}px / 对比度 ${surface.outlineContrast.toFixed(2)}`);
+}
+
+async function startStage2ScoreObservation(page, sampleFrames) {
+  await page.evaluate((frames) => {
+    const read = () => {
+      const score = document.querySelector('[role="img"][aria-label^="合规总分"]');
+      const label = score?.getAttribute('aria-label') ?? '';
+      const value = score?.querySelector('span.font-mono')?.textContent.trim() ?? '';
+      return { label, target: Number(label.match(/合规总分\s+([\d.]+)/)?.[1] ?? NaN), value: value === '' ? null : Number(value) };
+    };
+    const baseline = read();
+    const data = { baseline, changedAt: null, samples: [], frame: 0 };
+    window.__stage2Score = data;
+    const sample = () => {
+      const state = read();
+      const now = performance.now();
+      if (Number.isFinite(state.target) && state.target !== baseline.target && data.changedAt === null) data.changedAt = now;
+      data.samples.push({ ...state, time: now, elapsed: data.changedAt === null ? null : now - data.changedAt });
+    };
+    const observer = new MutationObserver(sample);
+    observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['aria-label', 'disabled'] });
+    if (frames) {
+      const tick = () => { sample(); data.frame = requestAnimationFrame(tick); };
+      data.frame = requestAnimationFrame(tick);
+    }
+    sample();
+    window.__stage2StopScore = () => {
+      cancelAnimationFrame(data.frame);
+      observer.disconnect();
+      sample();
+      return { baseline: data.baseline, samples: data.samples };
+    };
+  }, sampleFrames);
+}
+
+async function waitStage2Diagnosis(page) {
+  await page.waitForFunction(() => {
+    const score = document.querySelector('[role="img"][aria-label^="合规总分"]');
+    const target = Number(score?.getAttribute('aria-label')?.match(/合规总分\s+([\d.]+)/)?.[1]);
+    const value = Number(score?.querySelector('span.font-mono')?.textContent.trim());
+    const download = Array.from(document.querySelectorAll('button')).find((button) => button.textContent.includes('下载规范 .docx'));
+    return document.querySelector('[aria-label="文档表格预览"] table') && score && Number.isFinite(target) && value === target && download && !download.disabled;
+  }, null, { timeout: 20000 });
+}
+
+async function checkStage2Home(page, width, label) {
+  await page.waitForFunction(() => document.querySelector('[aria-label="首屏"] [role="slider"]'));
+  const layout = await page.evaluate(() => {
+    const brand = document.querySelector('header button[title="回到首页概览"]');
+    const spans = Array.from(brand?.querySelectorAll('span') ?? []);
+    return {
+      overflow: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - document.documentElement.clientWidth,
+      brand: spans.map((span) => {
+        const range = document.createRange();
+        range.selectNodeContents(span);
+        return { text: span.textContent.trim(), nowrap: getComputedStyle(span).whiteSpace === 'nowrap', lines: range.getClientRects().length };
+      }),
+    };
+  });
+  check(`stage2 ${label} 首页横向 overflow = 0`, layout.overflow === 0, `${layout.overflow}px`);
+  check(`stage2 ${label} 品牌保持单行 nowrap`, layout.brand.length === 2 && layout.brand.every((item) => item.nowrap && item.lines === 1), JSON.stringify(layout.brand));
+
+  const logos = await page.evaluate(() => {
+    const header = document.querySelector('header button[title="回到首页概览"] > svg');
+    const hero = Array.from(document.querySelectorAll('[aria-label="首屏"] .technical-card svg')).find((svg) => svg.querySelector('linearGradient'));
+    const allIds = Array.from(document.querySelectorAll('svg[id], svg [id]')).map((node) => node.id);
+    const inspect = (svg) => {
+      if (!svg) return null;
+      const gradients = Array.from(svg.querySelectorAll('linearGradient'));
+      const references = Array.from(svg.querySelectorAll('[stroke], [fill]')).flatMap((node) =>
+        ['stroke', 'fill'].map((attribute) => node.getAttribute(attribute)?.match(/^url\(#(.+)\)$/)?.[1]).filter(Boolean),
+      );
+      const box = svg.viewBox.baseVal;
+      const backgrounds = Array.from(svg.querySelectorAll('rect')).filter((rect) =>
+        rect.x.baseVal.value <= box.x && rect.y.baseVal.value <= box.y &&
+        rect.x.baseVal.value + rect.width.baseVal.value >= box.x + box.width &&
+        rect.y.baseVal.value + rect.height.baseVal.value >= box.y + box.height,
+      );
+      return {
+        ids: gradients.map((node) => node.id),
+        localReferences: references.length > 0 && references.every((id) => gradients.some((node) => node.id === id)),
+        backgrounds: backgrounds.length,
+      };
+    };
+    return { header: inspect(header), hero: inspect(hero), allIds, unique: new Set(allIds).size === allIds.length };
+  });
+  check(`stage2 ${label} 顶栏 / Hero Logo 渐变 ID 唯一且本地引用有效`, logos.header?.ids.length > 0 && logos.hero?.ids.length > 0 && logos.header.localReferences && logos.hero.localReferences && logos.unique && new Set([...logos.header.ids, ...logos.hero.ids]).size === logos.header.ids.length + logos.hero.ids.length, JSON.stringify(logos));
+  check(`stage2 ${label} 两个 Logo 均无铺满画布的背景 rect`, Boolean(logos.header && logos.hero) && logos.header.backgrounds === 0 && logos.hero.backgrounds === 0);
+
+  const grid = await page.evaluate(() => {
+    const grids = Array.from(document.querySelectorAll('.engineering-grid'));
+    return {
+      heroOnly: grids.length === 1 && grids[0].matches('[aria-label="首屏"]') && getComputedStyle(grids[0]).backgroundImage.includes('radial-gradient'),
+      elsewhere: Array.from(document.querySelectorAll('body *')).filter((node) => getComputedStyle(node).backgroundImage.includes('radial-gradient') && !node.closest('.engineering-grid')).length,
+      body: getComputedStyle(document.body).backgroundImage,
+    };
+  });
+  check(`stage2 ${label} 工程点阵只在 Hero`, grid.heroOnly && grid.elsewhere === 0 && grid.body === 'none', JSON.stringify(grid));
+  const slider = page.getByRole('slider', { name: '修复前后对比滑块' });
+  await checkStage2Focus(page, slider, `stage2 ${label} Slider 键盘焦点轮廓清晰`);
+  await page.keyboard.press('Home');
+  const home = Number(await slider.getAttribute('aria-valuenow'));
+  await page.keyboard.press('ArrowRight');
+  const right = Number(await slider.getAttribute('aria-valuenow'));
+  await page.keyboard.press('End');
+  const end = Number(await slider.getAttribute('aria-valuenow'));
+  await page.keyboard.press('ArrowLeft');
+  const left = Number(await slider.getAttribute('aria-valuenow'));
+  check(`stage2 ${label} Slider 支持 Home / End / 双向键`, home === 0 && right > home && end === 100 && left < end, `${home} → ${right} → ${end} → ${left}`);
+  await page.keyboard.press('Home');
+  for (let index = 0; index < 17; index += 1) await page.keyboard.press('ArrowRight');
+  await page.screenshot({ path: `${OUT}/stage2-${label}-home.png`, fullPage: width === 390 });
+}
+
+// 每档首页使用独立 context，桌面完整流程不会继承旧验收的规则或草稿。
+for (const [width, height] of [[1440, 900], [390, 844], [1024, 900], [1920, 1080]]) {
+  const { context, page } = await openStage2Page(width, height);
+  await page.goto(BASE, { waitUntil: 'networkidle' });
+  await checkStage2Home(page, width, String(width));
+  if (width !== 1440) {
+    await context.close();
+    continue;
+  }
+
+  const tokens = await page.evaluate(() => {
+    const style = getComputedStyle(document.documentElement);
+    return Object.fromEntries(['--bg', '--ink', '--accent', '--signal'].map((name) => [name, style.getPropertyValue(name).trim().toUpperCase()]));
+  });
+  check('stage2 root 冷白 / 墨色 / 蓝 / 青色 tokens', tokens['--bg'] === '#F7F9FC' && tokens['--ink'] === '#0F172A' && tokens['--accent'] === '#2563EB' && tokens['--signal'] === '#06B6D4', JSON.stringify(tokens));
+  const faviconHref = await page.locator('link[rel~="icon"]').first().getAttribute('href');
+  const favicon = faviconHref ? await context.request.get(new URL(faviconHref, BASE).href) : null;
+  check('stage2 favicon 为可访问的 /favicon.svg', Boolean(favicon && favicon.ok()) && new URL(faviconHref, BASE).pathname === '/favicon.svg' && /<svg\b/.test(await favicon.text()), faviconHref ?? '缺少 favicon');
+  await checkStage2Dark(page.locator('[aria-label="首屏"] .technical-card').first(), 'stage2 Hero 暗壳');
+  const heroPaper = await page.locator('[aria-label="首屏"] [role="slider"] .bg-surface').first().evaluate((node) => getComputedStyle(node).backgroundColor);
+  check('stage2 Hero 暗壳内 Word 表格保持白底', heroPaper === 'rgb(255, 255, 255)', heroPaper);
+  await checkStage2Focus(page, page.locator('header button[title="回到首页概览"]'), 'stage2 顶栏品牌键盘焦点清晰');
+  await page.getByRole('button', { name: /先用翻车样表试一把/ }).click();
+  await waitStage2Diagnosis(page);
+
+  const scan = await page.evaluate(() => {
+    const element = document.querySelector('.inspection-scan');
+    const style = element && getComputedStyle(element, '::after');
+    return {
+      exists: Boolean(element),
+      duration: style?.animationDuration ?? '',
+      events: window.__stage2Animations.filter((event) => event.classes.includes('inspection-scan')),
+    };
+  });
+  check('stage2 样表触发真实 300ms 扫描，::after 仅动画 transform / opacity', scan.exists && scan.duration === '0.3s' && scan.events.some((event) => event.pseudo === '::after' && event.duration.includes(300) && event.properties.includes('transform') && event.properties.includes('opacity') && event.properties.every((name) => ['transform', 'opacity'].includes(name))), JSON.stringify(scan));
+  const score = await page.locator('[aria-label="问题清单"] [role="img"][aria-label^="合规总分"]').evaluate((node) => {
+    const numeric = Array.from(node.querySelectorAll('span')).filter((span) => span.childElementCount === 0 && /^\d+(?:\.\d+)?$/.test(span.textContent.trim()));
+    return { label: node.getAttribute('aria-label'), count: numeric.length, mono: numeric.every((span) => span.classList.contains('font-mono') && /mono/i.test(getComputedStyle(span).fontFamily)) };
+  });
+  check('stage2 合规总分有 role img / aria-label 且数字使用 font-mono', /^合规总分\s+\d+/.test(score.label) && score.count > 0 && score.mono, JSON.stringify(score));
+
+  const detailsButton = page.locator('[aria-label="问题清单"]').getByRole('button', { name: '技术详情', exact: true }).first();
+  await detailsButton.click();
+  const details = detailsButton.locator('xpath=../following-sibling::dl[1]');
+  await page.waitForFunction(() => Array.from(document.querySelectorAll('[aria-label="问题清单"] button')).some((button) => button.textContent.trim() === '技术详情' && button.parentElement?.nextElementSibling?.matches('dl.technical-card')));
+  check('stage2 技术详情按钮展开相邻 dl.technical-card', (await details.evaluate((node) => node.matches('dl.technical-card'))) && await details.isVisible() && await detailsButton.getAttribute('aria-expanded') === 'true');
+  await checkStage2Dark(details, 'stage2 技术详情');
+  await checkStage2Focus(page, detailsButton, 'stage2 技术详情按钮键盘焦点清晰');
+
+  const preview = page.locator('[aria-label="文档表格预览"]');
+  await preview.locator('table').first().scrollIntoViewIfNeeded();
+  const paper = await preview.evaluate((root) => {
+    const sheet = root.querySelector('.card-surface');
+    let tableBackground = '';
+    for (let node = root.querySelector('table'); node; node = node.parentElement) {
+      const background = getComputedStyle(node).backgroundColor;
+      if (background === 'transparent' || /rgba\([^)]*,\s*0\)$/.test(background)) continue;
+      tableBackground = background;
+      break;
+    }
+    return { paper: sheet && getComputedStyle(sheet).backgroundColor, table: tableBackground };
+  });
+  check('stage2 实际 Word 纸张及表格继承背景为白色', paper.paper === 'rgb(255, 255, 255)' && paper.table === 'rgb(255, 255, 255)', JSON.stringify(paper));
+  await page.screenshot({ path: `${OUT}/stage2-1440-diagnostics.png`, fullPage: false });
+
+  await startStage2ScoreObservation(page, true);
+  await page.getByRole('button', { name: /^一键无损修复/ }).click();
+  await page.waitForFunction(() => {
+    const data = window.__stage2Score;
+    const latest = data.samples.at(-1);
+    const complete = Array.from(document.querySelectorAll('button')).some((button) => Array.from(button.querySelectorAll('span')).some((span) => span.textContent.trim() === '已全部修复' && getComputedStyle(span).display !== 'none'));
+    const rolled = data.changedAt === null || performance.now() - data.changedAt >= 240;
+    return complete && rolled && latest && latest.value === latest.target && document.querySelector('#edit-diff-body, button[aria-controls="edit-diff-body"]');
+  }, null, { timeout: 20000 });
+  const roll = await page.evaluate(() => window.__stage2StopScore());
+  const finalScore = roll.samples.at(-1);
+  const changedScore = roll.baseline.target !== finalScore.target;
+  const during = roll.samples.filter((sample) => sample.elapsed !== null && sample.elapsed >= 0 && sample.elapsed <= 240 && sample.target === finalScore.target);
+  const lower = Math.min(roll.baseline.value, finalScore.target);
+  const upper = Math.max(roll.baseline.value, finalScore.target);
+  check('stage2 修复得分在 240ms 内有真实数字滚动（同分不误报）', !changedScore || during.some((sample) => sample.value > lower && sample.value < upper), `修复前 ${roll.baseline.value}，目标 ${finalScore.target}；240ms 采样 ${[...new Set(during.map((sample) => sample.value))].join(', ')}`);
+  const direction = Math.sign(finalScore.target - roll.baseline.value);
+  check('stage2 分数滚动保持在起止值之间并单向逼近目标', during.every((sample, index) =>
+    sample.value >= lower && sample.value <= upper &&
+    (index === 0 || direction * (sample.value - during[index - 1].value) >= 0),
+  ), `${roll.baseline.value} → ${finalScore.target}`);
+  check('stage2 修复末值与 aria-label 目标一致', Number.isFinite(finalScore.target) && finalScore.value === finalScore.target, `${finalScore.value} / ${finalScore.label}`);
+  const confirms = await page.evaluate(() => window.__stage2Animations.filter((event) => event.classes.includes('cell-confirm')));
+  check('stage2 修复时可见 cell-confirm 播放 180ms 动画', confirms.some((event) => event.visible && event.name === 'cell-confirm' && event.duration.includes(180)), JSON.stringify(confirms));
+  check('stage2 修复结束显示「已全部修复」且可下载规范文档', await page.getByRole('button', { name: /^已全部修复/ }).isVisible() && await page.getByRole('button', { name: '下载规范 .docx', exact: true }).isEnabled());
+
+  const diffButton = page.locator('button[aria-controls="edit-diff-body"]');
+  await diffButton.click();
+  await page.waitForFunction(() => document.querySelector('#edit-diff-body.technical-card li'));
+  await checkStage2Dark(page.locator('#edit-diff-body'), 'stage2 写回 XML diff');
+  await page.screenshot({ path: `${OUT}/stage2-1440-fixed-diff.png`, fullPage: false });
+  const editableCell = preview.locator('td[title="双击或按 Enter 可原地改字"]').first();
+  await editableCell.focus();
+  await editableCell.press('Enter');
+  const cellInput = preview.locator('textarea');
+  await cellInput.waitFor({ state: 'visible' });
+  const cellLabel = await cellInput.getAttribute('aria-label');
+  check('stage2 键盘编辑单元格后 textarea 有坐标 aria-label 且获得焦点', /^编辑 Table \d+ · R\d+C\d+$/.test(cellLabel ?? '') && await cellInput.evaluate((node) => node === document.activeElement), cellLabel ?? '缺少 aria-label');
+  await page.screenshot({ path: `${OUT}/stage2-1440-cell-input.png`, fullPage: false });
+  await cellInput.press('Escape');
+  await page.waitForFunction(() => document.activeElement?.matches('td[tabindex="0"]'));
+  check('stage2 Escape 退出编辑并将焦点还给单元格', await editableCell.evaluate((node) => node === document.activeElement));
+
+  await page.getByRole('button', { name: '更换文件', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('input[type="file"]') && !document.querySelector('[aria-label="文档表格预览"]'));
+  const uploadGrid = await page.evaluate(() => {
+    const grids = Array.from(document.querySelectorAll('.engineering-grid'));
+    return {
+      count: grids.length,
+      uploadOnly: grids.length === 1 && Boolean(grids[0].querySelector('input[type="file"]')) && getComputedStyle(grids[0]).backgroundImage.includes('radial-gradient'),
+      elsewhere: Array.from(document.querySelectorAll('body *')).filter((node) => getComputedStyle(node).backgroundImage.includes('radial-gradient') && !node.closest('.engineering-grid')).length,
+    };
+  });
+  check('stage2 上传页工程点阵限定在上传区域', uploadGrid.uploadOnly && uploadGrid.elsewhere === 0, JSON.stringify(uploadGrid));
+  await page.screenshot({ path: `${OUT}/stage2-1440-upload.png`, fullPage: false });
+  await context.close();
+}
+
+{
+  const { context, page } = await openStage2Page(1440, 900, 'reduce');
+  await page.goto(BASE, { waitUntil: 'networkidle' });
+  await page.waitForFunction(() => document.querySelector('[aria-label="首屏"] [role="slider"]'));
+  const reducedHome = await page.evaluate(() => ({
+    reduce: matchMedia('(prefers-reduced-motion: reduce)').matches,
+    running: document.getAnimations().filter((animation) => animation.pending || animation.playState === 'running').length,
+    starts: window.__stage2Animations.length,
+  }));
+  check('stage2 reduce 首页无自动动画', reducedHome.reduce && reducedHome.running === 0 && reducedHome.starts === 0, JSON.stringify(reducedHome));
+  await checkStage2Focus(page, page.getByRole('slider', { name: '修复前后对比滑块' }), 'stage2 reduce Slider 焦点保持可见');
+  await page.screenshot({ path: `${OUT}/stage2-reduce-home.png`, fullPage: false });
+  await page.getByRole('button', { name: /先用翻车样表试一把/ }).click();
+  await waitStage2Diagnosis(page);
+  const reducedScan = await page.evaluate(() => {
+    const scan = document.querySelector('.inspection-scan');
+    return {
+      display: scan && getComputedStyle(scan).display,
+      afterAnimation: scan && getComputedStyle(scan, '::after').animationName,
+      starts: window.__stage2Animations.filter((event) => event.classes.includes('inspection-scan')).length,
+    };
+  });
+  check('stage2 reduce 样表扫描 display:none 且 ::after 无动画', reducedScan.display === 'none' && reducedScan.afterAnimation === 'none' && reducedScan.starts === 0, JSON.stringify(reducedScan));
+  await startStage2ScoreObservation(page, false);
+  await page.getByRole('button', { name: /^一键无损修复/ }).click();
+  await page.waitForFunction(() => {
+    const complete = Array.from(document.querySelectorAll('button')).some((button) => Array.from(button.querySelectorAll('span')).some((span) => span.textContent.trim() === '已全部修复' && getComputedStyle(span).display !== 'none'));
+    const score = document.querySelector('[role="img"][aria-label^="合规总分"]');
+    const target = Number(score?.getAttribute('aria-label')?.match(/合规总分\s+([\d.]+)/)?.[1]);
+    return complete && Number.isFinite(target) && Number(score?.querySelector('span.font-mono')?.textContent.trim()) === target;
+  }, null, { timeout: 20000 });
+  const immediate = await page.evaluate(() => window.__stage2StopScore());
+  const final = immediate.samples.at(-1);
+  const newTargets = immediate.samples.filter((sample) => sample.target !== immediate.baseline.target && Number.isFinite(sample.target));
+  check('stage2 reduce 修复得分立即匹配目标，不经过滚动中间值', Number.isFinite(final.target) && final.value === final.target && newTargets.every((sample) => sample.value === sample.target), `修复前 ${immediate.baseline.value}；目标 / 显示 ${newTargets.map((sample) => `${sample.target}/${sample.value}`).join(', ') || `${final.target}/${final.value}（同分）`}`);
+  const reduceEffects = await page.evaluate(() => ({
+    starts: window.__stage2Animations.filter((event) => event.classes.some((name) => ['cell-confirm', 'score-pop', 'inspection-scan'].includes(name))),
+    scanDisplay: getComputedStyle(document.querySelector('.inspection-scan')).display,
+    running: document.getAnimations().filter((animation) => animation.pending || animation.playState === 'running').length,
+  }));
+  check('stage2 reduce 修复后扫描隐藏、确认 / 得分动画均停用', reduceEffects.scanDisplay === 'none' && reduceEffects.starts.length === 0 && reduceEffects.running === 0, JSON.stringify(reduceEffects));
+  await page.locator('button[aria-controls="edit-diff-body"]').click();
+  await page.waitForFunction(() => document.querySelector('#edit-diff-body.technical-card li'));
+  await checkStage2Dark(page.locator('#edit-diff-body'), 'stage2 reduce 写回 XML diff');
+  await page.screenshot({ path: `${OUT}/stage2-reduce-fixed-diff.png`, fullPage: false });
+  await context.close();
+}
+check('stage2 所有独立 context 外部字体请求为 0', stage2FontRequests.length === 0, `${stage2FontRequests.length} 次；${[...new Set(stage2FontRequests)].join(', ')}`);
 
 await browser.close();
 

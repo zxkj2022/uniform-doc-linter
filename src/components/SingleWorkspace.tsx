@@ -160,7 +160,8 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
   const fixableCount = result?.autoFixableCount ?? 0;
   /** Discovery → fix → export is closed: hand the primary CTA to the download. */
   const fixCompleted = applied.length > 0 && fixableCount === 0;
-  const scanning = busy || fixing || editing;
+  const [scanNonce, setScanNonce] = useState(0);
+  useEffect(() => setScanNonce((value) => value + 1), [source]);
 
   /** 悬停预演：把命中的诊断换成「修复后文本」映射交给左侧表格。 */
   const previewMap = useMemo(() => {
@@ -479,13 +480,6 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
 
   return (
     <div className="flex flex-col">
-      {/* 载入 / 修复时的克制轻扫描光效 */}
-      <div className="h-0.5 w-full overflow-hidden bg-transparent" aria-hidden>
-        {scanning && (
-          <div className="scan-sweep h-full w-1/3 rounded-full bg-gradient-to-r from-transparent via-accent to-transparent" />
-        )}
-      </div>
-
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-surface/70 px-4 py-2.5 sm:px-6">
         <div className="min-w-0">
           <p className="truncate font-mono text-sm text-ink">{displayText(source.fileName)}</p>
@@ -651,7 +645,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
       {diffs.length > 0 && (
         <div className="border-b border-pass/30 bg-pass/[0.06] px-4 py-3 sm:px-6">
           <div className="flex flex-wrap items-center gap-3">
-            <p className="score-pop text-sm font-semibold text-pass sm:text-base">
+            <p className="score-pop font-mono text-sm font-semibold tabular-nums text-pass sm:text-base">
               合规评分{' '}
               <span className="tabular">
                 {scoreBefore ?? result?.score ?? 0} → {result?.score ?? 0} 分
@@ -681,31 +675,31 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
               strokeWidth={1.75}
               aria-hidden
             />
-            本次修改明细对照（共 {diffs.length} 处）
+            本次修改明细对照（共 {diffs.length} 处） · XML 差异
           </button>
 
           {diffOpen && (
-            <ul id="edit-diff-body" className="mt-2 space-y-1.5">
+            <ul id="edit-diff-body" aria-label="XML 原地写回差异" className="technical-card mt-2 space-y-2 p-3">
               {diffs.map((item, index) => (
                 <li
                   key={`${item.coordinate}-${index}`}
-                  className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-line bg-surface px-2.5 py-1.5 text-xs"
+                  className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 rounded-md border border-white/10 px-2.5 py-2 text-xs"
                 >
-                  <span className="rounded-full border border-line bg-canvas px-2 py-0.5 text-2xs text-muted">
+                  <span className="rounded-md border border-white/10 px-2 py-0.5 text-2xs text-slate-300">
                     {item.source}
                   </span>
-                  <span className="font-medium text-ink">{item.field}</span>
+                  <span className="font-medium text-technical-ink">{item.field}</span>
                   {item.coordinate && (
-                    <span className="text-2xs text-muted">
-                      {humanizeCoordinate(item.coordinate, item.field)}
+                    <span className="break-all font-mono text-2xs text-slate-300" title={humanizeCoordinate(item.coordinate, item.field)}>
+                      {item.coordinate}
                     </span>
                   )}
-                  <span className="font-mono text-ink">{displayText(item.before) || '（空）'}</span>
-                  <span className="text-muted" aria-hidden>
+                  <span className="break-all font-mono text-slate-300"><span className="sr-only">原文：</span>{displayText(item.before) || '（空）'}</span>
+                  <span className="text-slate-300" aria-hidden>
                     →
                   </span>
-                  <span className="break-all font-mono font-medium text-pass">
-                    {displayText(item.after) || '（空）'}
+                  <span className="break-all font-mono font-medium text-technical-signal">
+                    <span className="sr-only">写回：</span>{displayText(item.after) || '（空）'}
                   </span>
                 </li>
               ))}
@@ -755,10 +749,11 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
       <div className="grid lg:h-[calc(100dvh-3.5rem)] lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_400px] xl:grid-cols-[minmax(0,1fr)_440px]">
         <section
           aria-label="文档表格预览"
-          className={`min-w-0 lg:min-h-0 ${
+          className={`relative min-w-0 lg:min-h-0 ${
             mobileTab === 'preview' ? 'block' : 'hidden'
           } lg:block`}
         >
+          <div key={scanNonce} className="inspection-scan" aria-hidden="true" />
           {parsed && displayResult ? (
             <TablePreview
               parsed={parsed}
@@ -801,6 +796,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
               editing={editing}
               onPreviewChange={setPreviewDiagnostics}
               fadeNonce={fadeNonce}
+              displayText={displayText}
             />
           ) : (
             <div className="flex h-full items-center justify-center text-sm text-muted">

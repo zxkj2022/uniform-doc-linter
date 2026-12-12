@@ -56,7 +56,7 @@ function SampleCard({ sample, busy }: { sample: DemoSampleEntry; busy: boolean }
         type="button"
         onClick={sample.load}
         disabled={busy}
-        className="flex w-full items-start gap-3 rounded-lg border border-line bg-surface px-3.5 py-3 text-left transition-colors duration-150 hover:border-accent/40 hover:bg-accent/[0.03] disabled:cursor-not-allowed disabled:opacity-60"
+        className="flex w-full items-start gap-3 rounded-lg border border-line bg-surface px-3.5 py-3 text-left transition-transform duration-150 hover:border-muted/40 hover:bg-canvas active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60 disabled:active:scale-100"
       >
         <FileText
           className={`mt-0.5 h-4 w-4 shrink-0 ${compliant ? 'text-pass' : 'text-warning'}`}
@@ -67,7 +67,7 @@ function SampleCard({ sample, busy }: { sample: DemoSampleEntry; busy: boolean }
           <span className="flex flex-wrap items-center gap-2">
             <span className="text-sm font-medium text-ink">{sample.title}</span>
             <span
-              className={`rounded-full border px-2 py-0.5 text-2xs ${
+              className={`tabular-nums rounded-md border px-2 py-0.5 text-2xs ${
                 compliant
                   ? 'border-pass/30 bg-pass/5 text-pass'
                   : 'border-warning/30 bg-warning/5 text-warning'
@@ -219,7 +219,7 @@ export function UploadPanel({
               key={step.n}
               className="card-surface flex items-start gap-3 px-4 py-3"
             >
-              <span className="tabular mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent font-mono text-xs font-semibold text-white">
+              <span className="tabular mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-line bg-canvas font-mono text-xs font-semibold text-muted">
                 {step.n}
               </span>
               <span className="min-w-0">
@@ -236,7 +236,7 @@ export function UploadPanel({
       <div className="mt-6 grid gap-6 lg:grid-cols-12">
         <section className="lg:col-span-7">
           <span
-            className={`mb-3 block h-1.5 w-10 rounded-full ${isBatch ? 'bg-accent' : 'bg-accent'}`}
+            className="mb-3 block h-1.5 w-10 rounded bg-signal-ink"
             aria-hidden
           />
           <h1 className="text-xl font-semibold tracking-tight text-ink sm:text-2xl">
@@ -260,21 +260,21 @@ export function UploadPanel({
               const files = Array.from(event.dataTransfer.files);
               if (files.length > 0) onFiles(files);
             }}
-            className={`mt-5 rounded-lg border border-dashed transition-transform transition-colors duration-150 ${
+            className={`engineering-grid mt-5 rounded-lg border border-dashed transition-transform duration-150 ${
               dragging
-                ? 'scale-[1.01] border-accent bg-accent/[0.05]'
-                : 'border-line bg-surface hover:border-accent/40'
+                ? 'scale-[1.01] border-signal-ink bg-signal-soft'
+                : 'border-muted/30 bg-surface hover:border-signal-ink/60'
             }`}
           >
             <button
               type="button"
               onClick={() => inputRef.current?.click()}
-              className="flex w-full flex-col items-center gap-2 px-6 py-10 text-center"
+              className="flex w-full flex-col items-center gap-2 rounded-md px-6 py-10 text-center"
             >
               {isBatch ? (
-                <FolderArchive className="h-6 w-6 text-accent" strokeWidth={1.5} aria-hidden />
+                <FolderArchive className="h-6 w-6 text-signal-ink" strokeWidth={1.5} aria-hidden />
               ) : (
-                <Upload className="h-6 w-6 text-accent" strokeWidth={1.5} aria-hidden />
+                <Upload className="h-6 w-6 text-signal-ink" strokeWidth={1.5} aria-hidden />
               )}
               <span className="text-sm font-semibold text-ink">
                 {isBatch
@@ -339,9 +339,9 @@ export function UploadPanel({
             <button
               type="button"
               onClick={onOpenTemplateHub}
-              className="mt-5 flex w-full items-center gap-3 rounded-lg border border-accent/30 bg-accent/[0.05] px-4 py-3.5 text-left transition-colors duration-150 hover:border-accent hover:bg-accent/[0.08]"
+              className="mt-5 flex w-full items-center gap-3 rounded-lg border border-line bg-surface px-4 py-3.5 text-left transition-transform duration-150 hover:border-signal-ink/40 hover:bg-signal-soft active:scale-[0.98]"
             >
-              <FileText className="h-5 w-5 shrink-0 text-accent" strokeWidth={1.75} aria-hidden />
+              <FileText className="h-5 w-5 shrink-0 text-signal-ink" strokeWidth={1.75} aria-hidden />
               <span className="min-w-0">
                 <span className="block text-sm font-semibold text-ink">
                   标准空表与避坑指南
@@ -350,7 +350,7 @@ export function UploadPanel({
                   {SCENARIO_MATRIX.length} 大场景标准 .docx 空表一键下载 · 5 个高频退回坑 · 2 套非套话写作骨架
                 </span>
               </span>
-              <span className="ml-auto shrink-0 rounded-full bg-accent px-3 py-1 text-2xs font-semibold text-white">
+              <span className="ml-auto shrink-0 rounded-md border border-line bg-canvas px-3 py-1 text-2xs font-semibold text-muted">
                 打开
               </span>
             </button>
@@ -364,7 +364,7 @@ export function UploadPanel({
                 onClick={() => setScenarioListOpen((open) => !open)}
                 aria-expanded={scenarioListOpen}
                 aria-controls="scenario-pick-list"
-                className="mt-2 flex w-full items-center gap-2 rounded-lg border border-line bg-surface px-3.5 py-2.5 text-left transition-colors duration-150 hover:border-accent/40"
+                className="mt-2 flex w-full items-center gap-2 rounded-md border border-line bg-surface px-3.5 py-2.5 text-left transition-transform duration-150 hover:border-muted/40 active:scale-[0.98]"
               >
                 <span className="min-w-0 flex-1">
                   <span className="text-xs font-semibold text-ink">当前标准：</span>
@@ -381,27 +381,27 @@ export function UploadPanel({
               {scenarioListOpen && (
                 <ul
                   id="scenario-pick-list"
-                  className="mt-2 divide-y divide-line rounded-lg border border-line"
+                  className="mt-2 divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface p-1"
                 >
                   <li>
                     <button
                       type="button"
                       onClick={() => onSceneModeChange(SCENE_MODE_AUTO)}
                       aria-pressed={sceneMode === SCENE_MODE_AUTO}
-                      className={`flex w-full items-start gap-3 px-3.5 py-3 text-left transition-colors duration-150 ${
+                      className={`flex w-full items-start gap-3 rounded-md px-3.5 py-3 text-left transition-transform duration-150 active:scale-[0.98] ${
                         sceneMode === SCENE_MODE_AUTO
-                          ? 'bg-accent/[0.05]'
+                          ? 'bg-signal-soft'
                           : 'hover:bg-canvas'
                       }`}
                     >
                       <span
                         className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${
-                          sceneMode === SCENE_MODE_AUTO ? 'bg-accent' : 'bg-line'
+                          sceneMode === SCENE_MODE_AUTO ? 'bg-signal-ink' : 'bg-muted/30'
                         }`}
                         aria-hidden
                       />
                       <span className="min-w-0">
-                        <span className="block text-xs font-semibold text-ink">
+                        <span className="inline-flex rounded-md border border-signal/20 bg-signal-soft px-2 py-0.5 text-xs font-semibold text-signal-ink">
                           自动识别（推荐）
                         </span>
                         <span className="mt-0.5 block text-2xs leading-relaxed text-muted">
@@ -419,13 +419,13 @@ export function UploadPanel({
                           type="button"
                           onClick={() => onPickPreset(entry.presetId)}
                           aria-pressed={active}
-                          className={`flex w-full items-start gap-3 px-3.5 py-3 text-left transition-colors duration-150 ${
-                            active ? 'bg-accent/[0.05]' : 'hover:bg-canvas'
+                          className={`flex w-full items-start gap-3 rounded-md px-3.5 py-3 text-left transition-transform duration-150 active:scale-[0.98] ${
+                            active ? 'bg-signal-soft' : 'hover:bg-canvas'
                           }`}
                         >
                           <span
                             className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${
-                              active ? 'bg-accent' : 'bg-line'
+                              active ? 'bg-signal-ink' : 'bg-muted/30'
                             }`}
                             aria-hidden
                           />
@@ -470,7 +470,7 @@ export function UploadPanel({
                 onClick={() => setSamplesExpanded((open) => !open)}
                 aria-expanded={samplesExpanded}
                 aria-controls="more-samples-list"
-                className="mt-3 flex w-full items-center gap-2 rounded-lg border border-line bg-surface px-3.5 py-2.5 text-left transition-colors duration-150 hover:border-accent/40"
+                className="mt-3 flex w-full items-center gap-2 rounded-md border border-line bg-surface px-3.5 py-2.5 text-left transition-transform duration-150 hover:border-muted/40 active:scale-[0.98]"
               >
                 <span className="text-xs font-medium text-ink">
                   {samplesExpanded ? '收起其余样表' : `展开全部 ${allSamples.length} 份样表`}
