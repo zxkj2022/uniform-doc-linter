@@ -40,6 +40,7 @@ import type {
   RulePack,
   SourceFile,
 } from '../types';
+import { useAnimatedNumber } from './CircularProgress';
 import { DiagnosticsPanel } from './DiagnosticsPanel';
 import { FormatGuardCard } from './FormatGuardCard';
 import { PrivacyMaskToggle } from './PrivacyMaskToggle';
@@ -69,6 +70,11 @@ interface SingleWorkspaceProps {
 }
 
 type MobileTab = 'preview' | 'diagnostics';
+
+function ScoreChange({ before, score }: { before: number; score: number }) {
+  const current = useAnimatedNumber(score);
+  return <span className="font-mono tabular-nums">{before} → {Math.round(current)} 分</span>;
+}
 
 function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   const copy = new Uint8Array(bytes.byteLength);
@@ -506,7 +512,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
             disabled={!canUndo || busy || fixing || editing}
             aria-label="撤销上一步（Ctrl+Z）"
             title="撤销上一步（Ctrl+Z）"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-line bg-surface text-ink transition-colors duration-150 hover:border-accent/40 disabled:cursor-not-allowed disabled:text-muted/50"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-line bg-surface text-ink hover:border-accent/40 disabled:cursor-not-allowed disabled:text-muted/50"
           >
             <Undo2 className="h-4 w-4" strokeWidth={1.75} aria-hidden />
           </button>
@@ -516,7 +522,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
             disabled={!canRedo || busy || fixing || editing}
             aria-label="重做上一步（Ctrl+Y）"
             title="重做上一步（Ctrl+Y）"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-line bg-surface text-ink transition-colors duration-150 hover:border-accent/40 disabled:cursor-not-allowed disabled:text-muted/50"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-line bg-surface text-ink hover:border-accent/40 disabled:cursor-not-allowed disabled:text-muted/50"
           >
             <Redo2 className="h-4 w-4" strokeWidth={1.75} aria-hidden />
           </button>
@@ -525,7 +531,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
             onClick={handleDiscardDraft}
             aria-label="清空本地暂存"
             title="清空本地暂存（IndexedDB，只在本机）"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-line bg-surface text-muted transition-colors duration-150 hover:border-accent/40 hover:text-ink"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-line bg-surface text-muted hover:border-accent/40 hover:text-ink"
           >
             <Trash2 className="h-4 w-4" strokeWidth={1.75} aria-hidden />
           </button>
@@ -598,7 +604,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
               type="button"
               onClick={review.onPrev}
               disabled={review.position <= 0}
-              className="inline-flex items-center gap-1 rounded-full border border-line bg-surface px-2.5 py-1 text-2xs font-medium text-ink transition-colors duration-150 hover:border-accent/40 disabled:cursor-not-allowed disabled:text-muted/60"
+              className="inline-flex items-center gap-1 rounded-full border border-line bg-surface px-2.5 py-1 text-2xs font-medium text-ink hover:border-accent/40 disabled:cursor-not-allowed disabled:text-muted/60"
             >
               <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
               上一份（←）
@@ -607,7 +613,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
               type="button"
               onClick={review.onNext}
               disabled={review.position >= review.total - 1}
-              className="inline-flex items-center gap-1 rounded-full border border-line bg-surface px-2.5 py-1 text-2xs font-medium text-ink transition-colors duration-150 hover:border-accent/40 disabled:cursor-not-allowed disabled:text-muted/60"
+              className="inline-flex items-center gap-1 rounded-full border border-line bg-surface px-2.5 py-1 text-2xs font-medium text-ink hover:border-accent/40 disabled:cursor-not-allowed disabled:text-muted/60"
             >
               下一份（→）
               <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
@@ -651,11 +657,9 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
       {diffs.length > 0 && (
         <div className="border-b border-pass/30 bg-pass/[0.06] px-4 py-3 sm:px-6">
           <div className="flex flex-wrap items-center gap-3">
-            <p className="score-pop text-sm font-semibold text-pass sm:text-base">
+            <p className="text-sm font-semibold text-pass sm:text-base">
               合规评分{' '}
-              <span className="tabular">
-                {scoreBefore ?? result?.score ?? 0} → {result?.score ?? 0} 分
-              </span>
+              <ScoreChange before={scoreBefore ?? result?.score ?? 0} score={result?.score ?? 0} />
               <span className="text-ink"> · 已无损修改 {diffs.length} 处</span>
             </p>
             {result?.passed && (
@@ -672,7 +676,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
             onClick={() => setDiffOpen((open) => !open)}
             aria-expanded={diffOpen}
             aria-controls="edit-diff-body"
-            className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-2xs font-medium text-ink transition-colors duration-150 hover:border-accent/40"
+            className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-2xs font-medium text-ink hover:border-accent/40"
           >
             <ChevronDown
               className={`h-3.5 w-3.5 text-muted transition-transform duration-150 ${
@@ -689,22 +693,20 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
               {diffs.map((item, index) => (
                 <li
                   key={`${item.coordinate}-${index}`}
-                  className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-line bg-surface px-2.5 py-1.5 text-xs"
+                  className="graphite flex flex-wrap items-center gap-x-2 gap-y-1 break-all rounded-md border px-3 py-2 font-mono text-xs tabular-nums"
                 >
-                  <span className="rounded-full border border-line bg-canvas px-2 py-0.5 text-2xs text-muted">
+                  <span className="rounded-full border border-current/30 px-2 py-0.5 text-2xs">
                     {item.source}
                   </span>
-                  <span className="font-medium text-ink">{item.field}</span>
+                  <span className="font-medium">{item.field}</span>
                   {item.coordinate && (
-                    <span className="text-2xs text-muted">
+                    <span className="text-2xs text-highlight">
                       {humanizeCoordinate(item.coordinate, item.field)}
                     </span>
                   )}
-                  <span className="font-mono text-ink">{displayText(item.before) || '（空）'}</span>
-                  <span className="text-muted" aria-hidden>
-                    →
-                  </span>
-                  <span className="break-all font-mono font-medium text-pass">
+                  <span className="line-through">{displayText(item.before) || '（空）'}</span>
+                  <span aria-hidden>→</span>
+                  <span className="font-medium text-highlight">
                     {displayText(item.after) || '（空）'}
                   </span>
                 </li>

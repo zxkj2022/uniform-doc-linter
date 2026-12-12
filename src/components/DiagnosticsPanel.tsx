@@ -295,7 +295,7 @@ function DiagnosticActions({
                   },
                 ])
               }
-              className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink transition-colors duration-150 hover:border-accent/40 hover:bg-accent/[0.04] disabled:cursor-not-allowed disabled:text-muted"
+              className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink hover:border-accent/40 hover:bg-accent/[0.04] disabled:cursor-not-allowed disabled:text-muted"
             >
               <SquareCheckBig className="h-3.5 w-3.5 text-accent" strokeWidth={1.75} aria-hidden />
               {option || `选项 ${index + 1}`}
@@ -517,10 +517,10 @@ function DiagnosticActions({
         <div className="mt-2">
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-line">
             <div
-              className={`h-full rounded-full transition-all duration-150 ${
+              className={`h-full origin-left rounded-full motion-safe:transition-transform motion-safe:duration-150 ${
                 length >= minLength ? 'bg-pass' : 'bg-warning'
               }`}
-              style={{ width: `${Math.min(100, Math.round((length / minLength) * 100))}%` }}
+              style={{ transform: `scaleX(${Math.min(1, length / minLength)})` }}
             />
           </div>
           <p className="tabular mt-1 font-mono text-2xs text-muted">
@@ -643,7 +643,8 @@ export function DiagnosticsPanel({
               size={56}
               strokeWidth={3}
               tone={result.passed ? 'pass' : 'accent'}
-              label={String(Math.round(result.score))}
+              className="font-mono tabular-nums"
+              label={String(result.score)}
               caption={`/ ${pack.scoring.base}`}
               ariaLabel={`合规总分 ${Math.round(result.score)} / ${pack.scoring.base}`}
             />
@@ -757,7 +758,7 @@ export function DiagnosticsPanel({
                 <button
                   type="button"
                   onClick={() => onSelect(diagnostic)}
-                  className={`flex w-full items-center gap-2 px-4 py-2 text-left transition-colors duration-150 hover:bg-canvas ${
+                  className={`flex w-full items-center gap-2 px-4 py-2 text-left hover:bg-canvas ${
                     active ? 'bg-canvas' : ''
                   }`}
                 >
@@ -765,7 +766,7 @@ export function DiagnosticsPanel({
                   <span className="truncate text-xs font-medium text-ink">
                     {formatPassSummary(diagnostic, pack)}
                   </span>
-                  <span className="ml-auto shrink-0 text-2xs text-muted">{human.location}</span>
+                  <span className="ml-auto shrink-0 font-mono text-2xs tabular-nums text-muted">{human.location}</span>
                 </button>
               </li>
             );
@@ -786,7 +787,7 @@ export function DiagnosticsPanel({
               onMouseLeave={() => onPreviewChange?.(null)}
             >
               <div
-                className={`w-full border-l-2 px-4 py-3 transition-colors duration-150 ${
+                className={`w-full border-l-2 px-4 py-3 ${
                   active
                     ? 'border-accent bg-accent/[0.04]'
                     : isError
@@ -810,7 +811,7 @@ export function DiagnosticsPanel({
                     </span>
                     <span className="min-w-0">
                       <span className="block text-sm font-semibold text-ink">{human.headline}</span>
-                      <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-canvas px-2 py-0.5 text-2xs font-medium text-ink">
+                      <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-canvas px-2 py-0.5 font-mono text-2xs font-medium tabular-nums text-ink">
                         <MapPin className="h-3 w-3 text-accent" strokeWidth={1.75} aria-hidden />
                         {human.location}
                       </span>
@@ -819,16 +820,13 @@ export function DiagnosticsPanel({
 
                   <p className="mt-2 text-xs leading-relaxed text-muted">{human.explanation}</p>
 
-                  {/* 行内 Diff：改前（删除线）→ 改后（藏青 / 墨绿强调） */}
                   {diff && (
-                    <p className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1 rounded border border-line bg-canvas px-2.5 py-2 text-xs">
+                    <p className="graphite mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1 rounded-md border px-2.5 py-2 font-mono text-xs tabular-nums">
                       {diff.before && (
-                        <span className="break-all text-muted line-through decoration-error/70">
-                          {diff.before}
-                        </span>
+                        <span className="break-all line-through">{diff.before}</span>
                       )}
-                      <ArrowRight className="h-3 w-3 shrink-0 text-subtle" strokeWidth={1.75} aria-hidden />
-                      <span className="break-all font-medium text-accent">{diff.after}</span>
+                      <ArrowRight className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden />
+                      <span className="break-all font-medium text-highlight">{diff.after}</span>
                     </p>
                   )}
 
@@ -869,7 +867,7 @@ export function DiagnosticsPanel({
                     type="button"
                     onClick={() => toggleTech(diagnostic.id)}
                     aria-expanded={expanded}
-                    className="ml-auto inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-2xs text-muted transition-colors duration-150 hover:bg-canvas hover:text-ink"
+                    className="ml-auto inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-2xs text-muted hover:bg-canvas hover:text-ink"
                   >
                     <Code2 className="h-3 w-3" strokeWidth={1.75} aria-hidden />
                     技术详情
@@ -884,21 +882,21 @@ export function DiagnosticsPanel({
                 </div>
 
                 {expanded && (
-                  <dl className="mt-2 grid grid-cols-[64px_1fr] gap-x-2 gap-y-1 rounded-md border border-line bg-canvas px-2.5 py-2 text-2xs">
-                    <dt className="text-muted">错误码</dt>
-                    <dd className="break-all font-mono text-ink">{diagnostic.code}</dd>
-                    <dt className="text-muted">原始坐标</dt>
-                    <dd className="break-all font-mono text-ink">
+                  <dl className="graphite mt-2 grid grid-cols-[64px_minmax(0,1fr)] gap-x-2 gap-y-1.5 rounded-md border p-3 font-mono text-2xs leading-relaxed tabular-nums">
+                    <dt>错误码</dt>
+                    <dd className="break-all text-highlight">{diagnostic.code}</dd>
+                    <dt>原始坐标</dt>
+                    <dd className="break-all text-highlight">
                       {diagnostic.coordinate || '（文件级）'}
                     </dd>
-                    <dt className="text-muted">原文值</dt>
-                    <dd className="break-all font-mono text-ink">
+                    <dt>原文值</dt>
+                    <dd className="break-all">
                       {diagnostic.originalValue ? `“${diagnostic.originalValue}”` : '（空）'}
                     </dd>
-                    <dt className="text-muted">规范要求</dt>
-                    <dd className="break-words text-ink">{diagnostic.expected}</dd>
-                    <dt className="text-muted">引擎原文</dt>
-                    <dd className="break-words text-muted">{diagnostic.message}</dd>
+                    <dt>规范要求</dt>
+                    <dd className="break-words">{diagnostic.expected}</dd>
+                    <dt>引擎原文</dt>
+                    <dd className="break-words">{diagnostic.message}</dd>
                   </dl>
                 )}
               </div>
@@ -914,7 +912,7 @@ export function DiagnosticsPanel({
               onClick={() => setPassOpen((open) => !open)}
               aria-expanded={passExpanded}
               aria-controls="passed-summary-body"
-              className="flex w-full items-center gap-2 px-4 py-3 text-left transition-colors duration-150 hover:bg-canvas"
+              className="flex w-full items-center gap-2 px-4 py-3 text-left hover:bg-canvas"
             >
               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-pass" aria-hidden />
               <span className="text-xs font-medium text-ink">
@@ -936,7 +934,7 @@ export function DiagnosticsPanel({
                     <button
                       type="button"
                       onClick={() => onSelect(diagnostic)}
-                      className={`flex w-full items-center gap-2 px-4 py-2 text-left transition-colors duration-150 hover:bg-canvas ${
+                      className={`flex w-full items-center gap-2 px-4 py-2 text-left hover:bg-canvas ${
                         diagnostic.id === activeId ? 'bg-canvas' : ''
                       }`}
                     >
@@ -948,7 +946,7 @@ export function DiagnosticsPanel({
                       <span className="truncate text-xs text-ink">
                         {formatPassSummary(diagnostic, pack)}
                       </span>
-                      <span className="ml-auto shrink-0 text-2xs text-muted">
+                      <span className="ml-auto shrink-0 font-mono text-2xs tabular-nums text-muted">
                         {humanizeDiagnostic(diagnostic, pack).location}
                       </span>
                     </button>

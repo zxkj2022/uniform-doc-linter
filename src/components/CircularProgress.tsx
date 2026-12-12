@@ -35,7 +35,7 @@ function usePrefersReducedMotion(): boolean {
   return reduced;
 }
 
-function useAnimatedNumber(target: number): number {
+export function useAnimatedNumber(target: number): number {
   const reduced = usePrefersReducedMotion();
   const [display, setDisplay] = useState(target);
   const fromRef = useRef(target);
@@ -84,11 +84,10 @@ export function CircularProgress({
   const circumference = 2 * Math.PI * radius;
   const dashOffset = circumference * (1 - ratio);
 
-  const animated = useAnimatedNumber(clamped, reduced);
-  const center = useMemo(() => {
-    if (label !== undefined) return label;
-    return `${Math.round((animated / safeMax) * 100)}%`;
-  }, [label, animated, safeMax]);
+  const animated = useAnimatedNumber(clamped);
+  const center = label === String(Math.round(clamped))
+    ? Math.round(animated)
+    : label ?? `${Math.round((animated / safeMax) * 100)}%`;
 
   return (
     <div
@@ -109,7 +108,7 @@ export function CircularProgress({
           cy={size / 2}
           r={radius}
           fill="none"
-          stroke={TRACK_STROKE}
+          stroke="var(--border)"
           strokeWidth={strokeWidth}
         />
         <circle
@@ -117,14 +116,11 @@ export function CircularProgress({
           cy={size / 2}
           r={radius}
           fill="none"
-          stroke={TONE_STROKE[tone]}
+          stroke={`var(--${tone})`}
           strokeWidth={strokeWidth}
           strokeLinecap="round"
           strokeDasharray={circumference}
           strokeDashoffset={dashOffset}
-          style={{
-            transition: reduced ? 'none' : 'stroke-dashoffset 350ms ease-out',
-          }}
         />
       </svg>
       <span className="absolute inset-0 flex flex-col items-center justify-center leading-none">
