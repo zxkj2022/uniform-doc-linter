@@ -65,7 +65,6 @@ const SLIDER_STEP = 2;
 /**
  * 对标 `react-compare-slider` / `img-comparison-slider` 的交互标准：
  * 鼠标拖拽、触控滑动、键盘 ←/→ 无障碍调节（`aria-valuenow` 完整），
- * 并在 `prefers-reduced-motion` 下关闭自动演示。
  */
 function HeroCompareSlider() {
   const [position, setPosition] = useState(34);
@@ -144,7 +143,7 @@ function HeroCompareSlider() {
         onKeyDown={onKeyDown}
         onPointerDown={(event) => {
           event.preventDefault();
-                setDragging(true);
+          setDragging(true);
           updateFromClientX(event.clientX);
         }}
         className="select-none p-3 focus-visible:outline-offset-[-4px] sm:p-4"

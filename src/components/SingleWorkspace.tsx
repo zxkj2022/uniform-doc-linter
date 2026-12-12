@@ -104,12 +104,15 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
   const { parsed, result, busy, error, formatIssue } = useInspection(source, pack, blindTerms);
   const detectedRef = useRef<ParsedDocx | null>(null);
   const scannedRef = useRef<ParsedDocx | null>(null);
+  const scannedBytesRef = useRef<Uint8Array | null>(null);
   const internalBytesRef = useRef<Uint8Array | null>(null);
   const [scanVersion, setScanVersion] = useState(0);
 
   useEffect(() => {
     if (!parsed || scannedRef.current === parsed) return;
     scannedRef.current = parsed;
+    if (scannedBytesRef.current === source.bytes) return;
+    scannedBytesRef.current = source.bytes;
     if (internalBytesRef.current !== source.bytes) setScanVersion((value) => value + 1);
     internalBytesRef.current = null;
   }, [parsed, source.bytes]);
@@ -489,13 +492,6 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
 
   return (
     <div className="flex flex-col">
-      {/* 载入 / 修复时的克制轻扫描光效 */}
-      <div className="h-0.5 w-full overflow-hidden bg-transparent" aria-hidden>
-        {scanning && (
-          <div className="scan-sweep h-full w-1/3 rounded-full bg-gradient-to-r from-transparent via-accent to-transparent" />
-        )}
-      </div>
-
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-surface/70 px-4 py-2.5 sm:px-6">
         <div className="min-w-0">
           <p className="truncate font-mono text-sm text-ink">{displayText(source.fileName)}</p>

@@ -17,12 +17,12 @@ export function BrandLogo({ size = 28, variant = 'light' }: BrandLogoProps) {
           <stop offset="100%" stopColor="#06B6D4" />
         </linearGradient>
       </defs>
-      <path d="M19 18H46V44A8 8 0 0 1 38 52H12V25A7 7 0 0 1 19 18Z" fill={gridColor} />
-      <path d="M12 56H46V90H30A18 18 0 0 1 12 72Z" fill={gridColor} />
-      <path d="M58 56H84V72A18 18 0 0 1 66 90H50V64A8 8 0 0 1 58 56Z" fill={gridColor} />
-      <rect x="52" y="22" width="28" height="28" rx="5" fill={gridColor} />
-      <path d="M59 36.5L64 41.5L73.5 31" stroke={`url(#${gradId})`} strokeWidth="4.2" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M61 13H83A5 5 0 0 1 88 18V41" stroke={`url(#${gradId})`} strokeWidth="6.5" strokeLinecap="butt" />
+      <path d="M15 19H45V49A6 6 0 0 1 39 55H9V25A6 6 0 0 1 15 19Z" fill={gridColor} />
+      <path d="M9 59.5H38.5A6.5 6.5 0 0 1 45 66V95.5H28A19 19 0 0 1 9 76.5Z" fill={gridColor} />
+      <path d="M56 59.5H85.5V76.5A19 19 0 0 1 66.5 95.5H49.5V66A6.5 6.5 0 0 1 56 59.5Z" fill={gridColor} />
+      <rect x="51.5" y="21.3" width="31.7" height="31.7" rx="4" fill={gridColor} />
+      <path d="M60 38L64.5 42.5L74.5 32" stroke={`url(#${gradId})`} strokeWidth="4.2" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M63 12.5H90A2 2 0 0 1 92 14.5V41.5" stroke={`url(#${gradId})`} strokeWidth="6.5" strokeLinecap="butt" />
     </svg>
   );
 }

@@ -235,7 +235,14 @@ export function TablePreview({
               }
             : undefined
         }
-        title={editable ? '双击可直接原地改字' : undefined}
+        tabIndex={editable || issue ? 0 : undefined}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget || event.key !== 'Enter') return;
+          event.preventDefault();
+          if (editable) setEditing({ key, draft: cell.text });
+          else if (issue) onSelect(issue.items[0].diagnostic);
+        }}
+        title={editable ? '双击或按 Enter 可直接原地改字' : undefined}
         className={[
           'relative border border-slate-300 px-2 py-1.5 align-middle text-[13px] leading-[1.45] whitespace-pre-wrap break-words',
           issue ? 'pr-5' : '',
@@ -308,7 +315,7 @@ export function TablePreview({
         <span className="tabular font-mono">{parsed.pageBreaks.length} 处分页标记</span>
         <span className="ml-auto inline-flex items-center gap-2">
           {onCommitCellEdit && (
-            <span className="rounded-full border border-accent/30 bg-accent/[0.06] px-2 py-0.5 text-2xs font-medium text-accent">
+            <span className="rounded-md border border-signal/20 bg-signal/10 px-2 py-0.5 text-2xs font-medium text-signal-ink">
               双击单元格可原地改字
             </span>
           )}

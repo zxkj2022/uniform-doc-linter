@@ -517,10 +517,10 @@ function DiagnosticActions({
         <div className="mt-2">
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-line">
             <div
-              className={`h-full rounded-full transition-all duration-150 ${
+              className={`h-full w-full origin-left rounded-full transition-transform duration-150 ${
                 length >= minLength ? 'bg-pass' : 'bg-warning'
               }`}
-              style={{ width: `${Math.min(100, Math.round((length / minLength) * 100))}%` }}
+              style={{ transform: `scaleX(${Math.min(1, length / minLength)})` }}
             />
           </div>
           <p className="tabular mt-1 font-mono text-2xs text-muted">
@@ -620,7 +620,10 @@ export function DiagnosticsPanel({
   useEffect(() => {
     if (!activeId) return;
     const node = cardRefs.current.get(activeId);
-    node?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    node?.scrollIntoView({
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+      block: 'nearest',
+    });
   }, [activeId]);
 
   const previewDiagnostics = (diagnostic: Diagnostic): void => {
@@ -860,7 +863,7 @@ export function DiagnosticsPanel({
                   {diagnostic.autoFixable &&
                     diagnostic.fix?.type !== 'cellTextAt' &&
                     diagnostic.fix?.type !== 'docxOp' && (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-accent/30 bg-accent/[0.06] px-2 py-0.5 text-2xs font-medium text-accent">
+                      <span className="inline-flex items-center gap-1 rounded-md border border-signal/20 bg-signal/10 px-2 py-0.5 text-2xs font-medium text-signal-ink">
                         <Wrench className="h-3 w-3" strokeWidth={1.75} aria-hidden />
                         点「一键修复」可自动改好
                       </span>
@@ -884,21 +887,21 @@ export function DiagnosticsPanel({
                 </div>
 
                 {expanded && (
-                  <dl className="mt-2 grid grid-cols-[64px_1fr] gap-x-2 gap-y-1 rounded-md border border-line bg-canvas px-2.5 py-2 text-2xs">
-                    <dt className="text-muted">错误码</dt>
-                    <dd className="break-all font-mono text-ink">{diagnostic.code}</dd>
-                    <dt className="text-muted">原始坐标</dt>
-                    <dd className="break-all font-mono text-ink">
+                  <dl className="graphite mt-2 grid min-w-0 grid-cols-[64px_minmax(0,1fr)] gap-x-2 gap-y-1 px-3 py-3 text-2xs">
+                    <dt className="text-slate-300">错误码</dt>
+                    <dd className="break-all font-mono text-cyan-300">{diagnostic.code}</dd>
+                    <dt className="text-slate-300">原始坐标</dt>
+                    <dd className="break-all font-mono text-cyan-300">
                       {diagnostic.coordinate || '（文件级）'}
                     </dd>
-                    <dt className="text-muted">原文值</dt>
-                    <dd className="break-all font-mono text-ink">
+                    <dt className="text-slate-300">原文值</dt>
+                    <dd className="break-all font-mono text-slate-100">
                       {diagnostic.originalValue ? `“${diagnostic.originalValue}”` : '（空）'}
                     </dd>
-                    <dt className="text-muted">规范要求</dt>
-                    <dd className="break-words text-ink">{diagnostic.expected}</dd>
-                    <dt className="text-muted">引擎原文</dt>
-                    <dd className="break-words text-muted">{diagnostic.message}</dd>
+                    <dt className="text-slate-300">规范要求</dt>
+                    <dd className="break-words text-slate-100">{diagnostic.expected}</dd>
+                    <dt className="text-slate-300">引擎原文</dt>
+                    <dd className="break-words text-slate-300">{diagnostic.message}</dd>
                   </dl>
                 )}
               </div>
