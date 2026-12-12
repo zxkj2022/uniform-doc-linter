@@ -103,6 +103,16 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
   const [blindTerms, setBlindTerms] = useState<string[]>([]);
   const { parsed, result, busy, error, formatIssue } = useInspection(source, pack, blindTerms);
   const detectedRef = useRef<ParsedDocx | null>(null);
+  const scannedRef = useRef<ParsedDocx | null>(null);
+  const internalBytesRef = useRef<Uint8Array | null>(null);
+  const [scanVersion, setScanVersion] = useState(0);
+
+  useEffect(() => {
+    if (!parsed || scannedRef.current === parsed) return;
+    scannedRef.current = parsed;
+    if (internalBytesRef.current !== source.bytes) setScanVersion((value) => value + 1);
+    internalBytesRef.current = null;
+  }, [parsed, source.bytes]);
 
   /** 文档解析完成后做一次确定性场景识别，由外层决定是否套用 / 回退。 */
   useEffect(() => {
@@ -160,7 +170,6 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
   const fixableCount = result?.autoFixableCount ?? 0;
   /** Discovery → fix → export is closed: hand the primary CTA to the download. */
   const fixCompleted = applied.length > 0 && fixableCount === 0;
-  const scanning = busy || fixing || editing;
 
   /** 悬停预演：把命中的诊断换成「修复后文本」映射交给左侧表格。 */
   const previewMap = useMemo(() => {
@@ -177,6 +186,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
   /** 记录撤销帧 + 本地暂存 + 通知外部（连审流 / 列表同步）。 */
   const publish = useCallback(
     (next: SourceFile, label: string): void => {
+      internalBytesRef.current = next.bytes;
       history.current.record({ fileName: sourceRef.current.fileName, bytes: sourceRef.current.bytes });
       setHistoryVersion((value) => value + 1);
       onSourceChange(next);
@@ -653,7 +663,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
           <div className="flex flex-wrap items-center gap-3">
             <p className="score-pop text-sm font-semibold text-pass sm:text-base">
               合规评分{' '}
-              <span className="tabular">
+              <span className="font-mono tabular">
                 {scoreBefore ?? result?.score ?? 0} → {result?.score ?? 0} 分
               </span>
               <span className="text-ink"> · 已无损修改 {diffs.length} 处</span>
@@ -672,7 +682,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
             onClick={() => setDiffOpen((open) => !open)}
             aria-expanded={diffOpen}
             aria-controls="edit-diff-body"
-            className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-2xs font-medium text-ink transition-colors duration-150 hover:border-accent/40"
+            className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-line bg-surface px-3 py-1 text-2xs font-medium text-ink hover:border-accent/40"
           >
             <ChevronDown
               className={`h-3.5 w-3.5 text-muted transition-transform duration-150 ${
@@ -685,26 +695,26 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
           </button>
 
           {diffOpen && (
-            <ul id="edit-diff-body" className="mt-2 space-y-1.5">
+            <ul id="edit-diff-body" className="graphite mt-2 space-y-1.5 p-3">
               {diffs.map((item, index) => (
                 <li
                   key={`${item.coordinate}-${index}`}
-                  className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-line bg-surface px-2.5 py-1.5 text-xs"
+                  className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 break-all rounded-md border border-white/10 px-2.5 py-1.5 text-xs"
                 >
-                  <span className="rounded-full border border-line bg-canvas px-2 py-0.5 text-2xs text-muted">
+                  <span className="rounded-md border border-white/10 px-2 py-0.5 text-2xs text-slate-300">
                     {item.source}
                   </span>
-                  <span className="font-medium text-ink">{item.field}</span>
+                  <span className="font-medium text-slate-100">{item.field}</span>
                   {item.coordinate && (
-                    <span className="text-2xs text-muted">
+                    <span className="font-mono text-2xs text-slate-300">
                       {humanizeCoordinate(item.coordinate, item.field)}
                     </span>
                   )}
-                  <span className="font-mono text-ink">{displayText(item.before) || '（空）'}</span>
-                  <span className="text-muted" aria-hidden>
+                  <span className="font-mono text-slate-100">{displayText(item.before) || '（空）'}</span>
+                  <span className="text-slate-300" aria-hidden>
                     →
                   </span>
-                  <span className="break-all font-mono font-medium text-pass">
+                  <span className="break-all font-mono font-medium text-cyan-300">
                     {displayText(item.after) || '（空）'}
                   </span>
                 </li>
@@ -755,10 +765,13 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
       <div className="grid lg:h-[calc(100dvh-3.5rem)] lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_400px] xl:grid-cols-[minmax(0,1fr)_440px]">
         <section
           aria-label="文档表格预览"
-          className={`min-w-0 lg:min-h-0 ${
+          className={`relative min-w-0 overflow-hidden lg:min-h-0 ${
             mobileTab === 'preview' ? 'block' : 'hidden'
           } lg:block`}
         >
+          {parsed && displayResult && scanVersion > 0 && (
+            <div key={scanVersion} className="scan-sweep" aria-hidden />
+          )}
           {parsed && displayResult ? (
             <TablePreview
               parsed={parsed}

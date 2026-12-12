@@ -138,17 +138,21 @@ export function TablePreview({
     const element = cellRefs.current.get(key);
     setFlashCell(null);
     const frame = window.requestAnimationFrame(() => {
-      element?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+      element?.scrollIntoView({
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+        block: 'nearest',
+        inline: 'nearest',
+      });
       setFlashCell(key);
     });
     return () => window.cancelAnimationFrame(frame);
   }, [activeDiagnostic, flashNonce]);
 
-  /** 一键修复后的按序墨绿确认高光（约 300ms/格，60ms 错峰）。 */
+  /** 同时确认修复位置，让整张表在 180ms 内完成纠偏反馈。 */
   useEffect(() => {
     if (!confirm || confirm.keys.length === 0) return;
     const timers: number[] = [];
-    confirm.keys.forEach((key, index) => {
+    confirm.keys.forEach((key) => {
       timers.push(
         window.setTimeout(() => {
           setConfirmCells((prev) => {
@@ -156,7 +160,7 @@ export function TablePreview({
             next.add(key);
             return next;
           });
-        }, index * 60),
+        }, 0),
       );
       timers.push(
         window.setTimeout(
@@ -168,7 +172,7 @@ export function TablePreview({
               return next;
             });
           },
-          index * 60 + 320,
+          200,
         ),
       );
     });
@@ -266,7 +270,7 @@ export function TablePreview({
                 commit(editing.draft);
               }
             }}
-            className="thin-scroll w-full resize-y rounded border border-accent bg-surface p-1 text-[13px] leading-[1.45] text-ink focus:outline-none"
+            className="thin-scroll w-full resize-y rounded border border-accent bg-surface p-1 text-[13px] leading-[1.45] text-ink"
           />
         ) : (
           <>

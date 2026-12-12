@@ -17,7 +17,7 @@ const SEVERITY_DOT: Record<Severity, string> = {
 
 export function SeverityChip({ severity, count }: { severity: Severity; count?: number }) {
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2 py-0.5 text-2xs font-medium text-ink">
+    <span className="inline-flex items-center gap-1.5 rounded-md border border-line bg-surface px-2 py-0.5 text-2xs font-medium text-ink">
       <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${SEVERITY_DOT[severity]}`} aria-hidden />
       <span className="text-muted">{SEVERITY_LABEL[severity]}</span>
       {count !== undefined && <span className="tabular-nums font-mono text-ink">{count}</span>}
@@ -86,7 +86,7 @@ export function Button({
       onMouseLeave={() => onHoverChange?.(false)}
       onFocus={() => onHoverChange?.(true)}
       onBlur={() => onHoverChange?.(false)}
-      className={`inline-flex items-center justify-center gap-1.5 rounded-full border font-medium transition-transform transition-colors duration-150 active:scale-[0.98] disabled:cursor-not-allowed disabled:active:scale-100 ${
+      className={`inline-flex items-center justify-center gap-1.5 rounded-md border font-medium transition-transform duration-150 active:scale-[0.98] disabled:cursor-not-allowed disabled:active:scale-100 ${
         size === 'sm' ? 'px-3 py-1 text-xs' : 'px-4 py-2 text-sm'
       } ${VARIANT[variant]} ${className}`}
     >
@@ -125,7 +125,7 @@ export function Segmented<T extends string>({
     <div
       role="tablist"
       aria-label={ariaLabel}
-      className="inline-flex w-full rounded-full border border-line bg-canvas p-0.5 sm:w-auto"
+      className="inline-flex w-full rounded-lg border border-line bg-canvas p-0.5 sm:w-auto"
     >
       {options.map((option) => {
         const active = option.value === value;
@@ -136,7 +136,7 @@ export function Segmented<T extends string>({
             type="button"
             aria-selected={active}
             onClick={() => onChange(option.value)}
-            className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full transition-colors duration-150 sm:flex-initial ${
+            className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md transition-transform duration-150 sm:flex-initial ${
               size === 'sm' ? 'px-2.5 py-1 text-xs' : 'px-3 py-1.5 text-sm'
             } ${active ? 'bg-surface text-ink ring-1 ring-line' : 'text-muted hover:text-ink'}`}
           >
@@ -177,7 +177,7 @@ export function Stat({
   return (
     <div className="flex flex-col gap-0.5 border-l border-line pl-3 first:border-l-0 first:pl-0">
       <span className="text-2xs uppercase tracking-wide text-subtle">{label}</span>
-      <span className={`text-lg font-semibold leading-tight tabular-nums ${toneClass}`}>
+      <span className={`font-mono text-lg font-semibold leading-tight tabular-nums ${toneClass}`}>
         {value}
       </span>
       {hint && <span className="text-2xs text-subtle">{hint}</span>}

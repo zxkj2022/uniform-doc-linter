@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ChevronDown, Grid3x3, SlidersHorizontal } from 'lucide-react';
+import { ChevronDown, SlidersHorizontal } from 'lucide-react';
+import { BrandLogo } from './BrandLogo';
 import { SCENARIO_PRESETS } from '../rules/presets';
 
 export type WorkbenchMode = 'single' | 'batch';
@@ -72,12 +73,9 @@ export function TopBar({ nav, onNavChange, onOpenRules, sceneLabel, sceneAuto }:
           className="flex shrink-0 items-center gap-2 rounded px-1 py-1 text-left transition-transform duration-150 active:scale-[0.98]"
           title="回到首页概览"
         >
-          <span className="inline-flex h-7 w-7 items-center justify-center rounded bg-accent text-white">
-            <Grid3x3 className="h-4 w-4" strokeWidth={1.75} aria-hidden />
-          </span>
-          <span className="text-sm font-semibold tracking-tight text-ink">
-            UniForm <span className="text-subtle">·</span> 格度
-          </span>
+          <BrandLogo size={28} />
+          <span className="whitespace-nowrap text-base font-extrabold tracking-tight text-ink">格度</span>
+          <span className="whitespace-nowrap font-mono text-xs text-muted">UniForm</span>
         </button>
 
         {/* 3 个核心工作台 Tab + 平滑滑动底部指示条 */}
@@ -124,12 +122,12 @@ export function TopBar({ nav, onNavChange, onOpenRules, sceneLabel, sceneAuto }:
           type="button"
           onClick={onOpenRules}
           title="切换表格场景或查看本表检查标准"
-          className="ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1.5 text-xs font-medium text-ink transition-transform transition-colors duration-150 hover:border-accent/40 hover:bg-accent/[0.04] active:scale-[0.98] sm:ml-0"
+          className="ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-md border border-line bg-surface px-2.5 py-1.5 text-xs font-medium text-ink transition-transform duration-150 hover:border-accent/40 hover:bg-accent/[0.04] active:scale-[0.98] sm:ml-0"
         >
           <SlidersHorizontal className="h-3.5 w-3.5 text-subtle" strokeWidth={1.75} aria-hidden />
           <span className="max-w-[132px] truncate sm:max-w-[168px]">{sceneLabel}</span>
           {sceneAuto && (
-            <span className="hidden rounded-full bg-canvas px-1.5 py-0.5 text-2xs text-subtle sm:inline">
+            <span className="hidden rounded-md bg-signal/10 px-1.5 py-0.5 text-2xs text-signal-ink sm:inline">
               自动
             </span>
           )}
