@@ -448,6 +448,8 @@ export interface SourceFile {
   origin: 'upload' | 'demo' | 'batch';
   /** Human label for demo samples. */
   label?: string;
+  /** 真实制式练习只使用本次载入的规则与虚构敏感词。 */
+  practice?: { pack: RulePack; blindTerms: string[] };
 }
 
 /* ------------------------------------------------------------------ */

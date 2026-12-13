@@ -46,7 +46,11 @@ export function useInspection(
     let cancelled = false;
     setState((prev) => ({ ...prev, busy: true, error: null, formatIssue: null }));
 
-    inspectBytesDeep(source.bytes, source.fileName, pack, { blindTerms })
+    const inspection = source.practice
+      ? import('../core/realDemos').then(({ inspectPractice }) =>
+          inspectPractice(source.bytes, source.fileName, pack, blindTerms))
+      : inspectBytesDeep(source.bytes, source.fileName, pack, { blindTerms });
+    inspection
       .then(({ parsed, result }) => {
         if (cancelled) return;
         setState({ parsed, result, busy: false, error: null, formatIssue: null });

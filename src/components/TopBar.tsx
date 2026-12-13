@@ -22,7 +22,7 @@ export interface TopBarProps {
   nav: NavKey;
   onNavChange: (nav: NavKey) => void;
   /** 打开右侧「场景 / 规则包」抽屉。 */
-  onOpenRules: () => void;
+  onOpenRules?: () => void;
   /** 顶栏场景按钮上显示的一行紧凑文案。 */
   sceneLabel: string;
   /** 是否处于「自动识别（推荐）」。 */
@@ -119,7 +119,12 @@ export function TopBar({ nav, onNavChange, onOpenRules, sceneLabel, sceneAuto }:
         </nav>
 
         {/* 合并后的单入口：场景 / 规则包 */}
-        <button
+        {!onOpenRules ? (
+          <span className="ml-auto truncate text-xs font-medium text-muted sm:ml-0" title={sceneLabel}>
+            <span className="sm:hidden">制式练习</span>
+            <span className="hidden sm:inline">{sceneLabel}</span>
+          </span>
+        ) : <button
           type="button"
           onClick={onOpenRules}
           title="切换表格场景或查看本表检查标准"
@@ -134,7 +139,7 @@ export function TopBar({ nav, onNavChange, onOpenRules, sceneLabel, sceneAuto }:
             </span>
           )}
           <ChevronDown className="h-3.5 w-3.5 text-subtle" strokeWidth={1.75} aria-hidden />
-        </button>
+        </button>}
       </div>
     </header>
   );

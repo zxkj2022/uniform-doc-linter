@@ -15,7 +15,7 @@ import {
 } from '../core/templateGenerator';
 import { BrandLogo } from './BrandLogo';
 import { CircularProgress } from './CircularProgress';
-import { LocalOnlyNote } from './ui';
+import { LibrarySummary, LocalOnlyNote } from './ui';
 
 /* ------------------------------------------------------------------ */
 /* 演示数据：3 处必须改 + 1 处建议改，3 秒立住产品记忆点                  */
@@ -404,7 +404,10 @@ export function LandingView({
             className="inline-flex items-center gap-1.5 rounded-[10px] text-xs font-medium text-muted underline-offset-4 hover:text-ink hover:underline"
           >
             <FileText className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
-            标准空表与避坑指南
+            <span className="text-left">
+              <span className="block font-semibold text-ink">标准空表与避坑指南</span>
+              <LibrarySummary />
+            </span>
           </button>
         </div>
 

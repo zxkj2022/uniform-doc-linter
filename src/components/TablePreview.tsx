@@ -18,6 +18,7 @@ interface TablePreviewProps {
   parsed: ParsedDocx;
   pack: RulePack;
   diagnostics: Diagnostic[];
+  structureOnly?: boolean;
   numbers: Map<string, number>;
   activeId: string | null;
   flashNonce: number;
@@ -41,6 +42,7 @@ export function TablePreview({
   parsed,
   pack,
   diagnostics,
+  structureOnly = false,
   numbers,
   activeId,
   flashNonce,
@@ -271,7 +273,7 @@ export function TablePreview({
                 className="mx-auto mb-1 max-h-[120px] w-auto rounded-sm border border-line object-contain"
               />
             )}
-            {shownText || <span className="text-muted/50">—</span>}
+            {shownText || (!structureOnly && <span className="text-muted/50">—</span>)}
           </>
         )}
         {issue && (
@@ -302,7 +304,7 @@ export function TablePreview({
               双击单元格可原地改字
             </span>
           )}
-          <span className="hidden items-center gap-3 sm:inline-flex">
+          {structureOnly ? '只读结构预览' : <span className="hidden items-center gap-3 sm:inline-flex">
             <span className="inline-flex items-center gap-1">
               <span className="h-2 w-2 rounded-sm bg-error" aria-hidden /> 错误
             </span>
@@ -310,7 +312,7 @@ export function TablePreview({
               <span className="h-2 w-2 rounded-sm bg-warning" aria-hidden /> 警告
             </span>
             <span className="font-mono">角标 = 诊断序号</span>
-          </span>
+          </span>}
         </span>
       </div>
 

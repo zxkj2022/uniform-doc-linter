@@ -3,7 +3,8 @@ import { ChevronDown, FileCheck2, FileText, FolderArchive, Loader2, ScanSearch, 
 import { batchDemoButtonLabel } from '../core/demoCatalog';
 import { SCENARIO_MATRIX } from '../rules/presets';
 import { SCENE_MODE_AUTO, type WorkbenchMode } from './TopBar';
-import { Button, LocalOnlyNote } from './ui';
+import { realDemos, type RealDemo } from '../core/realDemos';
+import { Button, LibrarySummary, LocalOnlyNote } from './ui';
 
 interface UploadPanelProps {
   mode: WorkbenchMode;
@@ -16,6 +17,7 @@ interface UploadPanelProps {
   onFiles: (files: File[]) => void;
   onLoadDemo: () => void;
   onLoadSample: (index: number) => void;
+  onLoadPractice?: (demo: RealDemo) => void;
   /** 载入 v1.4 隐形雷区样表。 */
   onLoadV14Sample: (index: number) => void;
   /** 载入 v1.5.1 综合深度雷区 / 盲审泄密样表。 */
@@ -98,6 +100,7 @@ export function UploadPanel({
   onFiles,
   onLoadDemo,
   onLoadSample,
+  onLoadPractice,
   onLoadV14Sample,
   onLoadV151Sample,
   onPickPreset,
@@ -107,6 +110,7 @@ export function UploadPanel({
   const [dragging, setDragging] = useState(false);
   const [scenarioListOpen, setScenarioListOpen] = useState(false);
   const [samplesExpanded, setSamplesExpanded] = useState(false);
+  const [practiceOpen, setPracticeOpen] = useState(false);
   const isBatch = mode === 'batch';
   /**
    * 演示样表目录按需动态加载：演示工厂（OOXML 生成器）体积较大，
@@ -347,7 +351,7 @@ export function UploadPanel({
                   标准空表与避坑指南
                 </span>
                 <span className="mt-0.5 block text-2xs leading-relaxed text-muted">
-                  {SCENARIO_MATRIX.length} 大场景标准 .docx 空表一键下载 · 5 个高频退回坑 · 2 套非套话写作骨架
+                  <LibrarySummary />
                 </span>
               </span>
               <span className="ml-auto shrink-0 rounded-md border border-line bg-canvas px-3 py-1 text-2xs font-semibold text-muted">
@@ -494,8 +498,38 @@ export function UploadPanel({
             </>
           )}
 
+          {onLoadPractice && (
+            <div className="mt-2 rounded-md border border-line bg-surface">
+              <button
+                type="button"
+                aria-expanded={practiceOpen}
+                aria-controls="practice-list"
+                onClick={() => setPracticeOpen(!practiceOpen)}
+                className="flex w-full items-center gap-2 rounded-md px-3.5 py-2.5 text-left text-xs font-medium text-ink hover:bg-canvas"
+              >
+                真实制式实战样表
+                <span className="font-mono text-2xs tabular-nums text-muted">{realDemos.length} 份</span>
+                <ChevronDown className={`ml-auto h-4 w-4 text-muted ${practiceOpen ? 'rotate-180' : ''}`} strokeWidth={1.75} aria-hidden />
+              </button>
+              <ul id="practice-list" hidden={!practiceOpen}>
+                {realDemos.map((demo) => (
+                  <li key={demo.id} className="border-t border-line">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => onLoadPractice(demo)}
+                      className="flex w-full flex-wrap items-center justify-between gap-2 px-3.5 py-3 text-left text-xs font-medium text-ink hover:bg-canvas disabled:opacity-60"
+                    >
+                      {demo.title}
+                      <span className="rounded-md border border-line bg-canvas px-2 py-0.5 text-2xs text-muted">{demo.source}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <p className="mt-3 text-2xs leading-relaxed text-muted">
-            样表由内置工厂在浏览器中实时生成，包含真实的合并单元格与被 Word 拆分的文本碎片。
+            内置样表由浏览器本地生成。{onLoadPractice && '实战样表沿用高校或省级原表，学生与导师信息均为虚构。'}
           </p>
         </aside>
       </div>

@@ -100,7 +100,7 @@ function diffsOf(applied: AppliedFix[]): EditDiffEntry[] {
 
 export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDetect }: SingleWorkspaceProps) {
   const { toast } = useToast();
-  const [blindTerms, setBlindTerms] = useState<string[]>([]);
+  const [blindTerms, setBlindTerms] = useState<string[]>(() => source.practice?.blindTerms ?? []);
   const { parsed, result, busy, error, formatIssue } = useInspection(source, pack, blindTerms);
   const detectedRef = useRef<ParsedDocx | null>(null);
 
@@ -181,6 +181,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
       history.current.record({ fileName: sourceRef.current.fileName, bytes: sourceRef.current.bytes });
       setHistoryVersion((value) => value + 1);
       onSourceChange(next);
+      if (next.practice) return;
       void draftStore
         .save({
           fileName: next.fileName,
@@ -198,7 +199,9 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
     setFixing(true);
     try {
       const confirmKeys = fixableCellKeys(result);
-      const outcome = await fixDocument(parsed, result);
+      const outcome = source.practice
+        ? await (await import('../core/realDemos')).fixPractice(parsed, result)
+        : await fixDocument(parsed, result);
       setScoreBefore(result.score);
       setApplied(outcome.applied);
       setDiffs(diffsOf(outcome.applied));
@@ -207,10 +210,9 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
       setFadeNonce((value) => value + 1);
       publish(
         {
+          ...source,
           fileName: outcome.fileName,
           bytes: outcome.bytes,
-          origin: source.origin,
-          label: source.label,
         },
         '一键无损修复',
       );
@@ -240,10 +242,8 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
       setDiffOpen(true);
       publish(
         {
-          fileName: source.fileName,
+          ...source,
           bytes: new Uint8Array(outcome.buffer),
-          origin: source.origin,
-          label: source.label,
         },
         '原地补填',
       );
@@ -279,10 +279,8 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
       setDiffOpen(true);
       publish(
         {
-          fileName: source.fileName,
+          ...source,
           bytes: new Uint8Array(outcome.buffer),
-          origin: source.origin,
-          label: source.label,
         },
         '净表清理',
       );
@@ -324,10 +322,8 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
       setDiffOpen(true);
       publish(
         {
-          fileName: source.fileName,
+          ...source,
           bytes: new Uint8Array(outcome.buffer),
-          origin: source.origin,
-          label: source.label,
         },
         '照片贴入',
       );
@@ -347,12 +343,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
         direction === 'undo' ? history.current.undo(current) : history.current.redo(current);
       if (!snapshot) return;
       setHistoryVersion((value) => value + 1);
-      onSourceChange({
-        fileName: snapshot.fileName,
-        bytes: snapshot.bytes,
-        origin: sourceRef.current.origin,
-        label: sourceRef.current.label,
-      });
+      onSourceChange({ ...sourceRef.current, ...snapshot });
       setStatus(direction === 'undo' ? '已撤销上一步' : '已重做上一步');
       toast(direction === 'undo' ? '已撤销上一步' : '已重做上一步');
     },
@@ -406,6 +397,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
 
   /* 本地暂存恢复提示：只在本机 IndexedDB，绝不出本机。 */
   useEffect(() => {
+    if (sourceRef.current.practice) return;
     let cancelled = false;
     void draftStore
       .load()
@@ -447,7 +439,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
       return;
     }
     downloadBlob(toDocxBlob(source.bytes), result.suggestedFileName);
-    void draftStore.clear().catch(() => undefined);
+    if (!source.practice) void draftStore.clear().catch(() => undefined);
     setStatus(`已导出 ${result.suggestedFileName}`);
     toast(`已导出 ${result.suggestedFileName}`, 'success');
   };
@@ -517,6 +509,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
           <button
             type="button"
             onClick={handleDiscardDraft}
+            disabled={!!source.practice}
             aria-label="清空本地暂存"
             title="清空本地暂存（IndexedDB，只在本机）"
             className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-line bg-surface text-muted transition-colors duration-150 hover:border-accent/40 hover:text-ink"
