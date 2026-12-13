@@ -50,6 +50,7 @@ import { FormatGuardCard } from './FormatGuardCard';
 import { PrivacyMaskToggle } from './PrivacyMaskToggle';
 import { useToast } from './Toast';
 import { TablePreview } from './TablePreview';
+import { TemplateCalibration, type CalibrationProps } from './TemplateCalibration';
 import { Button, Segmented } from './ui';
 
 /** 批审「逐份键盘快审流」上下文。 */
@@ -65,6 +66,7 @@ export interface ReviewProps {
 }
 
 interface SingleWorkspaceProps {
+  calibration: CalibrationProps;
   source: SourceFile;
   pack: RulePack;
   onSourceChange: (source: SourceFile | null) => void;
@@ -103,10 +105,10 @@ function diffsOf(applied: AppliedFix[]): EditDiffEntry[] {
   }));
 }
 
-export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDetect }: SingleWorkspaceProps) {
+export function SingleWorkspace({ source, pack, calibration, onSourceChange, review, onAutoDetect }: SingleWorkspaceProps) {
   const { toast } = useToast();
   const [blindTerms, setBlindTerms] = useState<string[]>(() => source.practice?.blindTerms ?? []);
-  const { parsed, result, busy, error, formatIssue } = useInspection(source, pack, blindTerms);
+  const { parsed, result, busy, error, formatIssue } = useInspection(source, pack, blindTerms, calibration.baseline);
   const detectedRef = useRef<ParsedDocx | null>(null);
 
   /** 文档解析完成后做一次确定性场景识别，由外层决定是否套用 / 回退。 */
@@ -491,6 +493,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
           </p>
         </div>
 
+        <TemplateCalibration {...calibration} />
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <PrivacyMaskToggle />
           <button

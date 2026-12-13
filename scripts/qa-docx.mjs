@@ -1,0 +1,186 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import JSZip from 'jszip';
+import { chromium } from 'playwright';
+
+const base = process.env.BASE_URL ?? 'http://127.0.0.1:4173/';
+const w = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const r = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const opc = 'http://schemas.openxmlformats.org/package/2006';
+const mime = 'application/vnd.openxmlformats-officedocument.wordprocessingml';
+const ole = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+const encrypted = Buffer.concat([ole, Buffer.alloc(4096), Buffer.from('EncryptedPackage', 'utf16le')]);
+const run = (value) => `<w:r><w:t>${value}</w:t></w:r>`;
+const row = (label, value) => `<w:tr><w:tc><w:p>${run(label)}</w:p></w:tc><w:tc><w:p>${run(value)}</w:p></w:tc></w:tr>`;
+const table = (rows) => `<w:tbl><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="5000"/></w:tblGrid>${rows}</w:tbl>`;
+const form = (header, value = '') => table(`<w:tr><w:trPr><w:trHeight w:val="100" w:hRule="exact"/></w:trPr>
+  <w:tc><w:p><w:r><w:rPr><w:rFonts w:eastAsia="本校专用字体"/></w:rPr><w:t>${header}</w:t></w:r></w:p></w:tc>
+  <w:tc><w:p>${run(value)}</w:p></w:tc></w:tr>`);
+
+async function docx(body, { hidden = false, photo = false } = {}) {
+  const zip = new JSZip();
+  let types = `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+    <Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="${mime}.document.main+xml"/>`;
+  let root = `<Relationship Id="rId1" Type="${r}/officeDocument" Target="word/document.xml"/>`;
+  let rels = '';
+  if (hidden) {
+    types += `<Override PartName="/word/comments.xml" ContentType="${mime}.comments+xml"/>
+      <Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>`;
+    root += `<Relationship Id="rId2" Type="${opc}/relationships/metadata/core-properties" Target="docProps/core.xml"/>`;
+    rels += `<Relationship Id="rId3" Type="${r}/comments" Target="comments.xml"/>`;
+    zip.file('word/comments.xml', `<w:comments xmlns:w="${w}"><w:comment w:id="3" w:author="甲"><w:p>${run('批注内容')}</w:p></w:comment></w:comments>`);
+    zip.file('docProps/core.xml', `<cp:coreProperties xmlns:cp="${opc}/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>保留标题</dc:title><dc:creator>原作者</dc:creator><cp:lastModifiedBy>修改者</cp:lastModifiedBy></cp:coreProperties>`);
+    body += `<w:p><w:commentRangeStart w:id="3"/><w:ins w:id="1" w:author="甲"><w:r><w:rPr><w:b/></w:rPr><w:t>保留插入</w:t></w:r></w:ins>
+      <w:del w:id="2" w:author="乙"><w:r><w:delText>删去旧文</w:delText></w:r></w:del><w:commentRangeEnd w:id="3"/><w:r><w:commentReference w:id="3"/></w:r></w:p>`;
+  }
+  if (photo) {
+    types += '<Default Extension="png" ContentType="image/png"/>';
+    rels += `<Relationship Id="rId4" Type="${r}/image" Target="media/photo.png"/>`;
+    zip.file('word/media/photo.png', Buffer.alloc(1024 * 1024 + 1));
+    body += `<w:p><w:r><w:drawing><wp:inline><wp:extent cx="3600000" cy="720000"/><a:blip r:embed="rId4"/></wp:inline></w:drawing></w:r></w:p>`;
+  }
+  zip.file('[Content_Types].xml', `<Types xmlns="${opc}/content-types">${types}</Types>`);
+  zip.file('_rels/.rels', `<Relationships xmlns="${opc}/relationships">${root}</Relationships>`);
+  if (rels) zip.file('word/_rels/document.xml.rels', `<Relationships xmlns="${opc}/relationships">${rels}</Relationships>`);
+  zip.file('word/document.xml', `<w:document xmlns:w="${w}" xmlns:r="${r}" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><w:body>${body}</w:body></w:document>`);
+  return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+}
+
+const browser = await chromium.launch({ executablePath: process.env.CHROME ?? process.env.CHROME_PATH });
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+page.setDefaultTimeout(8000);
+const errors = [];
+page.on('pageerror', (error) => errors.push(error.message));
+page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
+const button = (name) => page.getByRole('button', { name, exact: typeof name === 'string' });
+const issues = page.locator('[aria-label="问题清单"]');
+const issue = (text) => issues.getByText(text, { exact: true });
+const score = (value) => page.getByRole('img', { name: `合规总分 ${value} / 100` }).waitFor();
+const file = (name, buffer) => ({ name, buffer, mimeType: 'application/octet-stream' });
+async function open(role = '学生自查') {
+  await page.goto(base);
+  await button(role).click();
+}
+async function upload(buffer) {
+  await open();
+  await page.locator('input[accept=".docx,.doc,.pdf"]').setInputFiles(file('复学登记表.docx', buffer));
+  await issues.waitFor();
+}
+async function drop(name, buffer) {
+  const dataTransfer = await page.evaluateHandle(({ name, bytes }) => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([Uint8Array.from(bytes)], name));
+    return dt;
+  }, { name, bytes: [...buffer] });
+  const target = button(/^拖入/).first();
+  await target.dispatchEvent('dragover', { dataTransfer });
+  await target.dispatchEvent('drop', { dataTransfer });
+  await dataTransfer.dispose();
+}
+async function download() {
+  const [item] = await Promise.all([page.waitForEvent('download'), button('下载规范 .docx').click()]);
+  return JSZip.loadAsync(await readFile(await item.path()), { checkCRC32: true });
+}
+
+try {
+  await open();
+  for (const [name, bytes, code, hint] of [
+    ['旧表.doc', ole, 'LEGACY_DOC_FORMAT', '请勿直接修改后缀名'],
+    ['加密.docx', encrypted, 'ENCRYPTED_DOCX', '取消密码保护'],
+    ['改名.docx', ole, 'FAKE_DOCX_FORMAT', '旧版 .doc 直接改了后缀'],
+    ['损坏.docx', Buffer.from([80, 75, 3, 4]), 'INVALID_OOXML_ARCHIVE', '假 .docx / 格式损坏'],
+  ]) {
+    await drop(name, bytes);
+    const guide = page.locator('[aria-label="文件格式引导"]');
+    await guide.getByText(code).waitFor();
+    assert((await guide.innerText()).includes(hint));
+    await button('重新选择文件').click();
+  }
+  await button('学工部工作台').click();
+  await page.locator('#notice-file').setInputFiles(file('加密通知.docx', encrypted));
+  await page.getByText(/取消密码保护/).waitFor();
+  console.log('PASS 学生拖入 OLE2、加密、伪装与截断文件，学工部加密通知提示');
+
+  const identity = (id) => table(row('身份证号', id) + row('性别', '男') + row('出生年月', '1950.03'));
+  await upload(await docx(identity('11010519491231002x'), { photo: true }));
+  for (const label of ['性别和身份证号对不上', '出生年月和身份证号对不上', '嵌入图片体积过大', '证件照显示尺寸异常']) await issue(label).waitFor();
+  await upload(await docx(identity('110105194912310021')));
+  await issue('身份证号校验不通过').waitFor();
+  assert(!/证件照显示尺寸异常|嵌入图片体积过大/.test(await issues.innerText()));
+  console.log('PASS 身份证校验码、年月与性别冲突，嵌入照片大小和尺寸');
+
+  const raw = await docx(table(row('项目', '说明')), { hidden: true });
+  await upload(raw);
+  for (const label of ['文档里还留着修订痕迹', '文档里还留着批注', '文档属性里还留着作者信息']) await issue(label).waitFor();
+  await score(77);
+  await button(/^一键无损修复/).click();
+  await score(100);
+  const cleaned = await download();
+  const body = await cleaned.file('word/document.xml').async('string');
+  assert.match(body, /<w:b\s*\/>.*保留插入/);
+  assert.doesNotMatch(body, /删去旧文|<w:(?:ins|del|comment\w+)\b/);
+  assert(!cleaned.file('word/comments.xml'));
+  for (const path of ['word/_rels/document.xml.rels', '[Content_Types].xml']) assert.doesNotMatch(await cleaned.file(path).async('string'), /comments/);
+  const props = await cleaned.file('docProps/core.xml').async('string');
+  assert.match(props, /保留标题/);
+  assert.doesNotMatch(props, /原作者|修改者/);
+  await upload(await cleaned.generateAsync({ type: 'nodebuffer' }));
+  await score(100);
+  console.log('PASS 修订、批注、作者一键清理，检查下载包并回传复检');
+
+  await upload(await docx(table(row('类别', '□甲 ☐乙')) + `<w:p>${run('□住宿 □走读')}</w:p>`));
+  await score(94);
+  const box = (scope, index, checked) => page.locator(`[data-checkbox-scope="${scope}"][data-checkbox-index="${index}"][aria-checked="${checked}"]`);
+  assert.equal(await issue('方框一个都没勾').count(), 2);
+  await box('cell', 1, false).click();
+  await score(97);
+  await box('cell', 1, true).waitFor();
+  await button(/撤销上一步/).click();
+  await score(94);
+  await box('cell', 1, false).waitFor();
+  await button(/重做上一步/).click();
+  await score(97);
+  await box('paragraph', 0, false).click();
+  await score(100);
+  const edited = await (await download()).file('word/document.xml').async('string');
+  assert.match(edited, /□甲 ☑乙/);
+  assert.match(edited, /☑住宿 □走读/);
+  console.log('PASS 表格与段落点选、重评分、撤销重做、导出字形');
+
+  const baseline = file('本校空表.docx', await docx(form('所在院系')));
+  await upload(await docx(form('所在院系', '中文系')));
+  await issue('用了学院没允许的字体').waitFor();
+  await issue('这格行高被锁死了').waitFor();
+  await page.getByLabel('选择校准空表').setInputFiles(baseline);
+  await score(100);
+  await button('清除校准').click();
+  await issue('这格行高被锁死了').waitFor();
+  await button('从模板库选择').click();
+  await page.getByRole('searchbox').fill('中国美术学院');
+  await button('设为校准空表').click();
+  await page.getByText(/已校准 · .*中国美术学院/).waitFor();
+  await button('清除校准').click();
+  console.log('PASS 空表豁免原字体与固定行高、解除后复检、从模板库绑定');
+
+  await open('班委批审');
+  await drop('截断.zip', Buffer.from([80, 75, 3, 4]));
+  await page.getByText(/请重新打包为 ZIP/).waitFor();
+  await page.getByLabel('选择校准空表').setInputFiles(baseline);
+  await button('清除校准').waitFor();
+  const batch = new JSZip();
+  batch.file('甲.docx', ole).file('乙.docx', encrypted).file('丙.docx', 'bad').file('丁.docx', await docx(form('专业名称', '中文系')));
+  await drop('材料.zip', await batch.generateAsync({ type: 'nodebuffer' }));
+  await page.locator('[aria-label="全班成员核验明细"]').getByText('这是加密文档').waitFor();
+  await page.getByText('群催改清单', { exact: true }).click();
+  const list = await page.locator('[aria-label="批审工具箱"] pre').innerText();
+  assert.equal(list.match(/假 \.docx \/ 格式损坏/g)?.length, 2);
+  assert.match(list, /取消密码保护/);
+  assert.match(list, /表头/);
+  console.log('PASS 班委校准、压缩包批审与群催改清单');
+  assert.deepEqual(errors, []);
+} catch (error) {
+  console.error((await page.locator('body').innerText()).slice(-1200), errors);
+  throw error;
+} finally {
+  await browser.close();
+}

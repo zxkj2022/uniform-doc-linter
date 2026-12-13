@@ -21,6 +21,7 @@ import type {
   Diagnostic,
   ParsedDocx,
   RulePack,
+  TemplateBaseline,
   ValidationResult,
 } from '../types';
 
@@ -146,7 +147,7 @@ function applyStudentIdOutliers(items: BatchItem[], pack: RulePack): BatchItem[]
   });
 }
 
-export async function inspectBatch(files: RawFile[], pack: RulePack): Promise<BatchItem[]> {
+export async function inspectBatch(files: RawFile[], pack: RulePack, baseline?: TemplateBaseline): Promise<BatchItem[]> {
   const items: BatchItem[] = [];
   for (let i = 0; i < files.length; i += 1) {
     const file = files[i];
@@ -179,7 +180,7 @@ export async function inspectBatch(files: RawFile[], pack: RulePack): Promise<Ba
     }
 
     try {
-      const { parsed, result } = await inspectBytesDeep(file.bytes, file.name, pack);
+      const { parsed, result } = await inspectBytesDeep(file.bytes, file.name, pack, { baseline });
       items.push({ ...base, parsed, result });
     } catch (error) {
       if (error instanceof BinaryFormatError) {
@@ -234,22 +235,24 @@ function formatFailureResult(
 
 /** Extract every `.docx` / `.doc` / `.pdf` entry from an uploaded archive. */
 export async function expandZip(bytes: Uint8Array): Promise<RawFile[]> {
-  const format = inspectBinaryFormat(bytes, 'batch.zip');
-  if (!format.ok) throw new Error('压缩包格式损坏，请重新打包为 ZIP 后上传。');
-  const zip = await JSZip.loadAsync(bytes);
-  const out: RawFile[] = [];
-  const names = Object.keys(zip.files).sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'));
-  for (const name of names) {
-    const entry = zip.files[name];
-    if (entry.dir) continue;
-    const lower = name.toLowerCase();
-    // `.doc` is kept on purpose: it must reach the reject list, not vanish.
-    // `.pdf`终稿同样保留：它会进入只读复核与退回清单。
-    if (!lower.endsWith('.docx') && !lower.endsWith('.doc') && !lower.endsWith('.pdf')) continue;
-    if (name.includes('__MACOSX') || name.split('/').pop()?.startsWith('~$')) continue;
-    out.push({ name: name.split('/').pop() ?? name, bytes: await entry.async('uint8array') });
+  const message = '压缩包格式损坏，请重新打包为 ZIP 后上传。';
+  if (!inspectBinaryFormat(bytes, 'batch.zip').ok) throw new Error(message);
+  try {
+    const zip = await JSZip.loadAsync(bytes);
+    const out: RawFile[] = [];
+    const names = Object.keys(zip.files).sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'));
+    for (const name of names) {
+      const entry = zip.files[name];
+      // 保留旧版 Word 和 PDF 终稿，以便逐份核验并列入退回清单。
+      if (entry.dir || !/\.(docx?|pdf)$/i.test(name)) continue;
+      const fileName = name.split('/').pop() ?? name;
+      if (name.includes('__MACOSX') || fileName.startsWith('~$')) continue;
+      out.push({ name: fileName, bytes: await entry.async('uint8array') });
+    }
+    return out;
+  } catch {
+    throw new Error(message);
   }
-  return out;
 }
 
 /** Words that appear in file names but are never a student's name. */

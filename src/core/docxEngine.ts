@@ -26,6 +26,7 @@ import {
   setWAttr,
   stripInvalidXmlChars,
   wAttr,
+  W_NS,
   XML_NS,
 } from './dom';
 import type {
@@ -49,6 +50,7 @@ import type {
   ParsedDocx,
   RowHeightRisk,
   TableModel,
+  TemplateBaseline,
 } from '../types';
 
 export const DOCX_MIME =
@@ -974,14 +976,7 @@ export function cellMarginsOf(
 export function readTableStyleCellMargins(stylesXml: string | null): Map<string, Element> {
   const out = new Map<string, Element>();
   if (!stylesXml) return out;
-  let doc: Document;
-  try {
-    doc = parseXml(stylesXml);
-  } catch {
-    return out;
-  }
-  const root = doc.documentElement;
-  if (!root) return out;
+  const root = parseXml(stylesXml).documentElement;
   for (const style of descendantElements(root, 'style')) {
     if (wAttr(style, 'type') !== 'table') continue;
     const styleId = wAttr(style, 'styleId');
@@ -1093,6 +1088,34 @@ function findRowHeightRisks(
 
   if (!worst || worst.requiredTwips <= worst.exactTwips * CLIP_SAFETY_FACTOR) return [];
   return [worst];
+}
+
+export function extractTemplateBaseline(doc: ParsedDocx): TemplateBaseline {
+  return {
+    fileName: doc.fileName,
+    fonts: [...doc.fonts],
+    tables: doc.tables.map((table) => {
+      const headers: TemplateBaseline['tables'][number]['headers'] = [];
+      const exactRows: TemplateBaseline['tables'][number]['exactRows'] = [];
+      const rows = childElements(table.tbl, 'tr');
+      const mergeLayout = table.rows.map((cells, offset) => {
+        const props = firstElement(rows[offset], 'trPr');
+        const height = props && firstElement(props, 'trHeight');
+        if (height && wAttr(height, 'hRule') === 'exact') {
+          const risk = table.rowHeightRisks.find((r) => r.row === offset + 1);
+          exactRows.push({ row: offset + 1, twips: intAttr(height, 'val'), requiredTwips: risk?.requiredTwips ?? 0 });
+        }
+        const header = props && firstElement(props, 'tblHeader');
+        if (offset === 0 || (header && !['0', 'false', 'off'].includes(wAttr(header, 'val') ?? ''))) {
+          for (const { row, col, text, continuation } of cells) {
+            if (!continuation && text.trim()) headers.push({ row, col, text: text.replace(/\s+/g, '') });
+          }
+        }
+        return cells.map((c) => `${c.col}:${c.colSpan}:${c.continuation ? 0 : c.rowSpan}`).join('|');
+      });
+      return { rowCount: rows.length, columnCount: table.columnCount, mergeLayout, headers, exactRows };
+    }),
+  };
 }
 
 function buildTable(
@@ -1238,9 +1261,12 @@ export async function parseDocx(
   const tableGeometry = readTableSectionGeometries(body);
   // 表格默认边距继承链第三级：styles.xml 中对应 tblStyle 定义的 tblCellMar。
   const stylesPart = zip.file(STYLES_PART);
-  const styleCellMargins = readTableStyleCellMargins(
-    stylesPart ? await stylesPart.async('string') : null,
-  );
+  let styleCellMargins: Map<string, Element>;
+  try {
+    styleCellMargins = readTableStyleCellMargins(stylesPart ? await stylesPart.async('string') : null);
+  } catch {
+    throw invalidDocxArchive(fileName);
+  }
   const tables = descendantElements(body, 'tbl').map((tbl, i) => {
     const styleId = tableStyleId(tbl);
     const styleCellMar = styleId ? (styleCellMargins.get(styleId) ?? null) : null;
@@ -1287,11 +1313,17 @@ export async function parseDocx(
 
   const relationships: Record<string, string> = {};
   const relsPart = zip.file(DOCUMENT_RELS_PART);
-  if (relsPart) {
-    for (const [id, target] of relationshipTargets(await relsPart.async('string'))) {
-      if (target.startsWith('http') || target.startsWith('mailto:')) continue;
-      relationships[id] = resolveRelPath(target);
+  let images: ParsedDocx['images'];
+  try {
+    if (relsPart) {
+      for (const [id, target] of relationshipTargets(await relsPart.async('string'))) {
+        if (target.startsWith('http') || target.startsWith('mailto:')) continue;
+        relationships[id] = resolveRelPath(target);
+      }
     }
+    images = await readEmbeddedImages(body, zip, relationships, cellIndex, tableIndexByEl);
+  } catch {
+    throw invalidDocxArchive(fileName);
   }
 
   return {
@@ -1306,7 +1338,7 @@ export async function parseDocx(
     pageBreaks: collectPageBreaks(body, tables, cellIndex),
     page,
     relationships,
-    images: await readEmbeddedImages(body, zip, relationships, cellIndex, tableIndexByEl),
+    images,
   };
 }
 
@@ -1876,9 +1908,8 @@ function relationshipTargets(relsXml: string): Map<string, string> {
   return map;
 }
 
-function resolveRelPath(target: string): string {
+function resolveRelPath(target: string, base = DOCUMENT_PART.slice(0, DOCUMENT_PART.lastIndexOf('/') + 1)): string {
   if (target.startsWith('/')) return target.slice(1);
-  const base = DOCUMENT_PART.slice(0, DOCUMENT_PART.lastIndexOf('/') + 1);
   const segments = `${base}${target}`.split('/');
   const stack: string[] = [];
   for (const segment of segments) {
@@ -2025,6 +2056,17 @@ export interface DocxPackage {
   body: Element;
 }
 
+export function invalidDocxArchive(fileName: string): BinaryFormatError {
+  return new BinaryFormatError(guardResult(
+    'INVALID_OOXML_ARCHIVE', extensionOf(fileName), 'zip', '假 .docx / 格式损坏',
+    '文件虽有 ZIP 文件头，但无法读取有效的 Word 文档。请用 Word 或 WPS 重新另存为 .docx 后上传。',
+  ));
+}
+
+function isWordElement(el: Element): boolean {
+  return el.namespaceURI === W_NS || el.namespaceURI === 'http://purl.oclc.org/ooxml/wordprocessingml/main';
+}
+
 export async function openDocxPackage(input: ArrayBuffer | Uint8Array, fileName = 'document.docx'): Promise<DocxPackage> {
   const format = inspectBinaryFormat(input, fileName);
   if (!format.ok) throw new BinaryFormatError(format);
@@ -2033,19 +2075,20 @@ export async function openDocxPackage(input: ArrayBuffer | Uint8Array, fileName 
     const part = zip.file(DOCUMENT_PART);
     if (!part) throw new Error('缺少 word/document.xml');
     const document = parseXml(await part.async('string'));
-    const body = descendantElements(document.documentElement, 'body')[0];
-    if (!body) throw new Error('缺少文档主体');
+    const root = document.documentElement;
+    const body = firstElement(root, 'body');
+    if (localNameOf(root) !== 'document' || !isWordElement(root) || !body || body.namespaceURI !== root.namespaceURI) {
+      throw new Error('缺少 Word 文档主体');
+    }
     return { zip, document, body };
   } catch {
-    throw new BinaryFormatError(guardResult(
-      'INVALID_OOXML_ARCHIVE', format.extension, 'zip', '假 .docx / 格式损坏',
-      '文件虽有 ZIP 文件头，但无法读取有效的 Word 文档。请用 Word 或 WPS 重新另存为 .docx 后上传。',
-    ));
+    throw invalidDocxArchive(fileName);
   }
 }
 
-export async function writeDocxPackage(pkg: DocxPackage): Promise<Uint8Array> {
-  pkg.zip.file(DOCUMENT_PART, serializeDocumentXml(pkg.document));
+export async function writeDocxPackage(pkg: DocxPackage, originalXml?: string): Promise<Uint8Array> {
+  const xml = serializeDocumentXml(pkg.document);
+  if (xml !== originalXml) pkg.zip.file(DOCUMENT_PART, xml);
   return pkg.zip.generateAsync({
     type: 'uint8array',
     compression: 'DEFLATE',
@@ -2174,39 +2217,64 @@ export interface RevisionProbe {
   deletions: number;
 }
 
+function wordElements(root: Element, tag: string): Element[] {
+  return descendantElements(root, tag).filter(isWordElement);
+}
+
 export function probeRevisions(body: Element): RevisionProbe {
   return {
-    insertions: descendantElements(body, 'ins').length,
-    deletions: descendantElements(body, 'del').length,
+    insertions: wordElements(body, 'ins').length,
+    deletions: wordElements(body, 'del').length,
   };
 }
 
 const COMMENT_MARKERS = ['commentRangeStart', 'commentRangeEnd', 'commentReference'];
 
+function commentMarkers(root: Element): Element[] {
+  return COMMENT_MARKERS.flatMap((tag) => wordElements(root, tag));
+}
+
+/** 检测和写回共用同一组正文附属部件。只序列化有实际修改的 XML。 */
+async function visitOtherStories(zip: JSZip, visit: (root: Element) => number): Promise<number> {
+  let changed = 0;
+  for (const name of Object.keys(zip.files)) {
+    if (!/^word\/(?:header\d*|footer\d*|footnotes|endnotes)\.xml$/i.test(name)) continue;
+    const file = zip.file(name);
+    if (!file) continue;
+    const doc = parseXml(await file.async('string'));
+    const count = visit(doc.documentElement);
+    if (!count) continue;
+    zip.file(name, serializeDocumentXml(doc));
+    changed += count;
+  }
+  return changed;
+}
+
 export interface CommentProbe {
   hasPart: boolean;
-  /** 正文 / 页眉页脚里的批注引用与范围标记总数。 */
   markers: number;
 }
 
 export async function probeComments(zip: JSZip): Promise<CommentProbe> {
-  const hasPart = !!zip.file('word/comments.xml');
-  let markers = 0;
-  const parts = [DOCUMENT_PART, ...textPartNames(zip).filter((name) => name !== 'word/comments.xml')];
-  for (const name of parts) {
-    const file = zip.file(name);
-    if (!file) continue;
-    let doc: Document;
-    try {
-      doc = parseXml(await file.async('string'));
-    } catch {
-      continue;
-    }
-    for (const marker of COMMENT_MARKERS) {
-      markers += descendantElements(doc.documentElement, marker).length;
-    }
-  }
-  return { hasPart, markers };
+  const file = zip.file(DOCUMENT_PART);
+  const root = file ? parseXml(await file.async('string')).documentElement : undefined;
+  return (await probeWordStories(zip, root)).comments;
+}
+
+export async function probeWordStories(zip: JSZip, body?: Element) {
+  const comments = {
+    hasPart: (await commentPackageItems(zip, false)) > 0,
+    markers: body ? commentMarkers(body).length : 0,
+  };
+  const otherRevisions: RevisionProbe = { insertions: 0, deletions: 0 };
+  await visitOtherStories(zip, (root) => {
+    comments.markers += commentMarkers(root).length;
+    const revisions = probeRevisions(root);
+    otherRevisions.insertions += revisions.insertions;
+    otherRevisions.deletions += revisions.deletions;
+    return 0;
+  });
+  return { comments, otherRevisions };
 }
 
 /** 模板红字填表说明关键词。 */
@@ -2267,11 +2335,11 @@ function unwrapElement(el: Element): void {
 
 function acceptRevisionsIn(root: Element): number {
   let count = 0;
-  for (const del of descendantElements(root, 'del')) {
+  for (const del of wordElements(root, 'del')) {
     del.parentNode?.removeChild(del);
     count += 1;
   }
-  for (const ins of descendantElements(root, 'ins')) {
+  for (const ins of wordElements(root, 'ins')) {
     unwrapElement(ins);
     count += 1;
   }
@@ -2289,86 +2357,70 @@ function clearRedHintsIn(root: Element): number {
   return count;
 }
 
-async function stripCommentsFromPackage(pkg: DocxPackage): Promise<number> {
-  let removed = 0;
+const COMMENT_PART = /^word\/(?:glossary\/)?(?:comments(?:Extended|Ids|Extensible|UserData|Ex)?|people)\d*\.xml$/i;
+const COMMENT_TYPE = /^(?:comments(?:Extended|Ids|Extensible|UserData|Ex)?|people)$/i;
+const WORD_RELATIONSHIP = /^https?:\/\/(?:schemas\.openxmlformats\.org\/officeDocument\/2006|purl\.oclc\.org\/ooxml\/officeDocument|schemas\.microsoft\.com\/office\/\d{4}(?:\/\d{2})?)\/relationships\/(\w+)$/i;
 
-  const stripIn = (root: Element): void => {
-    for (const marker of COMMENT_MARKERS) {
-      for (const el of descendantElements(root, marker)) {
-        el.parentNode?.removeChild(el);
-        removed += 1;
-      }
-    }
-  };
+/** 只匹配批注专属部件和关系，不能按 comments 子串删除超链接、图片等资源。 */
+async function commentPackageItems(zip: JSZip, remove: boolean): Promise<number> {
+  const names = Object.keys(zip.files).filter((name) => !zip.files[name].dir);
+  const parts = new Set(names.filter((name) => COMMENT_PART.test(name)));
+  const typesName = '[Content_Types].xml';
+  const typesFile = zip.file(typesName);
+  const types = typesFile && parseXml(await typesFile.async('string'));
+  const overrides = types ? childElements(types.documentElement, 'Override') : [];
+  for (const entry of overrides) {
+    const type = entry.getAttribute('ContentType') ?? '';
+    const kind = /^application\/vnd\.(?:openxmlformats-officedocument\.wordprocessingml|ms-word)\.(\w+)\+xml$/i.exec(type)?.[1];
+    const path = (entry.getAttribute('PartName') ?? '').replace(/^\//, '');
+    if (kind && COMMENT_TYPE.test(kind) && path.startsWith('word/')) parts.add(path);
+  }
 
-  stripIn(pkg.body);
-  for (const name of textPartNames(pkg.zip)) {
-    if (name === 'word/comments.xml') continue;
-    const file = pkg.zip.file(name);
-    if (!file) continue;
-    let doc: Document;
-    try {
-      doc = parseXml(await file.async('string'));
-    } catch {
+  const isCommentPart = (path: string) => parts.has(path) || COMMENT_PART.test(path);
+  let count = 0;
+  for (const name of names) {
+    if (!/(^|\/)_rels\/[^/]*\.rels$/.test(name)) continue;
+    const source = name.replace(/(^|\/)_rels\/([^/]+)\.rels$/, '$1$2');
+    if (isCommentPart(source)) {
+      parts.add(name);
       continue;
     }
-    stripIn(doc.documentElement);
-    pkg.zip.file(name, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n${serializeXml(doc)}`);
-  }
-
-  // 删除 comments 系列部件。
-  const commentParts = Object.keys(pkg.zip.files).filter(
-    (name) => !pkg.zip.files[name].dir && /^word\/comments.*\.xml$/i.test(name),
-  );
-  for (const name of commentParts) {
-    pkg.zip.remove(name);
-    removed += 1;
-  }
-
-  // 关系项：任何指向 comments 的关系都删掉。
-  const relsNames = Object.keys(pkg.zip.files).filter(
-    (name) => !pkg.zip.files[name].dir && /^word\/_rels\/.*\.rels$/.test(name),
-  );
-  for (const name of relsNames) {
-    const file = pkg.zip.file(name);
-    if (!file) continue;
-    const doc = parseXml(await file.async('string'));
-    let changed = false;
-    for (const rel of descendantElements(doc.documentElement, 'Relationship')) {
+    const base = name.slice(0, name.lastIndexOf('_rels/'));
+    const doc = parseXml(await zip.file(name)!.async('string'));
+    const links = childElements(doc.documentElement, 'Relationship').filter((rel) => {
+      if (rel.getAttribute('TargetMode') === 'External') return false;
       const type = rel.getAttribute('Type') ?? '';
       const target = rel.getAttribute('Target') ?? '';
-      if (!/comments/i.test(type) && !/comments/i.test(target)) continue;
-      rel.parentNode?.removeChild(rel);
-      changed = true;
-    }
-    if (changed) {
-      pkg.zip.file(
-        name,
-        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n${serializeXml(doc)}`,
-      );
-    }
+      const kind = WORD_RELATIONSHIP.exec(type)?.[1];
+      return (kind && COMMENT_TYPE.test(kind)) || isCommentPart(resolveRelPath(target, base));
+    });
+    count += links.length;
+    if (!remove || !links.length) continue;
+    for (const link of links) link.parentNode?.removeChild(link);
+    zip.file(name, serializeDocumentXml(doc));
   }
 
-  // Content_Types：移除 comments 的 Override。
-  const typesFile = pkg.zip.file('[Content_Types].xml');
-  if (typesFile) {
-    const doc = parseXml(await typesFile.async('string'));
-    let changed = false;
-    for (const override of descendantElements(doc.documentElement, 'Override')) {
-      const partName = override.getAttribute('PartName') ?? '';
-      if (!/^\/word\/comments/i.test(partName)) continue;
-      override.parentNode?.removeChild(override);
-      changed = true;
-    }
-    if (changed) {
-      pkg.zip.file(
-        '[Content_Types].xml',
-        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n${serializeXml(doc)}`,
-      );
-    }
+  const declarations = overrides.filter((entry) => isCommentPart((entry.getAttribute('PartName') ?? '').replace(/^\//, '')));
+  if (remove && types && declarations.length) {
+    for (const entry of declarations) entry.parentNode?.removeChild(entry);
+    zip.file(typesName, serializeDocumentXml(types));
   }
+  for (const name of parts) {
+    if (!zip.file(name)) continue;
+    if (remove) zip.remove(name);
+    count += 1;
+  }
+  return count + declarations.length;
+}
 
-  return removed;
+async function stripCommentsFromPackage(pkg: DocxPackage): Promise<number> {
+  const stripIn = (root: Element): number => {
+    const markers = commentMarkers(root);
+    for (const el of markers) el.parentNode?.removeChild(el);
+    return markers.length;
+  };
+  const removed = stripIn(pkg.body) + await visitOtherStories(pkg.zip, stripIn);
+  return removed + await commentPackageItems(pkg.zip, true);
 }
 
 export interface DocxOperationOutcome {
@@ -2381,10 +2433,15 @@ export interface DocxOperationOutcome {
  * 输出前强制过 `verifyPackage()`，未触碰部件保持字节一致。
  */
 export async function applyDocxOperations(
-  buffer: ArrayBuffer,
+  input: ArrayBuffer | ParsedDocx,
   ops: DocxOperation[],
+  bodyEdited = false,
 ): Promise<DocxOperationOutcome> {
-  const pkg = await openDocxPackage(buffer);
+  const pkg = 'document' in input
+    ? { zip: input.zip, document: input.document, body: descendantElements(input.document.documentElement, 'body')[0] }
+    : await openDocxPackage(input);
+  // 仅清理作者或附属部件时，不重写原始正文 XML。
+  const originalXml = bodyEdited ? undefined : serializeDocumentXml(pkg.document);
   const applied: AppliedFix[] = [];
 
   for (const op of ops) {
@@ -2413,25 +2470,14 @@ export async function applyDocxOperations(
       }
 
       case 'acceptRevisions': {
-        const count = acceptRevisionsIn(pkg.body);
-        for (const name of textPartNames(pkg.zip)) {
-          if (name === 'word/comments.xml') continue;
-          const file = pkg.zip.file(name);
-          if (!file) continue;
-          const doc = parseXml(await file.async('string'));
-          if (acceptRevisionsIn(doc.documentElement) === 0) continue;
-          pkg.zip.file(
-            name,
-            `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n${serializeXml(doc)}`,
-          );
-        }
+        const count = acceptRevisionsIn(pkg.body) + await visitOtherStories(pkg.zip, acceptRevisionsIn);
         if (count > 0) {
           applied.push({
             code: 'TRACK_CHANGES_UNACCEPTED',
             title: '修订痕迹',
             coordinate: '',
             before: `${count} 处修订记录`,
-            after: '已全部接受（保留插入内容、删除删除内容）',
+            after: '已接受修订，保留插入内容并移除已删除内容',
           });
         }
         break;
@@ -2446,6 +2492,20 @@ export async function applyDocxOperations(
             coordinate: '',
             before: `${count} 处批注引用 / 部件`,
             after: '批注、关系项与 Content_Type 已彻底剥离',
+          });
+        }
+        break;
+      }
+
+      case 'clearAuthorMetadata': {
+        const count = await clearAuthorMetadata(pkg.zip);
+        if (count > 0) {
+          applied.push({
+            code: 'AUTHOR_METADATA_RESIDUAL',
+            title: '文档作者信息',
+            coordinate: '',
+            before: `${count} 个非空作者字段`,
+            after: '已清空作者和最后修改者',
           });
         }
         break;
@@ -2510,7 +2570,7 @@ export async function applyDocxOperations(
     }
   }
 
-  const bytes = await writeDocxPackage(pkg);
+  const bytes = await writeDocxPackage(pkg, originalXml);
   const problems = await verifyPackage(bytes);
   if (problems.length > 0) {
     throw new Error(`写回后包结构校验未通过：${problems.join('；')}`);
@@ -2798,14 +2858,30 @@ function maskParagraph(p: Element, terms: readonly string[]): number {
   return 1;
 }
 
-const CORE_AUTHOR_TAGS = ['creator', 'lastModifiedBy'];
+const CORE_PART = 'docProps/core.xml';
 
 function coreAuthorNodes(doc: Document): Element[] {
-  const out: Element[] = [];
-  for (const tag of CORE_AUTHOR_TAGS) {
-    for (const el of descendantElements(doc.documentElement, tag)) out.push(el);
-  }
-  return out;
+  return childElements(doc.documentElement).filter((node) => {
+    if (!(node.textContent ?? '').trim()) return false;
+    const tag = localNameOf(node);
+    if (tag === 'creator') return node.namespaceURI === 'http://purl.org/dc/elements/1.1/';
+    return tag === 'lastModifiedBy' && node.namespaceURI === doc.documentElement.namespaceURI;
+  });
+}
+
+/** 独立于盲审敏感词，只检查文档属性中实际有值的作者字段。 */
+export async function probeCoreAuthors(zip: JSZip): Promise<Element[]> {
+  const file = zip.file(CORE_PART);
+  if (!file) return [];
+  return coreAuthorNodes(parseXml(await file.async('string')));
+}
+
+async function clearAuthorMetadata(zip: JSZip): Promise<number> {
+  const nodes = await probeCoreAuthors(zip);
+  if (!nodes.length) return 0;
+  for (const node of nodes) node.textContent = '';
+  zip.file(CORE_PART, serializeDocumentXml(nodes[0].ownerDocument));
+  return nodes.length;
 }
 
 function whereOfPart(name: string): BlindLeakWhere {
@@ -2905,24 +2981,7 @@ async function blindDesensitizePackage(pkg: DocxPackage, terms: string[]): Promi
     count += 1;
   }
 
-  const coreFile = pkg.zip.file('docProps/core.xml');
-  if (coreFile) {
-    const doc = parseXml(await coreFile.async('string'));
-    let changed = false;
-    for (const node of coreAuthorNodes(doc)) {
-      if ((node.textContent ?? '').trim() === '') continue;
-      node.textContent = '';
-      changed = true;
-      count += 1;
-    }
-    if (changed) {
-      pkg.zip.file(
-        'docProps/core.xml',
-        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n${serializeXml(doc)}`,
-      );
-    }
-  }
-
+  count += await clearAuthorMetadata(pkg.zip);
   return count;
 }
 

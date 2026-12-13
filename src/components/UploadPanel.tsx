@@ -6,7 +6,10 @@ import { SCENE_MODE_AUTO, type WorkbenchMode } from './TopBar';
 import { realDemos, type RealDemo } from '../core/realDemos';
 import { Button, LibrarySummary, LocalOnlyNote } from './ui';
 
+import { TemplateCalibration, type CalibrationProps } from './TemplateCalibration';
+
 interface UploadPanelProps {
+  calibration: CalibrationProps;
   mode: WorkbenchMode;
   busy: boolean;
   error: string | null;
@@ -105,6 +108,7 @@ export function UploadPanel({
   onLoadV151Sample,
   onPickPreset,
   onOpenTemplateHub,
+  calibration,
 }: UploadPanelProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
@@ -305,7 +309,8 @@ export function UploadPanel({
             />
           </div>
 
-          <LocalOnlyNote className="mt-3" />
+          <div className="mt-3"><TemplateCalibration {...calibration} /></div>
+          <LocalOnlyNote className="mt-2" />
 
           <div className="mt-4 flex flex-wrap items-center gap-3">
             <Button

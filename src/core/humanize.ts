@@ -37,6 +37,10 @@ export const HUMANIZED_CODES: readonly string[] = [
   'MANUAL_BREAK_IN_BODY',
   'PAGINATION_OK',
   'ROW_HEIGHT_CLIP_RISK',
+  'TEMPLATE_TABLE_COUNT',
+  'TEMPLATE_DIMENSIONS',
+  'TEMPLATE_MERGES',
+  'TEMPLATE_HEADER_CHANGED',
   'FIELD_NOT_FOUND',
   'FIELD_REQUIRED',
   'FIELD_OK',
@@ -74,6 +78,7 @@ export const HUMANIZED_CODES: readonly string[] = [
   'TRAILING_EMPTY_PARAGRAPHS',
   'TRACK_CHANGES_UNACCEPTED',
   'COMMENTS_RESIDUAL',
+  'AUTHOR_METADATA_RESIDUAL',
   'RED_TEMPLATE_HINT_RESIDUAL',
   /* v1.5.1 · 复杂结构 */
   'OUTER_HEADER_UNFILLED',
@@ -189,6 +194,12 @@ export function humanizeDiagnostic(diagnostic: Diagnostic, pack: RulePack): Huma
         '正文被强制分页，如果不是有意分页，会多出半页空白',
         '确认是不是有意分页；不需要就删掉它',
       );
+
+    case 'TEMPLATE_TABLE_COUNT':
+    case 'TEMPLATE_DIMENSIONS':
+    case 'TEMPLATE_MERGES':
+    case 'TEMPLATE_HEADER_CHANGED':
+      return build(diagnostic.title, diagnostic.message, '确认校准空表选对后，按原表恢复表头和行列结构');
 
     case 'ROW_HEIGHT_CLIP_RISK':
       return build(
@@ -435,6 +446,13 @@ export function humanizeDiagnostic(diagnostic: Diagnostic, pack: RulePack): Huma
         '文档里还留着批注',
         `${diagnostic.originalValue}，批注会暴露谁在什么时候提了什么意见`,
         '点「一键剥离全部批注」：批注、关系项与类型声明一起清干净，不留悬空引用',
+      );
+
+    case 'AUTHOR_METADATA_RESIDUAL':
+      return build(
+        '文档属性里还留着作者信息',
+        `${diagnostic.originalValue}有记录，别人查看文件属性时就能看到身份信息`,
+        '点「一键清空作者信息」，只清空文档属性中的作者和最后修改者，保留正文和其他属性',
       );
 
     case 'RED_TEMPLATE_HINT_RESIDUAL':

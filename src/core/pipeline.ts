@@ -2,9 +2,9 @@
  * pipeline.ts — orchestration shared by the single-file workbench and the
  * batch reviewer: parse → validate → lossless fix → repack.
  */
-import { applyDiagnosticFixes, parseDocx, rebuildDocx, toDocxBlob } from './docxEngine';
+import { applyDiagnosticFixes, applyDocxOperations, parseDocx, rebuildDocx, toDocxBlob } from './docxEngine';
 import { auditDocumentDeep, validateDocument, withExtraDiagnostics } from './ruleEngine';
-import type { AppliedFix, ParsedDocx, RulePack, ValidationResult } from '../types';
+import type { AppliedFix, DocxOperation, ParsedDocx, RulePack, TemplateBaseline, ValidationResult } from '../types';
 
 export interface Inspection {
   parsed: ParsedDocx;
@@ -20,13 +20,15 @@ export async function inspectBytes(
   bytes: Uint8Array | ArrayBuffer,
   fileName: string,
   pack: RulePack,
+  baseline?: TemplateBaseline,
 ): Promise<Inspection> {
   const parsed = await parseDocx(bytes, fileName);
-  const result = validateDocument(parsed, pack);
+  const result = validateDocument(parsed, pack, baseline);
   return { parsed, result };
 }
 
 export interface DeepInspectionOptions {
+  baseline?: TemplateBaseline;
   /** 盲审敏感词（仅盲审预设生效）。 */
   blindTerms?: readonly string[];
 }
@@ -41,7 +43,7 @@ export async function inspectBytesDeep(
   pack: RulePack,
   options: DeepInspectionOptions = {},
 ): Promise<Inspection> {
-  const inspection = await inspectBytes(bytes, fileName, pack);
+  const inspection = await inspectBytes(bytes, fileName, pack, options.baseline);
   const extra = await auditDocumentDeep(inspection.parsed, pack, options);
   return {
     parsed: inspection.parsed,
@@ -56,16 +58,33 @@ export interface FixOutcome {
   applied: AppliedFix[];
 }
 
-/**
- * Apply every auto-fixable finding, repack, and rename the output when the
- * file name itself was the problem.
- */
+function hiddenWordOperations(result: ValidationResult): DocxOperation[] {
+  const operations: DocxOperation[] = [];
+  for (const { autoFixable, fix } of result.diagnostics) {
+    if (!autoFixable || fix?.type !== 'docxOp') continue;
+    const { kind } = fix.op;
+    if (kind === 'acceptRevisions' || kind === 'stripComments' || kind === 'clearAuthorMetadata') {
+      operations.push(fix.op);
+    }
+  }
+  return operations;
+}
+
+/** 默认只自动清理隐藏信息，全文敏感词替换须另行授权。 */
 export async function fixDocument(
   parsed: ParsedDocx,
   result: ValidationResult,
+  operations = hiddenWordOperations(result),
 ): Promise<FixOutcome> {
   const applied = applyDiagnosticFixes(result.fields, result.diagnostics, parsed);
-  const bytes = await rebuildDocx(parsed);
+  let bytes: Uint8Array;
+  if (operations.length) {
+    const outcome = await applyDocxOperations(parsed, operations, applied.length > 0);
+    bytes = new Uint8Array(outcome.buffer);
+    applied.push(...outcome.applied);
+  } else {
+    bytes = await rebuildDocx(parsed);
+  }
 
   const renameFix = result.diagnostics.find((d) => d.fix?.type === 'rename');
   const fileName =

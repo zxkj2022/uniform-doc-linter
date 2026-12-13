@@ -89,6 +89,7 @@ const OPERATION_LABEL: Record<string, string> = {
   compressTrailingEmptyParagraphs: '一键压扁文末空行',
   acceptRevisions: '一键接受全部修订',
   stripComments: '一键剥离全部批注',
+  clearAuthorMetadata: '一键清空作者信息',
   clearRedTemplateHints: '一键清理红字说明',
   blindDesensitize: '一键无损全文档盲审脱敏',
 };

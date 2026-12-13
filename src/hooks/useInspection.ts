@@ -6,6 +6,7 @@ import type {
   ParsedDocx,
   RulePack,
   SourceFile,
+  TemplateBaseline,
   ValidationResult,
 } from '../types';
 
@@ -26,6 +27,7 @@ export function useInspection(
   source: SourceFile | null,
   pack: RulePack,
   blindTerms: readonly string[] = [],
+  baseline?: TemplateBaseline,
 ): InspectionState {
   const [state, setState] = useState<InspectionState>({
     parsed: null,
@@ -48,8 +50,8 @@ export function useInspection(
 
     const inspection = source.practice
       ? import('../core/realDemos').then(({ inspectPractice }) =>
-          inspectPractice(source.bytes, source.fileName, pack, blindTerms))
-      : inspectBytesDeep(source.bytes, source.fileName, pack, { blindTerms });
+          inspectPractice(source.bytes, source.fileName, pack, blindTerms, baseline))
+      : inspectBytesDeep(source.bytes, source.fileName, pack, { blindTerms, baseline });
     inspection
       .then(({ parsed, result }) => {
         if (cancelled) return;
@@ -80,7 +82,7 @@ export function useInspection(
       cancelled = true;
     };
     // termsKey 让敏感词列表变化时重跑盲审扫描，而不重建解析副作用。
-  }, [source, pack, termsKey]);
+  }, [source, pack, termsKey, baseline]);
 
   return state;
 }
