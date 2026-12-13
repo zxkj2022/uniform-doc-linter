@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { TemplateLibrary } from './TemplateLibrary';
 import {
   AlertTriangle,
   Check,
@@ -60,6 +61,19 @@ export function TemplateHubModal({
     initialScenario ?? BLANK_TEMPLATES[0].id,
   );
   const [group, setGroup] = useState<ScenarioGroupId | 'all'>('all');
+  const [library, setLibrary] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const node = dialog.current!;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    node.showModal();
+    return () => {
+      node.close();
+      document.body.style.overflow = previous;
+    };
+  }, [open]);
   const [downloading, setDownloading] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -100,11 +114,12 @@ export function TemplateHubModal({
   };
 
   return (
-    <div
-      role="dialog"
+    <dialog
+      ref={dialog}
+      onCancel={onClose}
       aria-modal="true"
       aria-label="标准空表与避坑指南"
-      className="fixed inset-0 z-50 flex items-end justify-center bg-ink/40 p-0 sm:items-center sm:p-4"
+      className="fixed inset-0 m-0 flex h-dvh max-h-none w-full max-w-none items-end justify-center bg-ink/40 p-0 backdrop:bg-transparent sm:items-center sm:p-4"
     >
       <div className="card-surface flex max-h-[92dvh] w-full max-w-[1040px] flex-col overflow-hidden">
         <header className="flex items-center gap-2 border-b border-line px-4 py-3">
@@ -122,6 +137,21 @@ export function TemplateHubModal({
           </button>
         </header>
 
+        <nav aria-label="空表类型" className="flex shrink-0 items-center gap-4 border-b border-line px-4">
+          {['通用快捷空表', '高校 / 省级标准空表'].map((label, index) => (
+            <button
+              key={label}
+              type="button"
+              aria-pressed={library === (index === 1)}
+              onClick={() => setLibrary(index === 1)}
+              className="border-b-2 border-transparent py-2.5 text-xs font-medium text-muted hover:text-ink aria-pressed:border-accent aria-pressed:text-accent"
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+
+        {library ? <TemplateLibrary /> : <>
         {/* 9 大场景切换（按「评优资助 / 毕业实践 / 学业深造」轻量分组） */}
         <nav aria-label="9 大场景" className="border-b border-line px-4 py-2.5">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -325,15 +355,18 @@ export function TemplateHubModal({
           </section>
         </div>
 
-        <footer className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-3">
-          <span className="text-2xs text-muted">
-            空表由浏览器本地生成，不上传任何服务器；骨架只提供结构，请填入自己的真实经历。
+        </>}
+        <footer className="flex shrink-0 items-center gap-2 border-t border-line px-4 py-3">
+          <span className="min-w-0 flex-1 text-2xs text-muted">
+            {library
+              ? '按需加载原表，结构预览仅供参考。提交前请核对学校最新通知。'
+              : '空表由浏览器本地生成，不上传任何服务器；骨架只提供结构，请填入自己的真实经历。'}
           </span>
           <Button variant="ghost" size="sm" className="ml-auto" onClick={onClose}>
             关闭
           </Button>
         </footer>
       </div>
-    </div>
+    </dialog>
   );
 }

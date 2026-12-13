@@ -10,7 +10,8 @@ import {
   type DetectResult,
 } from './core/autoDetectPreset';
 import { GENERAL_FALLBACK_RULE_PACK } from './rules/generalFallbackRulePack';
-import { UploadPanel } from './components/UploadPanel';
+import type { RealDemo } from './core/realDemos';
+import { fetchTemplate } from './core/templateLibrary';
 import { expandZip, type RawFile } from './core/batch';
 import { isPdfDocument } from './core/pdfInspector';
 import { parseRuleShareHash } from './core/ruleShare';
@@ -25,6 +26,9 @@ import type { RulePack, SourceFile } from './types';
 /** 标准空表与避坑指南只在用户点开时才加载，不占首屏体积。 */
 const TemplateHubModal = lazy(() =>
   import('./components/TemplateHubModal').then((module) => ({ default: module.TemplateHubModal })),
+);
+const UploadPanel = lazy(() =>
+  import('./components/UploadPanel').then((module) => ({ default: module.UploadPanel })),
 );
 const BatchWorkspace = lazy(() =>
   import('./components/BatchWorkspace').then((module) => ({ default: module.BatchWorkspace })),
@@ -302,6 +306,26 @@ function AppShell() {
     }
   }, []);
 
+  const loadPractice = async (demo: RealDemo) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const { practicePack, blindDemoTerms } = await import('./core/realDemos');
+      const bytes = await fetchTemplate('real-demos', demo.fileName);
+      setAutoNotice(null);
+      setSceneSuggestion(null);
+      setSingleSource({
+        origin: 'demo', label: demo.source, fileName: demo.fileName, bytes,
+        practice: { pack: practicePack(demo), blindTerms: demo.id === 'blind' ? [...blindDemoTerms] : [] },
+      });
+      window.scrollTo({ top: 0 });
+    } catch (error) {
+      setError(error instanceof Error ? error.message : '实战样表加载失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const loadV151Sample = useCallback(async (index: number): Promise<void> => {
     setBusy(true);
     setError(null);
@@ -516,6 +540,7 @@ function AppShell() {
     return sceneModeLabel(sceneMode, detectedPresetId);
   }, [activePresetId, sceneMode, detectedPresetId]);
 
+  const practice = nav === 'student' ? singleSource?.practice : undefined;
   const sharedLabel = sharedNotice
     ? sharedNotice.label ?? getPresetById(sharedNotice.presetId)?.scenario ?? '本院'
     : null;
@@ -525,12 +550,12 @@ function AppShell() {
       <TopBar
         nav={nav}
         onNavChange={handleNavChange}
-        onOpenRules={() => setRulesOpen(true)}
-        sceneLabel={sceneLabel}
+        onOpenRules={practice ? undefined : () => setRulesOpen(true)}
+        sceneLabel={practice?.pack.name ?? sceneLabel}
         sceneAuto={sceneMode === SCENE_MODE_AUTO && activePresetId !== null}
       />
 
-      {sharedNotice && (
+      {!practice && sharedNotice && (
         <div className="border-b border-accent/20 bg-accent/[0.06] px-4 py-2 sm:px-6">
           <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-3 gap-y-1">
             <p className="flex items-center gap-2 text-xs font-medium text-ink">
@@ -719,9 +744,10 @@ function AppShell() {
               />
             ) : (
               <SingleWorkspace
+                key={singleSource.practice?.pack.name}
                 source={singleSource}
-                pack={pack}
-                onAutoDetect={handleSingleAutoDetect}
+                pack={singleSource.practice?.pack ?? pack}
+                onAutoDetect={singleSource.practice ? undefined : handleSingleAutoDetect}
                 onSourceChange={(next) => {
                   setSingleSource(next);
                   if (!next) setReview(null);
@@ -750,6 +776,7 @@ function AppShell() {
           ) : (
             <UploadPanel
               mode="single"
+              onLoadPractice={loadPractice}
               busy={busy}
               error={error}
               activePresetId={activePresetId}

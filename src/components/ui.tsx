@@ -1,6 +1,24 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { loadLibrary } from '../core/templateLibrary';
 import type { Severity } from '../types';
 import { SEVERITY_LABEL } from '../core/diagnostics';
+
+export function LibrarySummary() {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [caption, setCaption] = useState('全国真实高校/省级标准空表');
+  useEffect(() => {
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      observer.disconnect();
+      void loadLibrary().then((data) => {
+        setCaption(`${Object.keys(data.scenario_counts).length} 大场景 · ${data.total_files} 份全国真实高校/省级标准空表`);
+      }).catch(() => { /* 打开目录时可重试 */ });
+    });
+    if (ref.current) observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, []);
+  return <span ref={ref} className="tabular-nums">{caption}</span>;
+}
 
 /* ------------------------------------------------------------------ */
 /* Severity                                                            */
