@@ -1,7 +1,7 @@
 {
   "name": "uniform-grid",
   "private": true,
-  "version": "1.5.4",
+  "version": "1.5.5",
   "description": "UniForm · 格度 — 纯本地 .docx 文档合规质检与无损修复工作台",
   "type": "module",
   "scripts": {
