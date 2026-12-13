@@ -176,7 +176,12 @@ describe('v1.5.2 · GENERAL_FALLBACK_RULE_PACK', () => {
       (item) => item.code === 'DATE_STYLE_MISMATCH',
     );
     expect(styleIssue).toBeTruthy();
-    expect(styleIssue?.expected).toBe('2005.09');
+    expect(styleIssue?.expected).toBe('2005年09月');
+    expect(styleIssue?.severity).toBe('warning');
+    const standard = await buildColdForm('复学申请表', [['出生年月', '2005年09月']]);
+    expect(validateDocument(standard, GENERAL_FALLBACK_RULE_PACK).diagnostics).toContainEqual(
+      expect.objectContaining({ code: 'FIELD_OK', originalValue: '2005年09月' }),
+    );
 
     const irregular = await buildColdForm('复学申请表', [
       ['姓名', '陆知行'],

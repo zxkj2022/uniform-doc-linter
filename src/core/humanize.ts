@@ -259,6 +259,10 @@ export function humanizeDiagnostic(diagnostic: Diagnostic, pack: RulePack): Huma
       );
 
     case 'DATE_STYLE_MISMATCH':
+      if (diagnostic.expected.endsWith('月') && diagnostic.originalValue.includes('/')) {
+        return build('出生年月多写了具体日期', `你写的是「${diagnostic.originalValue}」，这一栏只需写到月份`,
+          `点一下「一键修复」，会统一成「${diagnostic.expected}」`);
+      }
       return build(
         '日期写法和其他人不一样',
         `格式和学院要求不统一（当前要求如 ${yearMonthExample(

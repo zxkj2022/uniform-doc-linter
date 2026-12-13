@@ -177,9 +177,10 @@ describe('ruleEngine · 检出全部预设问题', () => {
     const birth = result.diagnostics.find((d) => d.code === 'DATE_STYLE_MISMATCH');
     expect(birth?.coordinate).toBe('Table 1 · R1C6');
     expect(birth?.severity).toBe('warning');
-    expect(birth?.expected).toBe('2005.09');
-    expect(birth?.message).toContain('当前规则包要求 YYYY.MM 格式');
-    expect(birth?.message).toContain('可在右上角「规则包」切换为 YYYY年MM月');
+    expect(birth?.originalValue).toBe('2005/9/15');
+    expect(birth?.expected).toBe('2005年09月');
+    expect(birth?.message).toContain('去掉斜杠和具体日期');
+    expect(result).toMatchObject({ score: 60, errorCount: 3, warningCount: 1 });
 
     const fileName = result.diagnostics.find((d) => d.code === 'FILE_NAME_INVALID');
     expect(fileName?.fix?.type).toBe('rename');
@@ -291,7 +292,7 @@ describe('14 位学号 · 命名校验与重命名闭环', () => {
 describe('日期格式分级与切换', () => {
   it('默认 YYYY.MM：工整异风格记 Warning，多写日期与夹杂空格记 Error', async () => {
     const cases: { raw: string; code: string; severity: string }[] = [
-      { raw: '2005年04月', code: 'DATE_STYLE_MISMATCH', severity: 'warning' },
+      { raw: '2005年04月', code: 'FIELD_OK', severity: 'pass' },
       { raw: '2005年4月', code: 'DATE_STYLE_MISMATCH', severity: 'warning' },
       { raw: '2005-04', code: 'DATE_STYLE_MISMATCH', severity: 'warning' },
       { raw: '2024年9月1日', code: 'DATE_IRREGULAR', severity: 'error' },
@@ -306,11 +307,11 @@ describe('日期格式分级与切换', () => {
         pack,
       );
       const found = result.diagnostics.find(
-        (d) => d.fieldKey === 'enrollmentDate' && d.code !== 'FIELD_OK',
+        (d) => d.fieldKey === 'enrollmentDate' && d.layer === 'field',
       );
       expect(found?.code, item.raw).toBe(item.code);
       expect(found?.severity, item.raw).toBe(item.severity);
-      expect(found?.autoFixable, item.raw).toBe(true);
+      expect(found?.autoFixable, item.raw).toBe(item.severity !== 'pass');
     }
   });
 
@@ -459,7 +460,10 @@ describe('无损修复闭环', () => {
     expect(after.result.passed).toBe(true);
     expect(after.result.fields.ethnic.value).toBe('汉族');
     expect(after.result.fields.political.value).toBe('共青团员');
-    expect(after.result.fields.birthYearMonth.value).toBe('2005.09');
+    expect(after.result.fields.birthYearMonth.value).toBe('2005年09月');
+    expect(after.result.score).toBe(100);
+    expect(after.parsed.paragraphs.join('')).toContain('YYYY年MM月');
+    expect(after.parsed.paragraphs.join('')).not.toContain('YYYY.MM');
   });
 
   it('不可自动修复的问题保留并如实报告', async () => {

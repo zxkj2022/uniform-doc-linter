@@ -36,9 +36,12 @@ async function checkScore(score) {
 try {
   await page.goto(base, { waitUntil: 'networkidle' });
   assert.deepEqual(requests, []);
-  const entry = button(/标准空表与避坑指南/).first();
+  const entry = page.locator('[aria-label="大一到大四表格索引"]').getByRole('button', { name: /标准空表与避坑指南/ });
   await entry.scrollIntoViewIfNeeded();
-  await entry.getByText(`${Object.keys(index.scenario_counts).length} 大场景 · ${index.total_files} 份全国真实高校/省级标准空表`).waitFor();
+  const badge = entry.getByText(String(index.total_files), { exact: true });
+  assert(await badge.isVisible() && await badge.evaluate((el) => getComputedStyle(el).fontVariantNumeric === 'tabular-nums'));
+  assert(await entry.evaluate((el) => getComputedStyle(el).backgroundColor === 'rgb(255, 255, 255)' && getComputedStyle(el).borderWidth === '1px'));
+  await page.getByRole('button', { name: new RegExp(`标准空表与避坑指南.*${Object.keys(index.scenario_counts).length} 大场景 · ${index.total_files} 份全国真实高校/省级标准空表`) }).waitFor();
   await entry.click();
   await button(/一键下载标准/).waitFor();
   await button('高校 / 省级标准空表').click();

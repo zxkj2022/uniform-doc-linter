@@ -348,7 +348,7 @@ export function RuleDrawer({
                     ariaLabel="日期写法"
                     value={pack.dates.targetFormat}
                     onChange={(targetFormat) =>
-                      commit({ ...pack, dates: { ...pack.dates, targetFormat } })
+                      commit({ ...pack, dates: { targetFormat, ...(targetFormat === 'YYYY.MM' && { locked: true }) } })
                     }
                     options={DATE_TARGET_FORMATS.map((format) => ({
                       value: format,

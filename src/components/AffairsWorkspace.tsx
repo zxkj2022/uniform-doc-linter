@@ -33,10 +33,14 @@ import { downloadAuditCsv } from '../core/csvExport';
 import { describeTemplate, resolveNaming } from '../core/fileNaming';
 import { humanizeDiagnostic } from '../core/humanize';
 import { exportNoticeCard } from '../core/noticeCardExport';
-import { applyRuleChanges, compileNoticeLocally } from '../core/noticeCompiler';
+import { applyRuleChanges, compileNoticeLocally, detectNoticeScenario } from '../core/noticeCompiler';
+import { cleanNotice } from '../core/noticeExtraction';
 import { maskFileName, maskValidationResult } from '../core/privacyMask';
 import { generateQrSvg } from '../core/qrCode';
-import { buildRuleOverrides, buildRuleShareUrl } from '../core/ruleShare';
+import { buildRuleOverrides, buildRuleShareUrl, parseRuleShareHash } from '../core/ruleShare';
+import { NoticeImport } from './NoticeImport';
+import { NoticeSamples } from './NoticeSamples';
+import { CHECKLIST_GROUPS, emptyChecklist } from '../core/noticeChecklist';
 import { yearMonthExample } from '../core/ruleEngine';
 import { useBatch } from '../hooks/useBatch';
 import { usePrivacyMask } from '../hooks/usePrivacyMask';
@@ -134,7 +138,9 @@ export function AffairsWorkspace({
   const [noticeText, setNoticeText] = useState('');
   /** 被取消勾选的规则（按 patch 内容记忆，通知或规则包变化后依然准确）。 */
   const [disabledKeys, setDisabledKeys] = useState<string[]>([]);
-  const [collegeLabel, setCollegeLabel] = useState('');
+  const [publisher, setPublisher] = useState<string | null>(null);
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  const [omitted, setOmitted] = useState<string[]>([]);
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [shareStatus, setShareStatus] = useState<string | null>(null);
   const [applyStatus, setApplyStatus] = useState<string | null>(null);
@@ -166,17 +172,27 @@ export function AffairsWorkspace({
     [compiled, disabledKeys],
   );
 
-  const handleNotice = (value: string): void => {
+  const collegeLabel = publisher ?? compiled.publisher;
+  const handleNotice = (value: string, label?: string): void => {
+    setPublisher(label ?? null);
+    setEdits({});
+    setOmitted([]);
+    setDisabledKeys([]);
     setNoticeText(value);
     setApplyStatus(null);
     // 粘贴 / 编辑原文时直接进入编辑视图，方便继续改。
     setNoticeView('edit');
   };
 
+  const handleSample = (text: string, label: string): void => {
+    const scenario = detectNoticeScenario(cleanNotice(text));
+    if (scenario && scenario.presetId !== basePresetId) onPresetChange(scenario.presetId);
+    handleNotice(text, label);
+  };
+
   /** 载入演示通知：直接进入「原文溯源高亮视图」，一眼看到命中片段。 */
   const handleDemoNotice = (value: string): void => {
-    setNoticeText(value);
-    setApplyStatus(null);
+    handleNotice(value);
     setNoticeView('trace');
   };
 
@@ -250,10 +266,9 @@ export function AffairsWorkspace({
   }, [changes, pack]);
 
   const handleApply = (): void => {
-    if (!compiledPack.pack || enabledCount === 0) return;
-    onApplyPack(compiledPack.pack);
-    setApplyStatus(`已把 ${enabledCount} 条要求写进本院标准，正在生效`);
-    toast(`已应用 ${enabledCount} 条规则到本院标准`, 'success');
+    if (enabledCount && compiledPack.pack) onApplyPack(compiledPack.pack);
+    setApplyStatus(`已确认 ${enabledCount} 条格式规则和 ${itemCount} 条核对提醒`);
+    toast('已确认本院标准，可生成专属链接', 'success');
 
     // 步骤衔接：写入成功后平滑滚动到第二步，并给卡片约 1.2s 轻量高亮边框反馈。
     const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
@@ -262,14 +277,37 @@ export function AffairsWorkspace({
     window.setTimeout(() => setSecondStepHighlight(false), 1200);
   };
 
+  const checklist = useMemo(() => {
+    const result = emptyChecklist();
+    for (const { key } of CHECKLIST_GROUPS) {
+      compiled.checklist[key].forEach((item, index) => {
+        const id = `${key}-${index}`;
+        const value = (edits[id] ?? item).trim();
+        if (!omitted.includes(id) && value) result[key].push(value);
+      });
+    }
+    return result;
+  }, [compiled, edits, omitted]);
+  const itemCount = Object.values(checklist).flat().length;
+  useEffect(() => {
+    setShareStatus(null);
+    setShareUrl(null);
+    setCardStatus(null);
+  }, [pack, collegeLabel, checklist, changes]);
+
   const handleGenerateLink = (): void => {
     try {
       const url = buildRuleShareUrl(
-        { pack, presetId: basePresetId, label: collegeLabel },
+        { pack: compiledPack.pack ?? pack, presetId: basePresetId, label: collegeLabel, checklist },
         window.location.href,
       );
+      const decoded = parseRuleShareHash(new URL(url).hash);
+      if (decoded.status !== 'ok') throw new Error('链接校验失败，请检查格式要求');
+      const saved = Object.values(decoded.rule.checklist ?? {}).flat().length;
       setShareUrl(url);
-      setShareStatus('专属自查链接已生成，发到班级群即可全院统一尺子');
+      setShareStatus(saved < itemCount
+        ? `已生成链接，去重并精简至 ${saved} / ${itemCount} 项。请核对下方清单，必要时缩短内容后重新生成。`
+        : '专属自查链接已生成，发到班级群即可全院统一尺子');
     } catch (error) {
       setShareUrl(null);
       setShareStatus(error instanceof Error ? error.message : '链接生成失败');
@@ -487,10 +525,10 @@ export function AffairsWorkspace({
       {/* ================= 模块 A ================= */}
       <section aria-label="发布本院检查标准" className="mt-6 grid gap-4 lg:grid-cols-12">
         {/* ---------------- 左：通知原文（溯源高亮视图 ↔ 编辑原文） ---------------- */}
-        <div className="card-surface p-5 lg:col-span-6">
+        <div className="card-surface min-w-0 p-4 sm:p-5 lg:col-span-6">
           <div className="flex flex-wrap items-center gap-2">
             <FileCode2 className="h-4 w-4 text-accent" strokeWidth={1.75} aria-hidden />
-            <h2 className="text-sm font-semibold text-ink">第一步 · 粘贴群通知，生成本院标准</h2>
+            <h2 className="text-sm font-semibold text-ink">第一步 · 导入通知，生成本院标准</h2>
             <div className="ml-auto flex flex-wrap gap-1.5">
               {DEMO_NOTICES.map((notice) => (
                 <Button key={notice.id} size="sm" onClick={() => handleDemoNotice(notice.text)}>
@@ -500,8 +538,10 @@ export function AffairsWorkspace({
             </div>
           </div>
 
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <span className="text-2xs text-muted">通知原文</span>
+          <NoticeImport onText={handleNotice} />
+          <NoticeSamples onLoad={handleSample} />
+          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+            <span className="text-xs font-medium text-ink">通知原文</span>
             <button
               type="button"
               onClick={() => setNoticeView((view) => (view === 'trace' ? 'edit' : 'trace'))}
@@ -558,20 +598,29 @@ export function AffairsWorkspace({
         </div>
 
         {/* ---------------- 右：解析出的规则卡片 ---------------- */}
-        <div className="card-surface p-5 lg:col-span-6">
+        <div className="card-surface min-w-0 p-4 sm:p-5 lg:col-span-6">
           <div className="flex items-center gap-2">
             <SlidersHorizontal className="h-4 w-4 text-accent" strokeWidth={1.75} aria-hidden />
             <h2 className="text-sm font-semibold text-ink">识别出的检查要求</h2>
-            <span className="tabular ml-auto font-mono text-2xs text-subtle">
-              {changes.length} 条
+            <span className="tabular ml-auto font-mono text-xs text-slate-600">
+              已选 {enabledCount + itemCount} 条
             </span>
           </div>
 
+          {compiled.suggestedPresetId && (
+            <p className="mt-3 flex flex-wrap items-center gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+              识别场景 · {getPresetById(compiled.suggestedPresetId)?.scenario}
+              {compiled.suggestedPresetId !== basePresetId && (
+                <button type="button" onClick={() => onPresetChange(compiled.suggestedPresetId!)} className="font-medium text-accent hover:underline">切换到此预设</button>
+              )}
+            </p>
+          )}
+          <h3 className="mt-4 text-xs font-semibold text-ink">格式规范</h3>
           {changes.length === 0 ? (
             <p className="mt-3 text-2xs leading-relaxed text-muted">
               {noticeText.trim() === ''
                 ? '粘贴通知或点左侧演示按钮，识别出的要求会实时出现在这里。'
-                : '没识别出可确定的格式要求，可换个说法试试（命名、日期、字数、跨页、学号位数、字体）。'}
+                : '没有需要改写的格式规则，沿用当前预设。'}
             </p>
           ) : (
             <ul className="mt-3 space-y-2">
@@ -623,14 +672,49 @@ export function AffairsWorkspace({
             </ul>
           )}
 
+          {noticeText.trim() && (
+            <div className="mt-4 space-y-2" aria-label="通知要点确认">
+              <p className="text-xs leading-5 text-slate-600">勾选要分享的提醒，点击文字可微调。以下要点只供核对，不参与评分。</p>
+              {CHECKLIST_GROUPS.map(({ key, label }) => {
+                const values = compiled.checklist[key];
+                if (key === 'other' && !values.length) return null;
+                return (
+                  <section key={key} aria-label={label} className="rounded-xl border border-slate-200 bg-white p-3">
+                    <h3 className="flex items-center justify-between gap-2 text-xs font-semibold text-ink">
+                      {label}
+                      <span className="font-mono font-normal tabular-nums text-slate-500">{checklist[key].length} / {values.length}</span>
+                    </h3>
+                    {key === 'dates' && values.some((item) => /申请时间|签名|签字/.test(item)) && (
+                      <p className="mt-2 rounded-md bg-blue-50 px-2 py-1 text-xs text-blue-800">校对提醒 · 请核对表中申请和签字日期</p>
+                    )}
+                    {!values.length && <p className="mt-2 text-xs text-slate-500">未识别到明确要求</p>}
+                    {values.map((value, index) => {
+                      const id = `${key}-${index}`;
+                      const name = `${label}第 ${index + 1} 项`;
+                      const text = edits[id] ?? value;
+                      return (
+                        <div key={id} className="mt-1.5 flex min-w-0 items-start gap-2">
+                          <input type="checkbox" className="mt-2 shrink-0 accent-blue-600" aria-label={`分享${name}`} checked={!omitted.includes(id)}
+                            onChange={(event) => setOmitted(event.target.checked ? omitted.filter((item) => item !== id) : [...omitted, id])} />
+                          <textarea value={text} rows={Math.ceil(text.length / 25) || 1} maxLength={80} aria-label={name}
+                            onChange={(event) => setEdits({ ...edits, [id]: event.target.value })}
+                            className="min-w-0 flex-1 resize-y rounded-md border border-transparent bg-slate-50 px-2 py-1 text-xs leading-5 text-slate-700 hover:border-slate-200 focus:border-accent focus:bg-white" />
+                        </div>
+                      );
+                    })}
+                  </section>
+                );
+              })}
+            </div>
+          )}
           <div className="mt-4 flex flex-wrap items-center gap-2">
             <Button
               variant="primary"
               onClick={handleApply}
-              disabled={enabledCount === 0 || !compiledPack.pack}
+              disabled={enabledCount + itemCount === 0 || !!compiledPack.error}
               icon={<Check className="h-4 w-4" strokeWidth={1.75} aria-hidden />}
             >
-              写入本院标准（已选 {enabledCount} 条）
+              写入本院标准（已选 {enabledCount + itemCount} 条）
             </Button>
             <Button
               onClick={onResetToPreset}
@@ -697,7 +781,7 @@ export function AffairsWorkspace({
             type="text"
             value={collegeLabel}
             maxLength={40}
-            onChange={(event) => setCollegeLabel(event.target.value)}
+            onChange={(event) => setPublisher(event.target.value)}
             placeholder="例如：机电学院学工办"
             className="mt-1 w-full rounded-lg border border-line bg-canvas px-3 py-2 text-xs text-ink placeholder:text-muted focus:border-accent focus:bg-surface"
           />
@@ -705,6 +789,7 @@ export function AffairsWorkspace({
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <Button
               variant="primary"
+              disabled={!!compiledPack.error}
               onClick={handleGenerateLink}
               icon={<Link2 className="h-4 w-4" strokeWidth={1.75} aria-hidden />}
             >

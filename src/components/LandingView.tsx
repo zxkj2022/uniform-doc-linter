@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   Check,
@@ -14,7 +14,6 @@ import {
   type ScenarioGroupId,
 } from '../core/templateGenerator';
 import { BrandLogo } from './BrandLogo';
-import { LibrarySummary, LocalOnlyNote } from './ui';
 
 /* ------------------------------------------------------------------ */
 /* 演示数据：3 处必须改 + 1 处建议改，3 秒立住产品记忆点                  */
@@ -36,7 +35,7 @@ const DEMO_ROWS: DemoRow[] = [
   },
   { label: '民族', before: '汉', after: '汉族', issue: '少写了一个「族」字' },
   { label: '政治面貌', before: '团员', after: '共青团员', issue: '写的是简称' },
-  { label: '出生年月', before: '2005年9月', after: '2005.09', issue: '写法和其他人不一样' },
+  { label: '出生年月', before: '2005/9/15', after: '2005年09月', issue: '只需填写年月，月份要补足两位' },
 ];
 
 interface LandingViewProps {
@@ -232,6 +231,17 @@ function HeroCompareSlider() {
   );
 }
 
+const SCENARIO_CARDS = SCENARIO_MATRIX.map((entry, index) => ({
+  ...entry,
+  number: String(index + 1).padStart(2, '0'),
+  group: scenarioGroupOfPreset(entry.presetId),
+}));
+const SCENARIO_FILTERS = [
+  { id: 'all' as const, label: `全部 ${SCENARIO_CARDS.length} 类` },
+  ...SCENARIO_GROUPS,
+];
+const VERIFIED_TEMPLATE_COUNT = 90;
+
 export function LandingView({
   onEnterStudent,
   onWatchDemo,
@@ -242,13 +252,7 @@ export function LandingView({
   busy,
 }: LandingViewProps) {
   const [group, setGroup] = useState<ScenarioGroupId | 'all'>('all');
-  const matrix = useMemo(
-    () =>
-      group === 'all'
-        ? SCENARIO_MATRIX
-        : SCENARIO_MATRIX.filter((entry) => scenarioGroupOfPreset(entry.presetId) === group),
-    [group],
-  );
+  const matrix = group === 'all' ? SCENARIO_CARDS : SCENARIO_CARDS.filter((entry) => entry.group === group);
 
   const roles = [
     {
@@ -353,96 +357,108 @@ export function LandingView({
         </ul>
       </section>
 
-      {/* ---------------- 第 3 屏：9 类高频表格（杂志编排式双栏清单） ---------------- */}
-      <section aria-label="大一到大四表格索引" className="border-t border-line py-12 sm:py-16">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h2 className="text-xl font-semibold tracking-tight text-ink tabular-nums sm:text-2xl">
+      {/* ---------------- 第 3 屏：9 类高频表格 ---------------- */}
+      <section aria-label="大一到大四表格索引" className="border-t border-slate-200/80 py-10 sm:py-12">
+        <div className="flex flex-col items-start justify-between gap-4 md:flex-row">
+          <div className="min-w-0">
+            <h2 className="font-sans text-xl font-bold tracking-tight text-[#0F172A] sm:text-2xl">
               大一到大四 · 9 张最常翻车的表
             </h2>
-            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted">
-              点哪张就自动切换到对应的检查标准，直接进入体检；「懒人直传 · 自动认表」也可以什么都不选。
+            <p className="mt-2 text-sm leading-6 text-slate-600">
+              选一张表，按对应标准自查。也可以直接上传，让系统自动认表。
             </p>
           </div>
           <button
             type="button"
+            aria-haspopup="dialog"
             onClick={onOpenTemplateHub}
-            className="inline-flex items-center gap-1.5 rounded-[10px] text-xs font-medium text-muted underline-offset-4 hover:text-ink hover:underline"
+            className="group inline-flex max-w-full flex-none items-center gap-2 rounded-xl border border-slate-200/90 bg-white px-4 py-3 text-sm font-semibold text-[#0F172A] shadow-sm hover:border-[#2563EB]/45 motion-safe:transition-[all] motion-safe:duration-[180ms]"
           >
-            <FileText className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
-            <span className="text-left">
-              <span className="block font-semibold text-ink">标准空表与避坑指南</span>
-              <LibrarySummary />
+            <FileText className="h-4 w-4 shrink-0 text-[#2563EB]" strokeWidth={1.75} aria-hidden />
+            <span>标准空表与避坑指南</span>
+            <span className="rounded-[6px] bg-blue-50 px-1.5 py-0.5 font-mono text-xs tabular-nums text-[#2563EB]" aria-hidden>
+              {VERIFIED_TEMPLATE_COUNT}
             </span>
+            <span className="sr-only">{SCENARIO_CARDS.length} 大场景 · {VERIFIED_TEMPLATE_COUNT} 份全国真实高校/省级标准空表</span>
+            <ArrowRight
+              className="h-4 w-4 shrink-0 text-slate-500 group-hover:text-[#2563EB] motion-safe:transition-[color,transform] motion-safe:duration-[180ms] motion-safe:group-hover:translate-x-0.5"
+              strokeWidth={1.75}
+              aria-hidden
+            />
           </button>
         </div>
 
-        <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1.5">
-          <button
-            type="button"
-            aria-pressed={group === 'all'}
-            onClick={() => setGroup('all')}
-            className={`rounded-[10px] text-xs font-medium tabular-nums ${
-              group === 'all' ? 'text-accent underline underline-offset-4' : 'text-subtle hover:text-ink'
-            }`}
-          >
-            全部 9 类
-          </button>
-          {SCENARIO_GROUPS.map((item) => (
+        <div
+          role="group"
+          aria-label="按场景筛选"
+          className="mt-5 flex w-fit max-w-full flex-wrap items-center gap-0.5 rounded-[10px] bg-slate-200/60 p-1"
+        >
+          {SCENARIO_FILTERS.map((item) => (
             <button
               key={item.id}
               type="button"
               aria-pressed={group === item.id}
               onClick={() => setGroup(item.id)}
-              className={`rounded-[10px] text-xs font-medium tabular-nums ${
-                group === item.id ? 'text-accent underline underline-offset-4' : 'text-subtle hover:text-ink'
-              }`}
+              className="rounded-[7px] px-2 py-1.5 text-xs font-medium leading-5 text-slate-600 hover:text-[#0F172A] aria-pressed:bg-white aria-pressed:text-[#0F172A] aria-pressed:shadow-sm sm:px-3.5 sm:text-[13px]"
             >
               {item.label}
             </button>
           ))}
         </div>
 
-        <ol className="mt-6 grid gap-x-10 border-t border-line sm:grid-cols-2">
-          {matrix.map((entry, index) => (
-            <li key={entry.presetId} className="border-b border-line">
+        <ol className="mt-4 grid grid-cols-1 gap-4 md:auto-rows-fr md:grid-cols-2 lg:grid-cols-3 lg:gap-x-5">
+          {matrix.map((entry) => (
+            <li key={entry.presetId} className="min-w-0">
               <button
                 type="button"
+                data-preset-id={entry.presetId}
                 onClick={() => onPickPreset(entry.presetId)}
-                className="group flex w-full items-start gap-4 rounded-[10px] py-4 text-left hover:bg-canvas"
+                className="group flex h-full w-full flex-col items-stretch justify-between gap-4 rounded-2xl border border-slate-200/80 bg-white p-5 text-left hover:border-[#2563EB]/40 motion-safe:transition-[all] motion-safe:duration-[180ms] motion-safe:hover:-translate-y-0.5"
               >
-                <span className="tabular-nums pt-1 font-mono text-2xs text-subtle">
-                  {String(index + 1).padStart(2, '0')}
+                <span>
+                  <span className="flex items-center gap-2">
+                    <span className="inline-flex h-6 w-9 items-center justify-center rounded-full bg-blue-50 font-mono text-xs font-semibold tabular-nums text-[#2563EB]" aria-hidden>
+                      {entry.number}
+                    </span>
+                    <span className="rounded-[6px] bg-slate-100 px-2 py-0.5 text-2xs font-medium text-slate-600">
+                      {entry.grade}
+                    </span>
+                    <ArrowRight
+                      className="ml-auto h-4 w-4 shrink-0 text-slate-400 group-hover:text-[#2563EB] motion-safe:transition-[color,transform] motion-safe:duration-[180ms] motion-safe:group-hover:translate-x-0.5"
+                      strokeWidth={1.75}
+                      aria-hidden
+                    />
+                  </span>
+                  <span className="mt-3 block text-base font-bold leading-6 text-[#0F172A]">{entry.title}</span>
+                  <span className="mt-1 block text-sm leading-5 text-slate-600">{entry.tagline}</span>
                 </span>
-                <span className="min-w-0 flex-1">
-                  <span className="flex flex-wrap items-baseline gap-2">
-                    <span className="text-sm font-semibold text-ink">{entry.title}</span>
-                    <span className="text-2xs text-subtle tabular-nums">{entry.grade}</span>
-                  </span>
-                  <span className="mt-1 block text-xs leading-relaxed text-muted">
-                    {entry.tagline}
-                  </span>
-                  <span className="mt-1.5 flex items-start gap-1.5 text-2xs leading-relaxed text-muted">
-                    <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-warning" aria-hidden />
-                    最易踩坑：{entry.pitfall}
-                  </span>
+                <span className="flex items-center gap-1.5 rounded-[10px] border border-slate-100 bg-slate-50 px-3 py-2 text-xs leading-5 text-slate-600">
+                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" aria-hidden />
+                  <span>最易踩坑：{entry.pitfall}</span>
                 </span>
-                <ArrowRight
-                  className="mt-1 h-4 w-4 shrink-0 text-subtle group-hover:text-ink motion-safe:transition-transform motion-safe:duration-200 motion-safe:group-hover:translate-x-0.5"
-                  strokeWidth={1.75}
-                  aria-hidden
-                />
               </button>
             </li>
           ))}
         </ol>
       </section>
 
-      <footer className="border-t border-line pt-6">
-        <LocalOnlyNote />
-        <p className="mt-2 text-2xs leading-relaxed text-subtle">
-          UniForm · 格度 — 全部解析、校验与修复都在你自己的浏览器内存里完成，文档不会上传到任何服务器。
-        </p>
+      <footer className="flex flex-col items-start justify-between gap-4 border-t border-slate-200/80 pt-6 lg:flex-row lg:items-center">
+        <div className="min-w-0">
+          <p className="flex items-center gap-1.5 text-sm font-bold tracking-tight text-[#0F172A]">
+            <BrandLogo size={20} />
+            格度 <span className="font-mono text-xs font-medium tracking-normal text-slate-600">UniForm</span>
+          </p>
+          <p className="mt-1.5 text-xs leading-5 text-slate-600">
+            学生表格只在本机浏览器中检查和修复，姓名、学号等个人信息不会上传。
+          </p>
+        </div>
+        <ul className="grid w-fit max-w-full grid-cols-1 gap-2 text-center font-mono text-2xs tabular-nums text-slate-600 min-[340px]:grid-cols-2 min-[500px]:grid-cols-3">
+          {['纯本地零上传', '原地无损 XML 写回', `${VERIFIED_TEMPLATE_COUNT} 份高校与省标验证`].map((label) => (
+            <li key={label} className="rounded-[7px] border border-slate-200/80 bg-white px-2.5 py-1">
+              {label}
+            </li>
+          ))}
+        </ul>
       </footer>
     </div>
   );

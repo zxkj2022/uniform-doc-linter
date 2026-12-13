@@ -15,6 +15,7 @@ import { fetchTemplate } from './core/templateLibrary';
 import { expandZip, type RawFile } from './core/batch';
 import { isPdfDocument } from './core/pdfInspector';
 import { parseRuleShareHash } from './core/ruleShare';
+import { CHECKLIST_GROUPS, type NoticeChecklist } from './core/noticeChecklist';
 import { PrivacyMaskProvider } from './hooks/usePrivacyMask';
 import { DEFAULT_PRESET_ID, getDefaultPreset, getPresetById } from './rules/presets';
 import type { RulePack, SourceFile } from './types';
@@ -65,9 +66,34 @@ const DOC_PATTERN = /\.doc$/i;
 const PDF_PATTERN = /\.pdf$/i;
 const ZIP_PATTERN = /\.zip$/i;
 
-interface SharedNotice {
-  label: string | null;
-  presetId: string;
+type SharedNotice = Pick<import('./core/ruleShare').SharedRule, 'label' | 'presetId' | 'checklist'>;
+
+function SharedChecklist({ items }: { items: NoticeChecklist }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" aria-expanded={open} aria-controls="notice-checklist" onClick={() => setOpen(!open)}
+        className="ml-auto rounded-full border border-accent/20 bg-white px-3 py-1.5 text-xs font-medium text-accent hover:border-accent/50">
+        {open ? '收起' : '查看'}本院通知要点与装袋清单
+      </button>
+      <section id="notice-checklist" aria-label="本院通知要点与装袋清单" hidden={!open} className="w-full py-2">
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {CHECKLIST_GROUPS.map(({ key, label }) => items[key].length > 0 && (
+            <fieldset key={key} className="min-w-0 rounded-xl border border-slate-200 bg-white p-3 text-xs">
+              <legend className="sr-only">{label}</legend>
+              <h3 className="mb-1 font-semibold text-ink">{label}</h3>
+              {items[key].map((value) => (
+                <label key={value} className="flex cursor-pointer items-start gap-2 py-1.5 leading-5 text-slate-700">
+                  <input type="checkbox" className="peer mt-1 shrink-0 accent-blue-600" />
+                  <span className="break-all peer-checked:text-slate-500 peer-checked:line-through">{value}</span>
+                </label>
+              ))}
+            </fieldset>
+          ))}
+        </div>
+      </section>
+    </>
+  );
 }
 
 function clearRuleHash(): void {
@@ -264,7 +290,7 @@ function AppShell() {
       setDetectedPresetId(null);
       // 与预设完全一致时仍可视为该预设；有任何定制则标记为自定义标准。
       setActivePresetId(Object.keys(parsed.rule.overrides).length === 0 ? parsed.rule.presetId : null);
-      setSharedNotice({ label: parsed.rule.label, presetId: parsed.rule.presetId });
+      setSharedNotice({ label: parsed.rule.label, presetId: parsed.rule.presetId, checklist: parsed.rule.checklist });
       setShareWarning(null);
       setNav('student');
     };
@@ -577,6 +603,9 @@ function AppShell() {
             >
               恢复默认
             </button>
+            {sharedNotice.checklist && (nav === 'student' || nav === 'monitor') && (
+              <SharedChecklist items={sharedNotice.checklist} />
+            )}
           </div>
         </div>
       )}

@@ -382,8 +382,9 @@ function checkYearMonthField(
   extraction: FieldExtraction,
   out: DiagnosticCollector,
 ): void {
-  const target = pack.dates.targetFormat;
   const value = extraction.value.trim();
+  const target = !pack.dates.locked && pack.dates.targetFormat === 'YYYY.MM' && /^\d{4}年\d{1,2}月$/.test(value)
+    ? 'YYYY年MM月' : pack.dates.targetFormat;
   const base = fieldBase(field, extraction);
   const parsed = parseYearMonth(value, target);
 
@@ -421,7 +422,10 @@ function checkYearMonthField(
     ? { type: 'cellText' as const, fieldKey: field.key, newValue: parsed.canonical }
     : undefined;
 
-  if (parsed.irregular) {
+  // 出生年月中的完整斜杠日期可无歧义地收敛到中文年月，作为可修复的格式建议。
+  const extraDay = field.key === 'birthYearMonth' && target === 'YYYY年MM月' &&
+    parsed.style === 'slash' && parsed.irregular === 'hasDay';
+  if (parsed.irregular && !extraDay) {
     out.add({
       ...base,
       code: 'DATE_IRREGULAR',
@@ -443,7 +447,7 @@ function checkYearMonthField(
     layer: 'field',
     severity: 'warning',
     expected: parsed.canonical,
-    message: `当前规则包要求 ${target} 格式（可在右上角「规则包」切换为 ${alternativeDateFormats(
+    message: extraDay ? `出生年月只需写到月份，请去掉斜杠和具体日期，写为“${parsed.canonical}”` : `当前规则包要求 ${target} 格式（可在右上角「规则包」切换为 ${alternativeDateFormats(
       target,
     )}），建议统一为“${parsed.canonical}”`,
     autoFixable: fixable,
@@ -1985,6 +1989,10 @@ export function withExtraDiagnostics(
 export function validateDocument(parsed: ParsedDocx, pack: RulePack): ValidationResult {
   const started = performance.now();
   const out = new DiagnosticCollector();
+  if (!pack.dates.locked && pack.dates.targetFormat === 'YYYY.MM' &&
+    parsed.paragraphs.some((line) => /(?:日期|年月)[^。；]{0,16}YYYY\s*年\s*MM\s*月/.test(line))) {
+    pack = { ...pack, dates: { targetFormat: 'YYYY年MM月' } };
+  }
   const fields = extractFields(parsed, pack.fields);
 
   const suggestedFileName = checkFileName(pack, parsed, fields, out);

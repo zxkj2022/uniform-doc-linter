@@ -90,8 +90,8 @@ export function resetPdfJsCache(): void {
 
 export interface PdfDocumentHandle {
   pageCount: number;
-  /** 抽取指定页（1 起）的纯文本。 */
-  pageText(pageNumber: number): Promise<string>;
+  /** 通知导入可保留行尾，终稿校验默认仍拼接为连续文本。 */
+  pageText(pageNumber: number, preserveLineBreaks?: boolean): Promise<string>;
   /** 把指定页渲染到给定 canvas，返回实际像素尺寸。 */
   renderPage(canvas: HTMLCanvasElement, pageNumber: number, targetWidth: number): Promise<{ width: number; height: number }>;
   destroy(): Promise<void>;
@@ -116,11 +116,11 @@ export async function openPdfDocument(input: ArrayBuffer | Uint8Array): Promise<
 
   return {
     pageCount: doc.numPages,
-    async pageText(pageNumber: number): Promise<string> {
+    async pageText(pageNumber: number, preserveLineBreaks = false): Promise<string> {
       const page = await doc.getPage(pageNumber);
       const content = await page.getTextContent();
       return content.items
-        .map((item) => ('str' in item ? item.str : ''))
+        .map((item) => ('str' in item ? item.str + (preserveLineBreaks && item.hasEOL ? '\n' : '') : ''))
         .join('')
         .replace(/\u00a0/g, ' ');
     },
@@ -382,9 +382,11 @@ function checkDates(fullText: string, pack: RulePack, out: Diagnostic[]): void {
 
     const parsed = parseYearMonth(raw, target);
     if (!parsed.ok) continue;
-    if (parsed.canonical === raw) {
+    const chineseMonth = !pack.dates.locked && /^\d{4}年\d{2}月$/.test(raw);
+    if (parsed.canonical === raw || chineseMonth) {
+      const format = chineseMonth ? 'YYYY年MM月' : target;
       out.push(
-        baseDiagnostic('FIELD_OK', 'pass', '日期写法', raw, target, `日期符合 ${target} 格式`),
+        baseDiagnostic('FIELD_OK', 'pass', '日期写法', raw, format, `日期符合 ${format} 格式`),
       );
       continue;
     }
