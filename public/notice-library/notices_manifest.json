@@ -1,0 +1,277 @@
+{
+  "project": "UniForm · 格度 — 9 大高校场景官方通知源文件库",
+  "total_files": 26,
+  "scenario_counts": {
+    "01_困难认定": 1,
+    "02_奖助学金": 4,
+    "03_评优评先": 2,
+    "04_入党推优": 2,
+    "05_毕业登记与就业推荐": 4,
+    "06_毕业实习与大创": 3,
+    "07_毕业论文流程": 3,
+    "08_盲审脱敏与送审": 5,
+    "09_教务与学籍异动": 2
+  },
+  "notices": [
+    {
+      "scenario": "01_困难认定",
+      "filename": "重庆大学_关于做好2025_2026学年家庭经济困难学生认定工作的通知.pdf",
+      "format": "pdf",
+      "size_kb": 153.3,
+      "text_chars": 1348,
+      "arcname": "原文_PDF与DOCX/01_困难认定/重庆大学_关于做好2025_2026学年家庭经济困难学生认定工作的通知.pdf",
+      "txt_arcname": "纯文本_可直接喂给noticeCompiler/01_困难认定/重庆大学_关于做好2025_2026学年家庭经济困难学生认定工作的通知.txt",
+      "source_url": "https://lac.cqu.edu.cn/__local/1/1E/93/8F50452FC1D9C5472CD2F98A497_8CD3F8C5_2651F.pdf"
+    },
+    {
+      "scenario": "02_奖助学金",
+      "filename": "江苏省教育厅_关于做好2024年普通高校国家奖学金国家励志奖学金有关工作的通知.pdf",
+      "format": "pdf",
+      "size_kb": 411.9,
+      "text_chars": 3768,
+      "arcname": "原文_PDF与DOCX/02_奖助学金/江苏省教育厅_关于做好2024年普通高校国家奖学金国家励志奖学金有关工作的通知.pdf",
+      "txt_arcname": "纯文本_可直接喂给noticeCompiler/02_奖助学金/江苏省教育厅_关于做好2024年普通高校国家奖学金国家励志奖学金有关工作的通知.txt",
+      "source_url": "https://xsc.lygsf.edu.cn/_upload/article/files/8a/26/6d9569ae4f5ab246f306925ae12d/a94f3469-a639-4720-a822-bb79df24864a.pdf"
+    },
+    {
+      "scenario": "02_奖助学金",
+      "filename": "湖北科技学院_关于做好2025年国家励志奖学金和国家助学金评审工作的通知.pdf",
+      "format": "pdf",
+      "size_kb": 246.1,
+      "text_chars": 4396,
+      "arcname": "原文_PDF与DOCX/02_奖助学金/湖北科技学院_关于做好2025年国家励志奖学金和国家助学金评审工作的通知.pdf",
+      "txt_arcname": "纯文本_可直接喂给noticeCompiler/02_奖助学金/湖北科技学院_关于做好2025年国家励志奖学金和国家助学金评审工作的通知.txt",
+      "source_url": "https://xg.hbust.edu.cn/__local/9/9B/34/F43D5CE2C3440A21B671447AB6D_8650E0E5_3D871.pdf"
+    },
+    {
+      "scenario": "02_奖助学金",
+      "filename": "杭州师范大学_国家奖学金申报材料填写说明及样表.docx",
+      "format": "docx",
+      "size_kb": 41.9,
+      "text_chars": 3555,
+      "arcname": "原文_PDF与DOCX/02_奖助学金/杭州师范大学_国家奖学金申报材料填写说明及样表.docx",
+      "txt_arcname": "纯文本_可直接喂给noticeCompiler/02_奖助学金/杭州师范大学_国家奖学金申报材料填写说明及样表.txt",
+      "source_url": "https://ch.hznu.edu.cn/upload/resources/file/2022/10/05/Q22XORN0QU5KOPPEEQ5XSQ33KA3DA.docx"
+    },
+    {
+      "scenario": "02_奖助学金",
+      "filename": "东南大学土木学院_国家奖学金评定细则.docx",
+      "format": "docx",
+      "size_kb": 24.5,
+      "text_chars": 3699,
+      "arcname": "原文_PDF与DOCX/02_奖助学金/东南大学土木学院_国家奖学金评定细则.docx",
+      "txt_arcname": "纯文本_可直接喂给noticeCompiler/02_奖助学金/东南大学土木学院_国家奖学金评定细则.txt",
+      "source_url": "https://civil.seu.edu.cn/_upload/article/files/87/1d/c594c2834d8d90c149d368433de9/4711369d-0285-4257-944e-ace00f20e721.docx"
+    },
+    {
+      "scenario": "03_评优评先",
+      "filename": "上海交通大学计算机学院_关于开展2025_2026学年三好学生优秀学生干部评选工作的通知.pdf",
+      "format": "pdf",
+      "size_kb": 571.0,
+      "text_chars": 2044,
+      "arcname": "原文_PDF与DOCX/03_评优评先/上海交通大学计算机学院_关于开展2025_2026学年三好学生优秀学生干部评选工作的通知.pdf",
+      "txt_arcname": "纯文本_可直接喂给noticeCompiler/03_评优评先/上海交通大学计算机学院_关于开展2025_2026学年三好学生优秀学生干部评选工作的通知.txt",
+      "source_url": "https://www.cs.sjtu.edu.cn/upload/ueditor/file/20261015/16502982/%E9%99%84%E4%BB%B61_%E8%AE%A1%E7%AE%97%E6%9C%BA%E5%AD%A6%E9%99%A2%E5%85%B3%E4%BA%8E%E5%BC%80%E5%B1%952025-2026%E5%AD%A6%E5%B9%B4%E4%B8%8A%E6%B5%B7%E4%BA%A4%E9%80%9A%E5%A4%A7%E5%AD%A6%E2%80%9C%E4%B8%89%E5%A5%BD%E5%AD%A6%E7%94%9F%E2%80%9D%E2%80%9C%E4%BC%98%E7%A7%80%E5%AD%A6%E7%94%9F%E5%B9%B2%E9%83%A8%E2%80%9D%E8%AF%84%E9%80%89%E5%B7%A5%E4%BD%9C%E7%9A%84%E9%80%9A%E7%9F%A5.pdf"
+    },
+    {
+      "scenario": "03_评优评先",
+      "filename": "北京青年政治学院_关于评选北京市高等学校市级三好学生优秀学生干部和先进班集体的通知.docx",
+      "format": "docx",
+      "size_kb": 26.2,
+      "text_chars": 2661,
+      "arcname": "原文_PDF与DOCX/03_评优评先/北京青年政治学院_关于评选北京市高等学校市级三好学生优秀学生干部和先进班集体的通知.docx",
+      "txt_arcname": "纯文本_可直接喂给noticeCompiler/03_评优评先/北京青年政治学院_关于评选北京市高等学校市级三好学生优秀学生干部和先进班集体的通知.txt",
+      "source_url": "https://www.bjypc.edu.cn/tw/docs/2025-09/9b109d41f68c4177b27ef9c45674353f.docx"
+    },
+    {
+      "scenario": "04_入党推优",
+      "filename": "青岛农业大学团委_青农大团字2026_4号_推荐优秀共青团员成为入党积极分子工作的通知.pdf",
+      "format": "pdf",
+      "size_kb": 113.1,
+      "text_chars": 1101,
+      "arcname": "原文_PDF与DOCX/04_入党推优/青岛农业大学团委_青农大团字2026_4号_推荐优秀共青团员成为入党积极分子工作的通知.pdf",
+      "txt_arcname": "纯文本_可直接喂给noticeCompiler/04_入党推优/青岛农业大学团委_青农大团字2026_4号_推荐优秀共青团员成为入党积极分子工作的通知.txt",
+      "source_url": "https://youth.qau.edu.cn/userfiles/files/tw/2026/09/20260909101707.pdf"
+    },
+    {
+      "scenario": "04_入党推优",
+      "filename": "北京青年政治学院团委_院团发2024_19号_推荐优秀团员作为入党积极分子工作的通知.pdf",
+      "format": "pdf",
+      "size_kb": 208.0,
+      "text_chars": 2558,
+      "arcname": "原文_PDF与DOCX/04_入党推优/北京青年政治学院团委_院团发2024_19号_推荐优秀团员作为入党积极分子工作的通知.pdf",
+      "txt_arcname": "纯文本_可直接喂给noticeCompiler/04_入党推优/北京青年政治学院团委_院团发2024_19号_推荐优秀团员作为入党积极分子工作的通知.txt",
+      "source_url": "https://www.bjypc.edu.cn/tw/docs/2025-09/0e83484e54cb43a6bac6e5436d565241.pdf"
+    },
+    {
+      "scenario": "05_毕业登记与就业推荐",
+      "filename": "清华大学_毕业生就业手续办理指南_含生源核对与推荐表.pdf",
+      "format": "pdf",
+      "size_kb": 1876.8,
+      "text_chars": 28258,
+      "arcname": "原文_PDF与DOCX/05_毕业登记与就业推荐/清华大学_毕业生就业手续办理指南_含生源核对与推荐表.pdf",
+      "txt_arcname": "纯文本_可直接喂给noticeCompiler/05_毕业登记与就业推荐/清华大学_毕业生就业手续办理指南_含生源核对与推荐表.txt",
+      "source_url": "https://career.tsinghua.edu.cn/__local/D/7A/2A/F5077BC982125D553EC0E59B704_59DE560A_1D531D.pdf"
+    },
+    {
+      "scenario": "05_毕业登记与就业推荐",
+      "filename": "北京大学_毕业生就业推荐表与生源地填写说明.pdf",
+      "format": "pdf",
+      "size_kb": 553.5,
+      "text_chars": 22867,
+      "arcname": "原文_PDF与DOCX/05_毕业登记与就业推荐/北京大学_毕业生就业推荐表与生源地填写说明.pdf",
+      "txt_arcname": "纯文本_可直接喂给noticeCompiler/05_毕业登记与就业推荐/北京大学_毕业生就业推荐表与生源地填写说明.txt",
+      "source_url": "https://amr.pku.edu.cn/docs/2025-08/cdc71e3c7f524b8a893724d0d941161e.pdf"
+    },
+    {
+      "scenario": "05_毕业登记与就业推荐",
+      "filename": "华东师范大学_研究生优秀毕业生评选细则与登记表报送要求.docx",
+      "format": "docx",
+      "size_kb": 37.8,
+      "text_chars": 2873,
+      "arcname": "原文_PDF与DOCX/05_毕业登记与就业推荐/华东师范大学_研究生优秀毕业生评选细则与登记表报送要求.docx",
+      "txt_arcname": "纯文本_可直接喂给noticeCompiler/05_毕业登记与就业推荐/华东师范大学_研究生优秀毕业生评选细则与登记表报送要求.txt",
+      "source_url": "https://sees.ecnu.edu.cn/_upload/article/files/23/da/c3fd1967460e9085a5cea4030f77/29f796ae-d322-4216-92df-8d8efd45a704.docx"
+    },
+    {
+      "scenario": "05_毕业登记与就业推荐",
+      "filename": "南京审计大学_生源地信用助学贷款毕业确认工作通知.docx",
+      "format": "docx",
+      "size_kb": 14.5,
+      "text_chars": 1074,
+      "arcname": "原文_PDF与DOCX/05_毕业登记与就业推荐/南京审计大学_生源地信用助学贷款毕业确认工作通知.docx",
+      "txt_arcname": "纯文本_可直接喂给noticeCompiler/05_毕业登记与就业推荐/南京审计大学_生源地信用助学贷款毕业确认工作通知.txt",
+      "source_url": "https://shsjxy.nau.edu.cn/_upload/article/files/f3/ee/fb1567bd4b4aa8e8afa74f340e15/7b499631-e09b-4a14-b2bf-98a90b80b178.docx"
+    },
+    {
+      "scenario": "06_毕业实习与大创",
+      "filename": "山东理工大学_关于开展2027年大学生创新创业训练计划项目立项申报工作的通知.pdf",
+      "format": "pdf",
+      "size_kb": 191.7,
+      "text_chars": 2342,
+      "arcname": "原文_PDF与DOCX/06_毕业实习与大创/山东理工大学_关于开展2027年大学生创新创业训练计划项目立项申报工作的通知.pdf",
+      "txt_arcname": "纯文本_可直接喂给noticeCompiler/06_毕业实习与大创/山东理工大学_关于开展2027年大学生创新创业训练计划项目立项申报工作的通知.txt",
+      "source_url": "https://jxxy.sdut.edu.cn/_upload/article/files/83/73/ffabf65042fb81e41cd5733dd579/2920d4b0-9908-450b-ae71-94bdc05de518.pdf"
+    },
+    {
+      "scenario": "06_毕业实习与大创",
+      "filename": "广西大学_关于组织开展2026年大学生创新创业训练计划新生创新训练项目的通知.pdf",
+      "format": "pdf",
+      "size_kb": 157.1,
+      "text_chars": 1332,
+      "arcname": "原文_PDF与DOCX/06_毕业实习与大创/广西大学_关于组织开展2026年大学生创新创业训练计划新生创新训练项目的通知.pdf",
+      "txt_arcname": "纯文本_可直接喂给noticeCompiler/06_毕业实习与大创/广西大学_关于组织开展2026年大学生创新创业训练计划新生创新训练项目的通知.txt",
+      "source_url": "https://dqgc.gxu.edu.cn/system/_content/download.jsp?urltype=news.DownloadAttachUrl&owner=1963497870&wbfileid=18230990"
+    },
+    {
+      "scenario": "06_毕业实习与大创",
+      "filename": "上海外国语大学_大学生创新创业训练项目申报工作注意事项.docx",
+      "format": "docx",
+      "size_kb": 16.5,
+      "text_chars": 1945,
+      "arcname": "原文_PDF与DOCX/06_毕业实习与大创/上海外国语大学_大学生创新创业训练项目申报工作注意事项.docx",
+      "txt_arcname": "纯文本_可直接喂给noticeCompiler/06_毕业实习与大创/上海外国语大学_大学生创新创业训练项目申报工作注意事项.txt",
+      "source_url": "https://infadm.shisu.edu.cn/_upload/article/files/67/b3/65da3151402185b181dece1eae78/8ca2ea8d-ee44-41c5-bc3a-4638a329f6e4.docx"
+    },
+    {
+      "scenario": "07_毕业论文流程",
+      "filename": "湖北汽车工业学院_关于做好2027届本科毕业设计论文工作的通知.pdf",
+      "format": "pdf",
+      "size_kb": 160.1,
+      "text_chars": 3483,
+      "arcname": "原文_PDF与DOCX/07_毕业论文流程/湖北汽车工业学院_关于做好2027届本科毕业设计论文工作的通知.pdf",
+      "txt_arcname": "纯文本_可直接喂给noticeCompiler/07_毕业论文流程/湖北汽车工业学院_关于做好2027届本科毕业设计论文工作的通知.txt",
+      "source_url": "https://jwc.huat.edu.cn/__local/0/98/6F/C7DBEDC5EF4E5A2493EC14DC6AD_060D1A66_28067.pdf"
+    },
+    {
+      "scenario": "07_毕业论文流程",
+      "filename": "浙江工商大学经济学院_2027届本科毕业论文指导工作手册.docx",
+      "format": "docx",
+      "size_kb": 23.3,
+      "text_chars": 5054,
+      "arcname": "原文_PDF与DOCX/07_毕业论文流程/浙江工商大学经济学院_2027届本科毕业论文指导工作手册.docx",
+      "txt_arcname": "纯文本_可直接喂给noticeCompiler/07_毕业论文流程/浙江工商大学经济学院_2027届本科毕业论文指导工作手册.txt",
+      "source_url": "https://econet.zjgsu.edu.cn/_upload/article/files/e0/b3/69dc9b3c4d459820d93d1ab172e7/8e3a1798-1b3f-4820-9300-850025d540be.docx"
+    },
+    {
+      "scenario": "07_毕业论文流程",
+      "filename": "山东大学国际教育学院_2025年度研究生论文答辩安排通知.docx",
+      "format": "docx",
+      "size_kb": 26.7,
+      "text_chars": 3082,
+      "arcname": "原文_PDF与DOCX/07_毕业论文流程/山东大学国际教育学院_2025年度研究生论文答辩安排通知.docx",
+      "txt_arcname": "纯文本_可直接喂给noticeCompiler/07_毕业论文流程/山东大学国际教育学院_2025年度研究生论文答辩安排通知.txt",
+      "source_url": "https://www.cie.sdu.edu.cn/system/_content/download.jsp?urltype=news.DownloadAttachUrl&owner=1868469857&wbfileid=15107793"
+    },
+    {
+      "scenario": "08_盲审脱敏与送审",
+      "filename": "上海师范大学_研究生学位论文全员双盲评审办法的通知.pdf",
+      "format": "pdf",
+      "size_kb": 187.2,
+      "text_chars": 2407,
+      "arcname": "原文_PDF与DOCX/08_盲审脱敏与送审/上海师范大学_研究生学位论文全员双盲评审办法的通知.pdf",
+      "txt_arcname": "纯文本_可直接喂给noticeCompiler/08_盲审脱敏与送审/上海师范大学_研究生学位论文全员双盲评审办法的通知.txt",
+      "source_url": "https://xxgk.shnu.edu.cn/_upload/article/files/3f/08/6d3c40534f598da1ccc1d3d08e0d/116209e0-059b-4b52-9e8b-3013e1bc92ed.pdf"
+    },
+    {
+      "scenario": "08_盲审脱敏与送审",
+      "filename": "华东师范大学_硕士学位论文双盲评审办法.pdf",
+      "format": "pdf",
+      "size_kb": 199.9,
+      "text_chars": 2066,
+      "arcname": "原文_PDF与DOCX/08_盲审脱敏与送审/华东师范大学_硕士学位论文双盲评审办法.pdf",
+      "txt_arcname": "纯文本_可直接喂给noticeCompiler/08_盲审脱敏与送审/华东师范大学_硕士学位论文双盲评审办法.txt",
+      "source_url": "https://xxgk.ecnu.edu.cn/_upload/article/files/c8/e8/725e946942c5bab1631d36edfcb0/a0669902-c7d8-4b59-9a08-d58022ff6513.pdf"
+    },
+    {
+      "scenario": "08_盲审脱敏与送审",
+      "filename": "南开大学_学术学位硕士研究生论文盲审及答辩工作流程_含命名与脱敏规则.docx",
+      "format": "docx",
+      "size_kb": 327.6,
+      "text_chars": 2108,
+      "arcname": "原文_PDF与DOCX/08_盲审脱敏与送审/南开大学_学术学位硕士研究生论文盲审及答辩工作流程_含命名与脱敏规则.docx",
+      "txt_arcname": "纯文本_可直接喂给noticeCompiler/08_盲审脱敏与送审/南开大学_学术学位硕士研究生论文盲审及答辩工作流程_含命名与脱敏规则.txt",
+      "source_url": "https://sky.nankai.edu.cn/_upload/article/files/13/c0/c86da12e4bedbedb8141de13b0a2/a52ea028-d7bf-4ac8-af68-c510f94bc893.docx"
+    },
+    {
+      "scenario": "08_盲审脱敏与送审",
+      "filename": "东南大学_研究生学位论文盲审条例.docx",
+      "format": "docx",
+      "size_kb": 16.0,
+      "text_chars": 2356,
+      "arcname": "原文_PDF与DOCX/08_盲审脱敏与送审/东南大学_研究生学位论文盲审条例.docx",
+      "txt_arcname": "纯文本_可直接喂给noticeCompiler/08_盲审脱敏与送审/东南大学_研究生学位论文盲审条例.txt",
+      "source_url": "https://szxq.seu.edu.cn/_upload/article/files/2a/5f/7e9a15294997892b9519719399b1/8ab1e38b-659e-4190-a3b4-37b7b53418bc.docx"
+    },
+    {
+      "scenario": "08_盲审脱敏与送审",
+      "filename": "南京大学_优秀博硕士学位论文盲审评选材料报送说明.docx",
+      "format": "docx",
+      "size_kb": 34.6,
+      "text_chars": 1097,
+      "arcname": "原文_PDF与DOCX/08_盲审脱敏与送审/南京大学_优秀博硕士学位论文盲审评选材料报送说明.docx",
+      "txt_arcname": "纯文本_可直接喂给noticeCompiler/08_盲审脱敏与送审/南京大学_优秀博硕士学位论文盲审评选材料报送说明.txt",
+      "source_url": "https://grawww.nju.edu.cn/_upload/article/files/1b/fd/122f951449e4a5f308ec98f0d2b9/add57e06-c157-4ae1-8c99-e72420ea7ca3.docx"
+    },
+    {
+      "scenario": "09_教务与学籍异动",
+      "filename": "东南大学_校机教2024_113号_关于做好本科生转专业工作的通知.pdf",
+      "format": "pdf",
+      "size_kb": 123.8,
+      "text_chars": 2508,
+      "arcname": "原文_PDF与DOCX/09_教务与学籍异动/东南大学_校机教2024_113号_关于做好本科生转专业工作的通知.pdf",
+      "txt_arcname": "纯文本_可直接喂给noticeCompiler/09_教务与学籍异动/东南大学_校机教2024_113号_关于做好本科生转专业工作的通知.txt",
+      "source_url": "https://jwc.seu.edu.cn/_upload/article/files/e2/66/9fc460594d61bdc62cd8f02b6a10/aa174a80-a241-4772-ae12-ab4d91b9fda4.pdf"
+    },
+    {
+      "scenario": "09_教务与学籍异动",
+      "filename": "南昌大学科学技术学院_关于做好2025级本科生转专业工作的通知.pdf",
+      "format": "pdf",
+      "size_kb": 133.7,
+      "text_chars": 1936,
+      "arcname": "原文_PDF与DOCX/09_教务与学籍异动/南昌大学科学技术学院_关于做好2025级本科生转专业工作的通知.pdf",
+      "txt_arcname": "纯文本_可直接喂给noticeCompiler/09_教务与学籍异动/南昌大学科学技术学院_关于做好2025级本科生转专业工作的通知.txt",
+      "source_url": "https://ncuky.edu.cn/__local/F/E2/26/C7ACE8C2C577EF5545A0DF8A5F9_AC8EDC1E_216FA.pdf"
+    }
+  ]
+}

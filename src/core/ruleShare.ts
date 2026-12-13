@@ -10,6 +10,7 @@
  */
 import { resolveNaming, withNamingTemplate, FILE_NAME_SEPARATORS, FILE_NAME_TOKENS } from './fileNaming';
 import { DATE_TARGET_FORMATS, validateRulePack } from './ruleEngine';
+import { CHECKLIST_GROUPS, emptyChecklist, type NoticeChecklist } from './noticeChecklist';
 import { getPresetById } from '../rules/presets';
 import type {
   DateTargetFormat,
@@ -56,6 +57,7 @@ interface RuleSharePayload {
   /** 可选的学院 / 学工办名称标签。 */
   n?: string;
   o: SharedRuleOverrides;
+  c?: Record<string, string[]>;
 }
 
 export interface SharedRule {
@@ -65,6 +67,7 @@ export interface SharedRule {
   pack: RulePack;
   overrides: SharedRuleOverrides;
   token: string;
+  checklist?: NoticeChecklist;
 }
 
 export type RuleShareParse =
@@ -124,7 +127,7 @@ export function buildRuleOverrides(base: RulePack, current: RulePack): SharedRul
     overrides.naming = { tokens: [...currentNaming.tokens], separator: currentNaming.separator };
   }
 
-  if (base.dates.targetFormat !== current.dates.targetFormat) {
+  if (base.dates.targetFormat !== current.dates.targetFormat || current.dates.locked) {
     overrides.dateFormat = current.dates.targetFormat;
   }
 
@@ -169,7 +172,7 @@ export function applyRuleOverrides(base: RulePack, overrides: SharedRuleOverride
   }
 
   if (overrides.dateFormat) {
-    next = { ...next, dates: { ...next.dates, targetFormat: overrides.dateFormat } };
+    next = { ...next, dates: { targetFormat: overrides.dateFormat, ...(overrides.dateFormat === 'YYYY.MM' && { locked: true }) } };
   }
 
   if (overrides.longText) {
@@ -239,6 +242,30 @@ export interface RuleShareInput {
   presetId: string;
   /** 可选的学院 / 学工办名称标签。 */
   label?: string | null;
+  checklist?: NoticeChecklist;
+}
+
+// 1,350 UTF-8 bytes yield at most 1,800 base64url characters. Keep whole items
+// and rotate through groups so a long timetable cannot crowd out the materials.
+const SHARE_BYTES = 1350;
+const textEncoder = new TextEncoder();
+function fitChecklist(payload: RuleSharePayload, checklist: NoticeChecklist) {
+  const groups = CHECKLIST_GROUPS.map(({ key, short, limit }) => ({ short, items:
+    [...new Set(checklist[key].map((item) => item.replace(/[\u0000-\u001f\u007f]/g, '').trim()).filter(Boolean))].slice(0, limit),
+  }));
+  const output: Record<string, string[]> = {};
+  let bytes = textEncoder.encode(JSON.stringify(payload)).length + 6;
+  for (let index = 0; index < Math.max(...groups.map((group) => group.items.length)); index++) {
+    for (const { short, items } of groups) {
+      const item = items[index];
+      if (!item || item.length > 80) continue;
+      const size = textEncoder.encode(JSON.stringify(item)).length + (output[short] ? 1 : 7);
+      if (bytes + size > SHARE_BYTES) continue;
+      (output[short] ??= []).push(item);
+      bytes += size;
+    }
+  }
+  if (Object.keys(output).length) payload.c = output;
 }
 
 /** 编码为 `#rule=` 之后的 token（base64url，无填充）。 */
@@ -254,8 +281,10 @@ export function encodeRuleShare(input: RuleShareInput): string {
   const label = input.label?.trim().slice(0, MAX_LABEL_LENGTH);
   if (label) payload.n = label;
 
-  const json = JSON.stringify(payload);
-  return toBase64Url(new TextEncoder().encode(json));
+  if (input.checklist) fitChecklist(payload, input.checklist);
+  const bytes = textEncoder.encode(JSON.stringify(payload));
+  if (bytes.length > SHARE_BYTES) throw new Error('规则过长，请精简格式要求后再生成链接');
+  return toBase64Url(bytes);
 }
 
 /** 生成可直接发到班级群的完整链接。 */
@@ -402,10 +431,10 @@ function parseOverrides(raw: unknown): SharedRuleOverrides {
   return overrides;
 }
 
-function parsePayload(raw: unknown): { presetId: string; label: string | null; overrides: SharedRuleOverrides } {
+function parsePayload(raw: unknown) {
   const source = asRecord(raw, '链接内容');
   for (const key of Object.keys(source)) {
-    if (key !== 'v' && key !== 'p' && key !== 'n' && key !== 'o') fail(`链接含未知字段：${key}`);
+    if (key !== 'v' && key !== 'p' && key !== 'n' && key !== 'o' && key !== 'c') fail(`链接含未知字段：${key}`);
   }
 
   if (source.v !== RULE_SHARE_VERSION) fail('链接版本不受支持');
@@ -419,7 +448,20 @@ function parsePayload(raw: unknown): { presetId: string; label: string | null; o
     label = cleaned === '' ? null : cleaned;
   }
 
-  return { presetId: source.p.trim(), label, overrides: parseOverrides(source.o) };
+  let checklist: NoticeChecklist | undefined;
+  if (source.c !== undefined) {
+    const result = emptyChecklist();
+    for (const [key, items] of Object.entries(asRecord(source.c, '通知要点'))) {
+      const group = CHECKLIST_GROUPS.find(({ short }) => key === short);
+      if (!group || !Array.isArray(items) || items.length > group.limit ||
+        items.some((item) => typeof item !== 'string' || !item.trim() || item.length > 80 || /[\u0000-\u001f\u007f]/.test(item))) {
+        fail('通知要点非法');
+      }
+      result[group.key] = items;
+    }
+    if (Object.values(result).some((items) => items.length)) checklist = result;
+  }
+  return { presetId: source.p.trim(), label, overrides: parseOverrides(source.o), checklist };
 }
 
 /** 解码 token 并还原规则包；任何不合法输入都抛出可读的中文错误。 */
@@ -442,7 +484,7 @@ export function decodeRuleShare(token: string): SharedRule {
     fail('链接内容不是合法的规则描述');
   }
 
-  const { presetId, label, overrides } = parsePayload(raw);
+  const { presetId, label, overrides, checklist } = parsePayload(raw);
   const preset = getPresetById(presetId);
   if (!preset) fail(`链接指向的预设不存在：${presetId}`);
 
@@ -450,7 +492,7 @@ export function decodeRuleShare(token: string): SharedRule {
   // 最后一道闸：产出的规则包必须能通过引擎的合法性校验。
   const pack = validateRulePack(JSON.parse(JSON.stringify(applied)) as unknown);
 
-  return { presetId: preset.id, label, pack, overrides, token };
+  return { presetId: preset.id, label, pack, overrides, token, checklist };
 }
 
 /** 从 `location.hash`（含或不含 `#`）中读取专属规则。 */

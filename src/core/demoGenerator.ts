@@ -38,6 +38,7 @@ export interface DemoSpec {
   fileName: string;
   title: string;
   values: DemoValues;
+  dateFormat?: 'YYYY.MM' | 'YYYY年MM月';
   /** Fragment values across several `<w:r><w:t>` runs, like Word does. */
   splitRuns?: boolean;
   /** Extra font used by the 姓名 value cell (font-whitelist demo). */
@@ -490,7 +491,7 @@ function buildDocumentXml(spec: DemoSpec): string {
       spacing: { before: 0, after: 120, line: 320 },
     }),
     paragraph(
-      run('填表说明：请用黑色签字笔或宋体小四号字如实填写，日期统一使用 YYYY.MM 格式。', {
+      run(`填表说明：请用黑色签字笔或宋体小四号字如实填写，日期统一使用 ${spec.dateFormat ?? 'YYYY.MM'} 格式。`, {
         size: 18,
       }),
       { align: 'left', spacing: { before: 0, after: 160, line: 260 } },
@@ -766,19 +767,21 @@ export const DEMO_SAMPLES: DemoSampleMeta[] = [
     id: 'naming-ethnic',
     fileName: '新建 Word 文档.docx',
     label: '命名 + 民族 + 政治面貌 + 出生年月',
-    summary: '文件名未按规范命名；民族只写“汉”；政治面貌写“团员”；出生年月写成“2005年9月”。',
+    summary: '文件名未按规范命名；民族只写“汉”；政治面貌写“团员”；出生年月用斜杠且多写了日“2005/9/15”。',
     issues: ['文件命名', '民族缺“族”字', '政治面貌简称', '出生年月格式'],
     spec: {
       fileName: '新建 Word 文档.docx',
       title: FORM_TITLE,
+      dateFormat: 'YYYY年MM月',
       values: baseValues({
         name: '陆知行',
         gender: '男',
-        birth: '2005年9月',
+        birth: '2005/9/15',
+        enrollment: '2024年09月',
         ethnic: '汉',
         studentId: '2024010102',
         political: '团员',
-        idCard: makeIdCard('110108', 2005, 9, 8, 131),
+        idCard: makeIdCard('110108', 2005, 9, 15, 131),
         phone: '13711223344',
         college: '计算机科学与技术学院',
         className: '计算机科学与技术2402班',

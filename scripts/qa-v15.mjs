@@ -4,7 +4,7 @@
  * 以及 1440px / 390px 下的横向溢出与控制台零报错。
  */
 import { chromium } from 'playwright';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 const BASE = process.env.BASE_URL ?? 'http://127.0.0.1:4173/';
 const OUT = '/tmp/uniform-qa';
@@ -88,6 +88,13 @@ const PDF_2PAGES = buildPdf(['姓名 陆知行 学号 202401010101', '第二页�
 const browser = await chromium.launch({ executablePath: CHROME });
 const context = await browser.newContext({ acceptDownloads: true });
 const page = await context.newPage();
+const noticeRequests = [];
+const unexpectedRequests = [];
+context.on('request', (request) => {
+  const url = new URL(request.url());
+  if (url.pathname.includes('/notice-library/')) noticeRequests.push(decodeURIComponent(url.pathname));
+  if (url.protocol.startsWith('http') && (url.origin !== new URL(BASE).origin || request.method() !== 'GET')) unexpectedRequests.push(url.pathname);
+});
 
 page.on('console', (msg) => {
   if (msg.type() === 'error' || msg.type() === 'warning') {
@@ -175,6 +182,113 @@ await page.getByText(/已保存 .*\.png/).waitFor();
 await page.getByRole('button', { name: '复制专属链接' }).click();
 await page.getByText('专属链接已复制到剪贴板').waitFor();
 record('复制专属链接', true);
+
+/* 2b) 通知原件、截图降级、教师确认、官方通知库和两端透传 */
+const notices = JSON.parse(readFileSync('public/notice-library/notices_manifest.json', 'utf8')).notices;
+const official = page.locator('#official-sample');
+const noticeText = page.locator('#affairs-notice');
+const input = page.locator('#notice-file');
+const selected = page.locator('[aria-label="通知要点确认"]');
+const reminders = (group) => selected.locator(`section[aria-label="${group}"] textarea`).evaluateAll((nodes) => nodes.map((n) => n.value));
+const imagePreview = page.getByAltText('通知截图预览');
+const fallback = page.getByText(/微信.*提取文字/);
+await official.locator('optgroup option').first().waitFor({ state: 'attached' });
+record('9 场景、26 份官方通知初始只请求目录', (await official.locator('optgroup').count()) === 9 &&
+  (await official.locator('optgroup option').count()) === 26 && noticeRequests.length === 1 && noticeRequests[0].endsWith('/notices_manifest.json'));
+await input.setInputFiles({ name: '文本.txt', mimeType: 'text/plain', buffer: Buffer.from('申请时间：10月8日。出生年月统一用YYYY年MM月。') });
+await selected.getByText(/校对提醒/).waitFor();
+record('本地 TXT 导入并编译', (await reminders('关键时间节点')).includes('申请时间：10月8日') && (await noticeText.inputValue()).includes('YYYY年MM月'));
+const jiangsu = notices.findIndex((entry) => entry.filename.startsWith('江苏省教育厅_'));
+await input.setInputFiles('tests/fixtures/official-notices/' + notices[jiangsu].arcname);
+await page.waitForFunction(() => document.querySelector('#affairs-notice')?.value.includes('国家奖学金'));
+record('浏览器本地 PDF 原件触发编译', (await reminders('关键时间节点')).some((v) => v.includes('10月26日')));
+await input.setInputFiles('tests/fixtures/机电评选通知.docx');
+await page.waitForFunction(() => document.querySelector('#affairs-notice')?.value.includes('班级评审情况表'));
+record('本地 DOCX 还原两组装袋顺序', (await reminders('纸质材料与装袋顺序')).length === 10);
+const image = await page.getByTestId('notice-dropzone').screenshot();
+await page.locator('#notice-image').setInputFiles({ name: '通知.png', mimeType: 'image/png', buffer: image });
+await imagePreview.waitFor();
+const visionToggle = page.locator('[aria-controls="notice-vision-config"]');
+const localAction = page.locator('#notice-local-ocr');
+record('截图默认本地 OCR，外部视觉接口折叠', await localAction.isEnabled() && await page.locator('#notice-vision-send').isHidden());
+await visionToggle.click();
+await fallback.waitFor();
+await page.locator('#notice-vision-send').click();
+record('未配置识图时只预览并提示改用本地识别', await fallback.isVisible() && unexpectedRequests.length === 0);
+await page.getByRole('button', { name: '移除截图' }).click();
+await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(BASE).origin });
+await noticeText.focus();
+await page.evaluate(async (bytes) => {
+  const blob = new Blob([Uint8Array.from(bytes)], { type: 'image/png' });
+  await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+}, [...image]);
+await page.keyboard.press('Control+v');
+await imagePreview.waitFor();
+record('Ctrl+V 截图保留原文且仍然仅本地预览', await localAction.isEnabled() && await fallback.isHidden() && (await noticeText.inputValue()).includes('班级评审情况表'));
+await visionToggle.click();
+await page.locator('#notice-vision-apiKey').fill('session-only-example');
+record('识图配置仅保存在当前会话，未点发送无外部请求', await page.evaluate(() =>
+  sessionStorage.getItem('uniform.notice.vision')?.includes('session-only-example') && !localStorage.getItem('uniform.notice.vision')) && !unexpectedRequests.length);
+await page.locator('#notice-vision-apiKey').fill('');
+await page.getByRole('button', { name: '移除截图' }).click();
+
+async function checkSharedNotice(label, scenario, expected, omitted) {
+  await page.getByRole('button', { name: '生成本院专属自查链接' }).click();
+  const url = await page.locator('#affairs-share-url').inputValue();
+  const student = await context.newPage();
+  student.setDefaultTimeout(10000);
+  student.on('pageerror', (e) => consoleIssues.push(e.message));
+  await student.setViewportSize({ width: 390, height: 844 });
+  await student.goto(url);
+  const toggle = student.locator('[aria-controls="notice-checklist"]');
+  const list = student.locator('#notice-checklist');
+  await student.getByText(`已自动应用「${label}」发布的专属检查标准`).waitFor();
+  const standard = await student.locator('[aria-controls="scenario-pick-list"]').innerText();
+  record(`${label} · 学生端专属横幅、场景预设、链接长度与默认收起`, url.includes('#rule=') && Buffer.byteLength(url) <= 1850 &&
+    standard.includes(scenario) && await toggle.isVisible() && await list.isHidden(), standard);
+  await toggle.click();
+  const text = await list.innerText();
+  const first = list.getByRole('checkbox').first();
+  await first.check();
+  await toggle.click();
+  await toggle.click();
+  record(`${label} · 展开后逐项打钩、保留勾选且无横向溢出`, expected.every((term) => text.includes(term)) &&
+    (!omitted || !text.includes(omitted)) && await first.isChecked() && await student.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await student.locator('header').getByRole('button', { name: /^班委/ }).click();
+  if (await list.isHidden()) await toggle.click();
+  record(`${label} · 班委端清单一致`, await list.isVisible() && await list.innerText() === text);
+  await student.close();
+  await page.bringToFront();
+}
+
+await page.getByRole('button', { name: '载入真实评选通知样例（励志/助学金）' }).click();
+await selected.getByText(/校对提醒/).waitFor();
+const dates = (await reminders('关键时间节点')).join();
+const paper = await reminders('纸质材料与装袋顺序');
+record('脱敏评选通知 · 四维编译、申请签名与两套交付要求', await page.getByRole('heading', { name: '格式规范' }).isVisible() &&
+  ['10月16日', '10月17日', '10月22日', '10月23日'].every((date) => dates.includes(date)) &&
+  (await reminders('申报资格红线')).join().includes('前30%') && paper.length === 10 && paper[1].includes('一式两份') &&
+  paper[5].startsWith('励志 6.') && paper[6].startsWith('助学金 1.') && (await reminders('电子版材料')).join().includes('以班级名称命名'));
+await selected.getByLabel('关键时间节点第 1 项', { exact: true }).fill('申请时间：10月16日中午');
+await selected.getByLabel('分享申报资格红线第 2 项').uncheck();
+await checkSharedNotice('机电学院', '奖助学金申请表', ['申请时间：10月16日中午', '10月22日', '10月23日', '前30%', '一式两份', '励志 6.', '助学金 4.', '以班级名称命名'], '无挂科');
+await official.selectOption(String(jiangsu));
+await page.waitForFunction(() => document.querySelector('#affairs-college')?.value === '江苏省教育厅');
+const originalText = readFileSync('public/notice-library/' + notices[jiangsu].txt_arcname, 'utf8');
+record('官方通知按需加载仅一份 TXT、自动填入并编译', noticeRequests.length === 2 && noticeRequests[1].endsWith(notices[jiangsu].txt_arcname) &&
+  (await noticeText.inputValue()) === originalText.replace(/\r\n?/g, '\n') && (await reminders('关键时间节点')).join().includes('10月26日') &&
+  (await reminders('申报资格红线')).length > 0 && (await reminders('电子版材料')).length > 0 && await page.locator('#affairs-share-url').isHidden());
+await checkSharedNotice('江苏省教育厅', '奖助学金申请表', ['10月26日', '二年级及以上', '纸质材料与装袋顺序', '电子版材料']);
+const sjtu = notices.findIndex((entry) => entry.filename.startsWith('上海交通大学计算机学院_'));
+await official.selectOption(String(sjtu));
+await page.waitForFunction(() => document.querySelector('#affairs-college')?.value === '上海交通大学计算机学院');
+await checkSharedNotice('上海交通大学计算机学院', '评优评先申报表', ['班会时间：10月20日至10月23日', '无挂科']);
+const fetched = await Promise.all(notices.map(async ({ txt_arcname }) => {
+  const path = 'notice-library/' + txt_arcname.split('/').map(encodeURIComponent).join('/');
+  const response = await context.request.get(new URL(path, BASE).href);
+  return response.status() === 200 && (await response.body()).equals(readFileSync('public/notice-library/' + txt_arcname));
+}));
+record('26 个通知中文 URL 均返回 200 且逐字节相同，导入和分享无上传', fetched.every(Boolean) && unexpectedRequests.length === 0, unexpectedRequests.join(', '));
 
 /* ------------------------------------------------------------------ */
 /* 3) 隐私打码                                                          */

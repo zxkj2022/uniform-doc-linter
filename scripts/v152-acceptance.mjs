@@ -800,6 +800,9 @@ async function checkLandingLayout(page, width) {
         scores.length === 2 && scores[0].textContent.trim() === '60 分 · 3 处必须改 + 1 处建议改' &&
         scores[1].textContent.trim() === '100 分 · 0 错误，可直接交' &&
         textFits(scores[0], rect(slider).left, center - 1) && textFits(scores[1], center + 1, rect(slider).right),
+      birth: rows.some((row, i) => row.textContent.includes('出生年月') &&
+        row.firstElementChild.lastElementChild.textContent === '2005/9/15' &&
+        otherRows[i].lastElementChild.firstElementChild.textContent === '2005年09月'),
       table: rows.length === 4 && otherRows.length === 4 && rows.every((row, i) => {
         const other = otherRows[i];
         const oldValue = row.firstElementChild.lastElementChild;
@@ -818,6 +821,7 @@ async function checkLandingLayout(page, width) {
   check(`${width} Hero 标题恰好两行且文字渐变无底块`, layout.title === '大学四年的 Word 表格|一次填对，零返工' && layout.twoLines && layout.gradient, layout.title);
   check(`${width} Hero 微胶囊与等高主次按钮`, layout.pill && layout.buttons);
   check(`${width} 默认 50% 中线左右分数与说明完整`, layout.scores);
+  check(`${width} 出生年月演示 2005/9/15 → 2005年09月`, layout.birth);
   check(`${width} 四行表格等宽等高、字号一致且值避开中线`, layout.table);
   check(`${width} 三端入口等宽对齐，移动端单列堆叠`, layout.cards);
 }
@@ -854,11 +858,52 @@ async function checkSegmentedNav(page, width) {
   await page.getByRole('slider', { name: '修复前后对比滑块' }).waitFor();
 }
 
+async function checkScenarioGrid(page, width) {
+  const section = page.locator('[aria-label="大一到大四表格索引"]');
+  const grid = await section.evaluate((root) => {
+    const cards = [...root.querySelectorAll('button[data-preset-id]')];
+    const roles = [...document.querySelectorAll('[aria-label="三端协同"] button')];
+    const columns = innerWidth >= 1024 ? 3 : innerWidth >= 768 ? 2 : 1;
+    const boxes = cards.map((card) => card.getBoundingClientRect());
+    const title = getComputedStyle(root.querySelector('h2'));
+    const filters = root.querySelector('[aria-label="按场景筛选"]');
+    const badges = [...document.querySelectorAll('footer ul li')];
+    return {
+      heading: title.fontFamily === getComputedStyle(document.querySelector('[aria-label="三端协同"] h2')).fontFamily && title.fontWeight === '700',
+      filters: getComputedStyle(filters).borderRadius === '10px' && getComputedStyle(filters).padding === '4px',
+      aligned: boxes.length === 9 && boxes.every((box, i) => {
+        const column = i % columns;
+        const reference = roles[column].getBoundingClientRect();
+        return (columns === 2 || (Math.abs(box.left - reference.left) < 0.5 && Math.abs(box.right - reference.right) < 0.5)) &&
+          box.top === boxes[i - column].top && (!column || box.left > boxes[i - 1].right) &&
+          (i < columns || box.top > boxes[i - columns].bottom) && Math.abs(box.height - boxes[0].height) < 0.5;
+      }),
+      warnings: cards.every((card) => card.innerText.includes('最易踩坑') && card.scrollWidth <= card.clientWidth &&
+        card.lastElementChild.firstElementChild.getBoundingClientRect().width === 6),
+      footer: badges.map((li) => li.innerText).join('|'),
+    };
+  });
+  check(`${width} 场景网格等高、与三端卡片边缘重合且含提示条`, grid.aligned && grid.warnings);
+  check(`${width} 下半屏标题、分段条和三枚工程徽章`, grid.heading && grid.filters && grid.footer === '纯本地零上传|原地无损 XML 写回|90 份高校与省标验证');
+  await section.screenshot({ path: `${OUT}/stage2-${width}-grid.png` });
+  const filters = section.getByRole('group', { name: '按场景筛选' });
+  for (const [label, digits] of [['评优资助', '1234'], ['毕业实践', '567'], ['学业深造', '89'], ['全部 9 类', '123456789']]) {
+    const filter = filters.getByRole('button', { name: label });
+    await filter.click();
+    const numbers = await section.locator('[data-preset-id] .tabular-nums').allTextContents();
+    const active = await filter.evaluate((node) => node.getAttribute('aria-pressed') === 'true' &&
+      getComputedStyle(node).borderRadius === '7px' && getComputedStyle(node).backgroundColor === 'rgb(255, 255, 255)' &&
+      document.documentElement.scrollWidth <= innerWidth);
+    check(`${width} 筛选 ${label} 保留原编号、无横向溢出`, active && numbers.join('') === [...digits].map((n) => '0' + n).join(''));
+  }
+}
+
 async function checkStage2Home(page, width, label) {
   await page.waitForFunction(() => document.querySelector('[aria-label="首屏"] [role="slider"]'));
   await checkLandingLayout(page, width);
   await page.screenshot({ path: `${OUT}/stage2-${label}-home.png` });
   if (width === 390) await page.locator('[aria-label="三端协同"]').screenshot({ path: `${OUT}/stage2-390-roles.png` });
+  await checkScenarioGrid(page, width);
   await checkSegmentedNav(page, width);
   const layout = await page.evaluate(() => {
     const brand = document.querySelector('header button[title="回到首页概览"]');
@@ -969,6 +1014,10 @@ for (const [width, height] of [[1440, 900], [1280, 800], [390, 844], [1024, 900]
   });
   check('stage2 合规总分有 role img / aria-label 且数字使用 font-mono', /^合规总分\s+\d+/.test(score.label) && score.count > 0 && score.mono, JSON.stringify(score));
 
+  const counts = await page.locator('[aria-label="问题清单"]').textContent();
+  const tableText = page.locator('[aria-label="文档表格预览"] table').first();
+  check('实测样表原值及 60 分、3 处必须改、1 处建议改与 Hero 一致',
+    score.label === '合规总分 60 / 100' && /必须改\s*3/.test(counts) && /建议改\s*1/.test(counts) && (await tableText.innerText()).includes('2005/9/15'));
   const detailsButton = page.locator('[aria-label="问题清单"]').getByRole('button', { name: '技术详情', exact: true }).first();
   await detailsButton.click();
   const details = detailsButton.locator('xpath=../following-sibling::dl[1]');
@@ -1004,6 +1053,8 @@ for (const [width, height] of [[1440, 900], [1280, 800], [390, 844], [1024, 900]
   }, null, { timeout: 20000 });
   const roll = await page.evaluate(() => window.__stage2StopScore());
   const finalScore = roll.samples.at(-1);
+  const repairedText = await tableText.innerText();
+  check('修复后预览为 2005年09月 且得分 100', finalScore.target === 100 && repairedText.includes('2005年09月') && !repairedText.includes('2005/9/15'));
   const changedScore = roll.baseline.target !== finalScore.target;
   const during = roll.samples.filter((sample) => sample.elapsed !== null && sample.elapsed >= 0 && sample.elapsed <= 240 && sample.target === finalScore.target);
   const lower = Math.min(roll.baseline.value, finalScore.target);

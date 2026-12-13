@@ -15,6 +15,8 @@ import {
   withNamingTemplate,
 } from './fileNaming';
 import { validateRulePack, yearMonthExample } from './ruleEngine';
+import { extractChecklist, cleanNotice, noticePublisher } from './noticeExtraction';
+import type { NoticeChecklist } from './noticeChecklist';
 import type {
   DateTargetFormat,
   FieldRule,
@@ -29,6 +31,8 @@ import type {
 
 export interface NoticeCompileResult {
   changes: RuleChangeItem[];
+  publisher: string;
+  checklist: NoticeChecklist;
   /** Preset whose scenario the notice clearly belongs to. */
   suggestedPresetId: string | null;
   suggestedPresetLabel: string | null;
@@ -162,7 +166,7 @@ const TOKEN_WORDS: Record<string, FileNameToken> = {
 const NAMING_CONTEXT = /命名|文件名|文件名称|重命名|名称格式|格式为|格式：|格式:/;
 
 /** `班级-学号-姓名-表名` style runs: 2+ segments joined by `-` or `_`. */
-const TEMPLATE_CANDIDATE = /[\u4e00-\u9fa5A-Za-z0-9]+(?:[-_][\u4e00-\u9fa5A-Za-z0-9]+)+/g;
+const TEMPLATE_CANDIDATE = /[\u4e00-\u9fa5A-Za-z0-9]{1,32}(?:[-_][\u4e00-\u9fa5A-Za-z0-9]{1,32})+/g;
 
 interface NamingHit {
   patch: RulePatch;
@@ -173,14 +177,15 @@ interface NamingHit {
 }
 
 function detectNaming(clause: string): NamingHit | null {
+  if (!/[-_]/.test(clause)) return null;
   for (const match of clause.matchAll(TEMPLATE_CANDIDATE)) {
     const candidate = match[0];
     const start = match.index ?? 0;
     const separator: FileNameSeparator = candidate.includes('_') && !candidate.includes('-') ? '_' : '-';
     const segments = candidate.split(/[-_]/).filter((part) => part.length > 0);
     if (segments.length < 2) continue;
-    // A pure digit run is a date, never a naming template.
-    if (segments.every((part) => /^\d+$/.test(part))) continue;
+    // 序号、固定学校代码和文件夹命名只能作为交付提示，不能用 Word 表名替代。
+    if (segments.some((part) => /^(?:\d+|编号|序号|学校代码|单位代码)$/.test(part)) || clause.includes('文件夹')) continue;
 
     let known = 0;
     const tokens: FileNameToken[] = segments.map((segment) => {
@@ -224,6 +229,8 @@ function detectDateFormat(clause: string, blocked: Array<[number, number]>): Rul
     for (const match of clause.matchAll(new RegExp(re.source, 'g'))) {
       const index = match.index ?? 0;
       if (blocked.some(([start, end]) => index >= start && index < end)) continue;
+      if (/^\d/.test(match[0]) && (/^\s*(?:\d{1,2}\s*[日号]|[.-]\d)/.test(clause.slice(index + match[0].length)) ||
+        !/出生|年月|入学|统一|格式|写成|示例|日期用|时间用|填写为/.test(clause))) continue;
       // A clause may quote several styles ("用 2005-04，不要写成 2005.4");
       // the first one stated is the requirement.
       if (!best || index < best.index) best = { index, format };
@@ -390,6 +397,12 @@ function detectFonts(clause: string): RulePatch | null {
 /* ------------------------------------------------------------------ */
 
 const SCENARIO_HINTS: { re: RegExp; presetId: string; label: string }[] = [
+  { re: /转专业|学籍异动|转学申请|休学申请|复学申请/, presetId: 'cn-uni-academic-v1', label: '教务与学籍异动' },
+  { re: /盲审|双盲|送审|论文评审及答辩|优秀博士硕士学位论文/, presetId: 'cn-uni-blind-review-v1', label: '论文盲审' },
+  { re: /毕业论文|毕业设计|论文答辩|开题报告/, presetId: 'cn-uni-thesis-v1', label: '毕业论文流程' },
+  { re: /创新创业训练|创新训练项目|毕业实习|大创项目/, presetId: 'cn-uni-internship-v1', label: '毕业实习与大创' },
+  { re: /生源所在|毕业确认|毕业生就业|就业推荐|毕业生登记|优秀毕业生/, presetId: 'cn-uni-graduate-v1', label: '毕业登记与就业推荐' },
+  { re: /家庭经济困难学生认定工作|家庭经济困难认定申请/, presetId: 'cn-uni-aid-v1', label: '困难认定' },
   { re: /入党|推优|积极分子|发展对象|党支部/, presetId: 'cn-uni-party-v1', label: '入党推优' },
   { re: /优秀团员|三好学生|优秀学生干部|评优评先|评先/, presetId: 'cn-uni-merit-v1', label: '评优评先' },
   { re: /奖学金|助学金|国奖/, presetId: 'cn-uni-scholarship-v1', label: '国奖/助学金' },
@@ -398,6 +411,11 @@ const SCENARIO_HINTS: { re: RegExp; presetId: string; label: string }[] = [
 /* ------------------------------------------------------------------ */
 /* Entry point                                                         */
 /* ------------------------------------------------------------------ */
+
+export function detectNoticeScenario(clean: string) {
+  const title = clean.slice(0, 130).replace(/\s/g, '');
+  return SCENARIO_HINTS.find((entry) => entry.re.test(title)) ?? SCENARIO_HINTS.find((entry) => entry.re.test(clean));
+}
 
 const RULE_HINT = /命名|文件名|日期|年月|字|跨页|串页|学号|字体|宋体|仿宋|楷体|黑体|雅黑/;
 
@@ -412,7 +430,7 @@ function isNoOpPatch(pack: RulePack, patch: RulePatch): boolean {
       );
     }
     case 'dateFormat':
-      return pack.dates.targetFormat === patch.targetFormat;
+      return pack.dates.targetFormat === patch.targetFormat && (patch.targetFormat !== 'YYYY.MM' || !!pack.dates.locked);
     case 'longTextMinLength': {
       const field = fieldOf(pack, patch.fieldKey);
       return !!field && (field.minLength ?? 0) === patch.minLength;
@@ -441,13 +459,15 @@ export function compileNoticeLocally(
   noticeText: string,
   basePack: RulePack,
 ): NoticeCompileResult {
-  const clauses = splitClauses(noticeText);
+  const clean = cleanNotice(noticeText);
+  const clauses = splitClauses(clean);
   const changes: RuleChangeItem[] = [];
   const notes: string[] = [];
   const seen = new Set<string>();
   let counter = 0;
 
   for (const clause of clauses) {
+    if (!RULE_HINT.test(clause) && !/时间|事迹|总结|自传|姓名|连页|分成|超出|一页|两页/.test(clause)) continue;
     const naming = detectNaming(clause);
     const candidates: RulePatch[] = [];
 
@@ -488,9 +508,11 @@ export function compileNoticeLocally(
     }
   }
 
-  const hint = SCENARIO_HINTS.find((entry) => entry.re.test(noticeText));
+  const hint = detectNoticeScenario(clean);
 
   return {
+    publisher: noticePublisher(clean),
+    checklist: extractChecklist(clean),
     changes,
     suggestedPresetId: hint?.presetId ?? null,
     suggestedPresetLabel: hint?.label ?? null,
@@ -508,7 +530,7 @@ function applyPatch(pack: RulePack, patch: RulePatch): RulePack {
       return withNamingTemplate(pack, patch.tokens, patch.separator);
 
     case 'dateFormat':
-      return { ...pack, dates: { ...pack.dates, targetFormat: patch.targetFormat } };
+      return { ...pack, dates: { targetFormat: patch.targetFormat, ...(patch.targetFormat === 'YYYY.MM' && { locked: true }) } };
 
     case 'longTextMinLength': {
       const exists = pack.fields.some((field) => field.key === patch.fieldKey);
