@@ -288,6 +288,18 @@ export interface CellImageRef {
   cy: number;
 }
 
+export interface TemplateBaseline {
+  fileName: string;
+  fonts: string[];
+  tables: {
+    rowCount: number;
+    columnCount: number;
+    mergeLayout: string[];
+    headers: { row: number; col: number; text: string }[];
+    exactRows: { row: number; twips: number; requiredTwips: number }[];
+  }[];
+}
+
 export interface ParsedDocx {
   fileName: string;
   zip: JSZip;
@@ -305,6 +317,8 @@ export interface ParsedDocx {
   page: PageGeometry;
   /** `word/_rels/document.xml.rels`：`rId` → 已解析的 ZIP 内路径。 */
   relationships: Record<string, string>;
+  /** 正文实际引用的图片，按部件去重统计解压后的字节数。 */
+  images: { partPath: string; byteLength: number; cx: number; cy: number; location?: Diagnostic['location'] }[];
 }
 
 /**
@@ -318,6 +332,8 @@ export type DocxOperation =
   | { kind: 'acceptRevisions' }
   /** 彻底剥离批注：正文引用、`word/comments.xml`、关系项与 Content_Type。 */
   | { kind: 'stripComments' }
+  /** 只清空 core.xml 的创建者和最后修改者，不替换正文。 */
+  | { kind: 'clearAuthorMetadata' }
   /** 清理模板红字填表说明 / 占位提示。 */
   | { kind: 'clearRedTemplateHints' }
   /** 盲审脱敏：正文 / 表格 / 页眉页脚命中词替换为 `***`，并清空 core.xml 作者痕迹。 */
@@ -460,6 +476,7 @@ export interface SourceFile {
 export type BinaryFormatCode =
   | 'OK'
   | 'LEGACY_DOC_FORMAT'
+  | 'ENCRYPTED_DOCX'
   | 'FAKE_DOCX_FORMAT'
   | 'INVALID_OOXML_ARCHIVE'
   | 'PDF_FORMAT';

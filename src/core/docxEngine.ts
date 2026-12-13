@@ -26,6 +26,7 @@ import {
   setWAttr,
   stripInvalidXmlChars,
   wAttr,
+  W_NS,
   XML_NS,
 } from './dom';
 import type {
@@ -49,6 +50,7 @@ import type {
   ParsedDocx,
   RowHeightRisk,
   TableModel,
+  TemplateBaseline,
 } from '../types';
 
 export const DOCX_MIME =
@@ -65,7 +67,20 @@ export const STYLES_PART = 'word/styles.xml';
 /** OLE2 / Compound File Binary Format — what Word 97–2003 `.doc` really is. */
 const OLE2_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 /** Local file header of every ZIP archive — what a real `.docx` starts with. */
-const ZIP_MAGIC = [0x50, 0x4b];
+const ZIP_MAGIC = [0x50, 0x4b, 0x03, 0x04];
+
+// CFB 目录项以 UTF-16LE 保存流名，部分导出工具也会留下 ASCII 标记。
+function hasEncryptedPackage(bytes: Uint8Array): boolean {
+  const marker = 'EncryptedPackage';
+  for (let start = bytes.indexOf(0x45, 8); start !== -1; start = bytes.indexOf(0x45, start + 1)) {
+    const stride = bytes[start + 1] === 0 ? 2 : 1;
+    let i = 0;
+    while (i < marker.length && bytes[start + i * stride] === marker.charCodeAt(i) &&
+      (stride === 1 || bytes[start + i * stride + 1] === 0)) i++;
+    if (i === marker.length) return true;
+  }
+  return false;
+}
 /** `%PDF-` — the only reliable marker of a real PDF document. */
 const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46];
 
@@ -118,7 +133,8 @@ export function inspectBinaryFormat(
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
   const extension = extensionOf(fileName);
 
-  if (extension === '.pdf' && startsWith(bytes, PDF_MAGIC)) {
+  const header = bytes.subarray(0, 8);
+  if (extension === '.pdf' && startsWith(header, PDF_MAGIC)) {
     return guardResult(
       'PDF_FORMAT',
       extension,
@@ -129,25 +145,32 @@ export function inspectBinaryFormat(
     );
   }
 
-  if (startsWith(bytes, OLE2_MAGIC)) {
+  if (startsWith(header, OLE2_MAGIC)) {
+    if (hasEncryptedPackage(bytes)) {
+      return guardResult(
+        'ENCRYPTED_DOCX', extension, 'ole2', '这是加密文档',
+        '该文档已加密，请用 Word 或 WPS 打开，取消密码保护后另存为 .docx 再上传。',
+        ['在 Word 或 WPS 中输入密码打开原件', '在「文件」中取消打开密码或文档加密', '另存为未加密的 .docx 文件后重新上传'],
+      );
+    }
     return extension === '.docx'
       ? guardResult(
           'FAKE_DOCX_FORMAT',
           extension,
           'ole2',
           '这是手动改后缀的伪 .docx',
-          '文件后缀写着 .docx，但底层仍是 Word 97–2003 的旧版二进制格式（OLE2），无法解析。',
+          '文件头为 OLE2，可能是旧版 .doc 直接改了后缀。请用 Word 或 WPS 打开，另存为 .docx 后重新上传。',
         )
       : guardResult(
           'LEGACY_DOC_FORMAT',
           extension,
           'ole2',
           '这是旧版 .doc 文件',
-          '文件是 Word 97–2003 的旧版二进制格式（OLE2），本引擎只能读取 .docx。',
+          '这是旧版 .doc 文件，请用 Word 或 WPS 打开，另存为 .docx 后重新上传。请勿直接修改后缀名。',
         );
   }
 
-  if (startsWith(bytes, ZIP_MAGIC)) {
+  if (startsWith(header, ZIP_MAGIC)) {
     return guardResult('OK', extension, 'zip', '合法的 .docx 包', '文件头为 ZIP（OOXML）结构。');
   }
 
@@ -155,8 +178,8 @@ export function inspectBinaryFormat(
     'INVALID_OOXML_ARCHIVE',
     extension,
     'unknown',
-    '这不是合法的 .docx 文件',
-    '文件头既不是 ZIP（OOXML）也不是旧版 OLE2，可能已损坏或根本不是 Word 文档。',
+    '假 .docx / 格式损坏',
+    '文件不是有效的 .docx，可能已损坏或仅修改了后缀名。请用 Word 或 WPS 重新另存为 .docx 后上传。',
   );
 }
 
@@ -208,9 +231,8 @@ const SYM_CHECKBOX: Record<string, SymCheckboxSpec> = {
 };
 
 /** Unicode 轨：未选 / 已选字符。 */
-const UNICODE_UNCHECKED = '□';
-const UNICODE_CHECKED = new Set(['☑', '■', '√', '✓', '✔']);
-const UNICODE_BOXES = new Set([UNICODE_UNCHECKED, ...UNICODE_CHECKED]);
+const UNICODE_CHECKED = new Set(['☑', '☒', '■', '√', '✓', '✔', '\u2705']);
+const UNICODE_BOXES = new Set(['□', '☐', ...UNICODE_CHECKED]);
 
 function normalizeCharCode(raw: string | null): string {
   return (raw ?? '').trim().toUpperCase().replace(/^0X/, '');
@@ -417,35 +439,34 @@ interface RawCheckbox {
   font: string;
   char: string;
   checked: boolean;
+  /** 域的缓存结果也可能是 <w:t>，只占显示位置，不可当普通文本改写。 */
+  readOnly?: boolean;
 }
 
 type CheckboxToken =
   | { type: 'box'; box: RawCheckbox }
   | { type: 'text'; value: string };
 
-/** 扫描时跳过的子树：删除线修订、属性节点、图形与域指令。 */
-const CHECKBOX_SKIP = new Set([
-  'del',
-  'rPr',
-  'pPr',
-  'tcPr',
-  'trPr',
-  'tblPr',
-  'sectPr',
-  'instrText',
-  'drawing',
-  'pict',
-]);
-
 function scanCheckboxTokens(root: Element): CheckboxToken[] {
   const tokens: CheckboxToken[] = [];
+  let fieldDepth = 0;
   const walk = (node: Node): void => {
     const children = node.childNodes;
     for (let i = 0; i < children.length; i += 1) {
       const child = children.item(i);
       if (!isElement(child)) continue;
       const name = localNameOf(child);
-      if (CHECKBOX_SKIP.has(name)) continue;
+      if (NON_TEXT_TAGS.has(name)) continue;
+
+      if (name === 'fldChar' || name === 'fldSimple') {
+        const type = wAttr(child, 'fldCharType');
+        if (type === 'begin') fieldDepth += 1;
+        if (type === 'end') fieldDepth = Math.max(0, fieldDepth - 1);
+        // 与 collectText 一致：简单域不展示内部的缓存文本。
+        const data = descendantElements(child, 'ffData')[0];
+        if (data) walk(data);
+        continue;
+      }
 
       if (name === 'sym') {
         const state = symCheckboxState(child);
@@ -467,10 +488,12 @@ function scanCheckboxTokens(root: Element): CheckboxToken[] {
 
       if (name === 't') {
         const text = child.textContent ?? '';
-        tokens.push({ type: 'text', value: text });
+        let start = 0;
         for (let offset = 0; offset < text.length; offset += 1) {
           const char = text[offset];
           if (!UNICODE_BOXES.has(char)) continue;
+          if (start < offset) tokens.push({ type: 'text', value: text.slice(start, offset) });
+          start = offset + 1;
           tokens.push({
             type: 'box',
             box: {
@@ -480,9 +503,11 @@ function scanCheckboxTokens(root: Element): CheckboxToken[] {
               font: '',
               char,
               checked: UNICODE_CHECKED.has(char),
+              readOnly: fieldDepth > 0 || !!closestElement(child, 'sdt') || child.namespaceURI !== root.namespaceURI,
             },
           });
         }
+        if (start < text.length) tokens.push({ type: 'text', value: text.slice(start) });
         continue;
       }
 
@@ -528,7 +553,7 @@ function scanCheckboxTokens(root: Element): CheckboxToken[] {
   return tokens;
 }
 
-const BOX_LABEL = /^\s*([^\s□☑■√✓✔\n]*)/;
+const BOX_LABEL = /^\s*(\S*)/;
 
 function rawCheckboxes(root: Element): { boxes: RawCheckbox[]; labels: string[] } {
   const tokens = scanCheckboxTokens(root);
@@ -561,6 +586,36 @@ function rawCheckboxes(root: Element): { boxes: RawCheckbox[]; labels: string[] 
   }
   flush();
   return { boxes, labels };
+}
+
+export type CheckboxTarget = { paragraphIndex: number } | { tableIndex: number; row: number; col: number };
+
+/** index 是三轨合并后的序号，char 用于防止预览过期时误改。 */
+export type UnicodeCheckboxEdit = CheckboxTarget & {
+  kind: 'toggleUnicodeCheckbox';
+  index: number;
+  char: string;
+};
+
+function canToggleUnicode(box: RawCheckbox): boolean {
+  return box.track === 'unicode' && !box.readOnly && /[□☐☑☒■]/.test(box.char);
+}
+
+/** 按显示顺序对齐三轨。预览可能已裁去空格或脱敏，不能用显示位置写回 XML。 */
+export function previewUnicodeCheckboxes(root: Element, text: string) {
+  if (!/[□☐☑☒■]/.test(text)) return [];
+  const { boxes } = rawCheckboxes(root);
+  const items: { position: number; index: number; char: string; checked: boolean }[] = [];
+  let index = 0;
+  for (let position = 0; position < text.length; position += 1) {
+    const char = text[position];
+    if (!UNICODE_BOXES.has(char)) continue;
+    const box = boxes[index];
+    if (!box || char !== (box.track === 'unicode' ? box.char : glyphOf(box.checked))) return [];
+    if (canToggleUnicode(box)) items.push({ position, index, char, checked: box.checked });
+    index += 1;
+  }
+  return index === boxes.length ? items : [];
 }
 
 /** 一个单元格里的全部勾选框（跨三轨，按文档顺序）。 */
@@ -618,6 +673,34 @@ function setOnOff(el: Element, value: boolean): void {
   setWAttr(el, 'val', text);
 }
 
+function writeUnicodeBox(box: RawCheckbox, checked: boolean): void {
+  const text = box.node.textContent ?? '';
+  // 仅替换原 <w:t> 内的一个字符，不重建 run，也不移除已有的 xml:space。
+  box.node.textContent = text.slice(0, box.offset) + glyphOf(checked) + text.slice(box.offset + 1);
+  if (needsSpacePreserve(text)) box.node.setAttributeNS(XML_NS, 'xml:space', 'preserve');
+}
+
+/** 预览点选只允许普通文本方框，绝不退回整格或整段覆盖。 */
+function toggleUnicodeCheckbox(parsed: ParsedDocx, edit: UnicodeCheckboxEdit): EditDiffEntry | null {
+  const root = 'paragraphIndex' in edit
+    ? parsed.paragraphNodes[edit.paragraphIndex]
+    : findCellByCoordinate(parsed, edit.tableIndex, edit.row, edit.col)?.tc;
+  if (!root) return null;
+  const box = rawCheckboxes(root).boxes[edit.index];
+  if (!box || !canToggleUnicode(box) || box.char !== edit.char) return null;
+
+  writeUnicodeBox(box, !box.checked);
+  return {
+    field: `勾选框 ${edit.index + 1}`,
+    coordinate: 'paragraphIndex' in edit
+      ? `正文第 ${edit.paragraphIndex + 1} 段`
+      : coordinateLabel(edit.tableIndex, edit.row, edit.col),
+    before: box.char,
+    after: glyphOf(!box.checked),
+    source: '勾选点选',
+  };
+}
+
 /**
  * 定点无损改写：只翻转第 `index` 个勾选框节点，原轨道、原字体与排版全部保留。
  * 返回 `false` 表示该序号不存在。
@@ -632,9 +715,8 @@ export function applyCheckboxSelectionLossless(
   if (!box) return false;
 
   if (box.track === 'unicode') {
-    const text = box.node.textContent ?? '';
-    const next = `${text.slice(0, box.offset)}${glyphOf(checked)}${text.slice(box.offset + 1)}`;
-    writeTextNode(box.node, next);
+    if (box.readOnly) return false;
+    writeUnicodeBox(box, checked);
     return true;
   }
 
@@ -894,14 +976,7 @@ export function cellMarginsOf(
 export function readTableStyleCellMargins(stylesXml: string | null): Map<string, Element> {
   const out = new Map<string, Element>();
   if (!stylesXml) return out;
-  let doc: Document;
-  try {
-    doc = parseXml(stylesXml);
-  } catch {
-    return out;
-  }
-  const root = doc.documentElement;
-  if (!root) return out;
+  const root = parseXml(stylesXml).documentElement;
   for (const style of descendantElements(root, 'style')) {
     if (wAttr(style, 'type') !== 'table') continue;
     const styleId = wAttr(style, 'styleId');
@@ -1013,6 +1088,34 @@ function findRowHeightRisks(
 
   if (!worst || worst.requiredTwips <= worst.exactTwips * CLIP_SAFETY_FACTOR) return [];
   return [worst];
+}
+
+export function extractTemplateBaseline(doc: ParsedDocx): TemplateBaseline {
+  return {
+    fileName: doc.fileName,
+    fonts: [...doc.fonts],
+    tables: doc.tables.map((table) => {
+      const headers: TemplateBaseline['tables'][number]['headers'] = [];
+      const exactRows: TemplateBaseline['tables'][number]['exactRows'] = [];
+      const rows = childElements(table.tbl, 'tr');
+      const mergeLayout = table.rows.map((cells, offset) => {
+        const props = firstElement(rows[offset], 'trPr');
+        const height = props && firstElement(props, 'trHeight');
+        if (height && wAttr(height, 'hRule') === 'exact') {
+          const risk = table.rowHeightRisks.find((r) => r.row === offset + 1);
+          exactRows.push({ row: offset + 1, twips: intAttr(height, 'val'), requiredTwips: risk?.requiredTwips ?? 0 });
+        }
+        const header = props && firstElement(props, 'tblHeader');
+        if (offset === 0 || (header && !['0', 'false', 'off'].includes(wAttr(header, 'val') ?? ''))) {
+          for (const { row, col, text, continuation } of cells) {
+            if (!continuation && text.trim()) headers.push({ row, col, text: text.replace(/\s+/g, '') });
+          }
+        }
+        return cells.map((c) => `${c.col}:${c.colSpan}:${c.continuation ? 0 : c.rowSpan}`).join('|');
+      });
+      return { rowCount: rows.length, columnCount: table.columnCount, mergeLayout, headers, exactRows };
+    }),
+  };
 }
 
 function buildTable(
@@ -1149,26 +1252,8 @@ export async function parseDocx(
   input: ArrayBuffer | Uint8Array | Blob,
   fileName: string,
 ): Promise<ParsedDocx> {
-  // Magic bytes first: never hand an OLE2 `.doc` to the ZIP reader.
-  if (!(input instanceof Blob)) {
-    const inspection = inspectBinaryFormat(input, fileName);
-    if (!inspection.ok) throw new BinaryFormatError(inspection);
-  }
-
-  let zip: JSZip;
-  try {
-    zip = await JSZip.loadAsync(input);
-  } catch {
-    throw new Error('无法读取该文件：不是有效的 .docx（ZIP）包');
-  }
-
-  const part = zip.file(DOCUMENT_PART);
-  if (!part) throw new Error('文件缺少 word/document.xml，不是合法的 Word 文档');
-
-  const xml = await part.async('string');
-  const document = parseXml(xml);
-  const body = descendantElements(document.documentElement, 'body')[0];
-  if (!body) throw new Error('文档缺少 <w:body> 主体结构');
+  const bytes = input instanceof Blob ? await input.arrayBuffer() : input;
+  const { zip, document, body } = await openDocxPackage(bytes, fileName);
 
   const cellIndex = new Map<Element, CellModel>();
   const page = readPageGeometry(document);
@@ -1176,9 +1261,12 @@ export async function parseDocx(
   const tableGeometry = readTableSectionGeometries(body);
   // 表格默认边距继承链第三级：styles.xml 中对应 tblStyle 定义的 tblCellMar。
   const stylesPart = zip.file(STYLES_PART);
-  const styleCellMargins = readTableStyleCellMargins(
-    stylesPart ? await stylesPart.async('string') : null,
-  );
+  let styleCellMargins: Map<string, Element>;
+  try {
+    styleCellMargins = readTableStyleCellMargins(stylesPart ? await stylesPart.async('string') : null);
+  } catch {
+    throw invalidDocxArchive(fileName);
+  }
   const tables = descendantElements(body, 'tbl').map((tbl, i) => {
     const styleId = tableStyleId(tbl);
     const styleCellMar = styleId ? (styleCellMargins.get(styleId) ?? null) : null;
@@ -1225,11 +1313,17 @@ export async function parseDocx(
 
   const relationships: Record<string, string> = {};
   const relsPart = zip.file(DOCUMENT_RELS_PART);
-  if (relsPart) {
-    for (const [id, target] of relationshipTargets(await relsPart.async('string'))) {
-      if (target.startsWith('http') || target.startsWith('mailto:')) continue;
-      relationships[id] = resolveRelPath(target);
+  let images: ParsedDocx['images'];
+  try {
+    if (relsPart) {
+      for (const [id, target] of relationshipTargets(await relsPart.async('string'))) {
+        if (target.startsWith('http') || target.startsWith('mailto:')) continue;
+        relationships[id] = resolveRelPath(target);
+      }
     }
+    images = await readEmbeddedImages(body, zip, relationships, cellIndex, tableIndexByEl);
+  } catch {
+    throw invalidDocxArchive(fileName);
   }
 
   return {
@@ -1244,6 +1338,7 @@ export async function parseDocx(
     pageBreaks: collectPageBreaks(body, tables, cellIndex),
     page,
     relationships,
+    images,
   };
 }
 
@@ -1645,37 +1740,42 @@ export function probePhotoCells(parsed: ParsedDocx): PhotoCellProbe[] {
  * 供左侧预览实时渲染贴入的证件照缩略图。
  */
 export function probeCellImages(parsed: ParsedDocx): CellImageRef[] {
-  const refs: CellImageRef[] = [];
-  for (const table of parsed.tables) {
-    for (const cells of table.rows) {
-      for (const cell of cells) {
-        if (cell.continuation) continue;
-        for (const blip of descendantElements(cell.tc, 'blip')) {
-          const id = rAttr(blip, 'embed');
-          if (!id) continue;
-          const partPath = parsed.relationships[id];
-          if (!partPath || !parsed.zip.file(partPath)) continue;
-          const drawing = closestElement(blip.parentNode, 'drawing') ?? closestElement(blip.parentNode, 'pict');
-          let cx = 0;
-          let cy = 0;
-          if (drawing) {
-            const extent = descendantElements(drawing, 'extent')[0];
-            cx = Number.parseInt(extent?.getAttribute('cx') ?? '', 10) || 0;
-            cy = Number.parseInt(extent?.getAttribute('cy') ?? '', 10) || 0;
-          }
-          refs.push({
-            tableIndex: table.index,
-            row: cell.row,
-            col: cell.col,
-            partPath,
-            cx,
-            cy,
-          });
-        }
-      }
+  return parsed.images.flatMap(({ location, partPath, cx, cy }) =>
+    location ? [{ ...location, partPath, cx, cy }] : []);
+}
+
+async function readEmbeddedImages(
+  body: Element, zip: JSZip, relationships: Record<string, string>,
+  cells: Map<Element, CellModel>, tables: Map<Element, number>,
+): Promise<ParsedDocx['images']> {
+  const images: ParsedDocx['images'] = [];
+  const sizes = new Map<string, number>();
+  for (const node of [...descendantElements(body, 'blip'), ...descendantElements(body, 'imagedata')]) {
+    const id = rAttr(node, localNameOf(node) === 'blip' ? 'embed' : 'id');
+    const partPath = id && relationships[id];
+    if (!partPath || !partPath.startsWith('word/media/')) continue;
+    const part = zip.file(partPath);
+    if (!part) continue;
+    // 同一张图可以多次插入、分别缩放。只解压一次，保留每个放置位置的尺寸。
+    let byteLength = sizes.get(partPath);
+    if (byteLength === undefined) {
+      byteLength = (await part.async('uint8array')).byteLength;
+      sizes.set(partPath, byteLength);
     }
+    const tc = closestElement(node, 'tc');
+    const cell = tc && cells.get(tc);
+    const tbl = tc && closestElement(tc, 'tbl');
+    const tableIndex = tbl && tables.get(tbl);
+    const drawing = closestElement(node, 'drawing');
+    const extent = drawing && descendantElements(drawing, 'extent')[0];
+    images.push({
+      partPath, byteLength,
+      cx: Number(extent?.getAttribute('cx')) || 0,
+      cy: Number(extent?.getAttribute('cy')) || 0,
+      location: tableIndex && cell ? { tableIndex, row: cell.row, col: cell.col } : undefined,
+    });
   }
-  return refs;
+  return images;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1696,7 +1796,7 @@ function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
 }
 
 /**
- * Write a set of coordinate-addressed cell edits back into a `.docx` buffer.
+ * Write cell edits and inline Unicode checkbox toggles back into a `.docx` buffer.
  *
  * Only the targeted `<w:t>` nodes change: `<w:rPr>`, borders, column widths,
  * merge properties and every untouched OPC part stay byte-identical. The
@@ -1705,12 +1805,17 @@ function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
  */
 export async function applyCellEditsLosslessDetailed(
   buffer: ArrayBuffer,
-  edits: CellEditPatch[],
+  edits: (CellEditPatch | UnicodeCheckboxEdit)[],
 ): Promise<LosslessEditOutcome> {
   const parsed = await parseDocx(buffer, 'lossless-edit.docx');
   const diffs: EditDiffEntry[] = [];
 
   for (const edit of edits) {
+    if ('kind' in edit) {
+      const diff = toggleUnicodeCheckbox(parsed, edit);
+      if (diff) diffs.push(diff);
+      continue;
+    }
     const cell = findCellByCoordinate(parsed, edit.tableIndex, edit.row, edit.col);
     if (!cell) continue;
 
@@ -1761,7 +1866,7 @@ export async function applyCellEditsLosslessDetailed(
  */
 export async function applyCellEditsLossless(
   buffer: ArrayBuffer,
-  edits: CellEditPatch[],
+  edits: (CellEditPatch | UnicodeCheckboxEdit)[],
 ): Promise<ArrayBuffer> {
   const outcome = await applyCellEditsLosslessDetailed(buffer, edits);
   return outcome.buffer;
@@ -1803,9 +1908,8 @@ function relationshipTargets(relsXml: string): Map<string, string> {
   return map;
 }
 
-function resolveRelPath(target: string): string {
+function resolveRelPath(target: string, base = DOCUMENT_PART.slice(0, DOCUMENT_PART.lastIndexOf('/') + 1)): string {
   if (target.startsWith('/')) return target.slice(1);
-  const base = DOCUMENT_PART.slice(0, DOCUMENT_PART.lastIndexOf('/') + 1);
   const segments = `${base}${target}`.split('/');
   const stack: string[] = [];
   for (const segment of segments) {
@@ -1952,18 +2056,39 @@ export interface DocxPackage {
   body: Element;
 }
 
-export async function openDocxPackage(input: ArrayBuffer | Uint8Array): Promise<DocxPackage> {
-  const zip = await JSZip.loadAsync(input);
-  const part = zip.file(DOCUMENT_PART);
-  if (!part) throw new Error('文件缺少 word/document.xml，不是合法的 Word 文档');
-  const document = parseXml(await part.async('string'));
-  const body = descendantElements(document.documentElement, 'body')[0];
-  if (!body) throw new Error('文档缺少 <w:body> 主体结构');
-  return { zip, document, body };
+export function invalidDocxArchive(fileName: string): BinaryFormatError {
+  return new BinaryFormatError(guardResult(
+    'INVALID_OOXML_ARCHIVE', extensionOf(fileName), 'zip', '假 .docx / 格式损坏',
+    '文件虽有 ZIP 文件头，但无法读取有效的 Word 文档。请用 Word 或 WPS 重新另存为 .docx 后上传。',
+  ));
 }
 
-export async function writeDocxPackage(pkg: DocxPackage): Promise<Uint8Array> {
-  pkg.zip.file(DOCUMENT_PART, serializeDocumentXml(pkg.document));
+function isWordElement(el: Element): boolean {
+  return el.namespaceURI === W_NS || el.namespaceURI === 'http://purl.oclc.org/ooxml/wordprocessingml/main';
+}
+
+export async function openDocxPackage(input: ArrayBuffer | Uint8Array, fileName = 'document.docx'): Promise<DocxPackage> {
+  const format = inspectBinaryFormat(input, fileName);
+  if (!format.ok) throw new BinaryFormatError(format);
+  try {
+    const zip = await JSZip.loadAsync(input);
+    const part = zip.file(DOCUMENT_PART);
+    if (!part) throw new Error('缺少 word/document.xml');
+    const document = parseXml(await part.async('string'));
+    const root = document.documentElement;
+    const body = firstElement(root, 'body');
+    if (localNameOf(root) !== 'document' || !isWordElement(root) || !body || body.namespaceURI !== root.namespaceURI) {
+      throw new Error('缺少 Word 文档主体');
+    }
+    return { zip, document, body };
+  } catch {
+    throw invalidDocxArchive(fileName);
+  }
+}
+
+export async function writeDocxPackage(pkg: DocxPackage, originalXml?: string): Promise<Uint8Array> {
+  const xml = serializeDocumentXml(pkg.document);
+  if (xml !== originalXml) pkg.zip.file(DOCUMENT_PART, xml);
   return pkg.zip.generateAsync({
     type: 'uint8array',
     compression: 'DEFLATE',
@@ -2092,39 +2217,64 @@ export interface RevisionProbe {
   deletions: number;
 }
 
+function wordElements(root: Element, tag: string): Element[] {
+  return descendantElements(root, tag).filter(isWordElement);
+}
+
 export function probeRevisions(body: Element): RevisionProbe {
   return {
-    insertions: descendantElements(body, 'ins').length,
-    deletions: descendantElements(body, 'del').length,
+    insertions: wordElements(body, 'ins').length,
+    deletions: wordElements(body, 'del').length,
   };
 }
 
 const COMMENT_MARKERS = ['commentRangeStart', 'commentRangeEnd', 'commentReference'];
 
+function commentMarkers(root: Element): Element[] {
+  return COMMENT_MARKERS.flatMap((tag) => wordElements(root, tag));
+}
+
+/** 检测和写回共用同一组正文附属部件。只序列化有实际修改的 XML。 */
+async function visitOtherStories(zip: JSZip, visit: (root: Element) => number): Promise<number> {
+  let changed = 0;
+  for (const name of Object.keys(zip.files)) {
+    if (!/^word\/(?:header\d*|footer\d*|footnotes|endnotes)\.xml$/i.test(name)) continue;
+    const file = zip.file(name);
+    if (!file) continue;
+    const doc = parseXml(await file.async('string'));
+    const count = visit(doc.documentElement);
+    if (!count) continue;
+    zip.file(name, serializeDocumentXml(doc));
+    changed += count;
+  }
+  return changed;
+}
+
 export interface CommentProbe {
   hasPart: boolean;
-  /** 正文 / 页眉页脚里的批注引用与范围标记总数。 */
   markers: number;
 }
 
 export async function probeComments(zip: JSZip): Promise<CommentProbe> {
-  const hasPart = !!zip.file('word/comments.xml');
-  let markers = 0;
-  const parts = [DOCUMENT_PART, ...textPartNames(zip).filter((name) => name !== 'word/comments.xml')];
-  for (const name of parts) {
-    const file = zip.file(name);
-    if (!file) continue;
-    let doc: Document;
-    try {
-      doc = parseXml(await file.async('string'));
-    } catch {
-      continue;
-    }
-    for (const marker of COMMENT_MARKERS) {
-      markers += descendantElements(doc.documentElement, marker).length;
-    }
-  }
-  return { hasPart, markers };
+  const file = zip.file(DOCUMENT_PART);
+  const root = file ? parseXml(await file.async('string')).documentElement : undefined;
+  return (await probeWordStories(zip, root)).comments;
+}
+
+export async function probeWordStories(zip: JSZip, body?: Element) {
+  const comments = {
+    hasPart: (await commentPackageItems(zip, false)) > 0,
+    markers: body ? commentMarkers(body).length : 0,
+  };
+  const otherRevisions: RevisionProbe = { insertions: 0, deletions: 0 };
+  await visitOtherStories(zip, (root) => {
+    comments.markers += commentMarkers(root).length;
+    const revisions = probeRevisions(root);
+    otherRevisions.insertions += revisions.insertions;
+    otherRevisions.deletions += revisions.deletions;
+    return 0;
+  });
+  return { comments, otherRevisions };
 }
 
 /** 模板红字填表说明关键词。 */
@@ -2185,11 +2335,11 @@ function unwrapElement(el: Element): void {
 
 function acceptRevisionsIn(root: Element): number {
   let count = 0;
-  for (const del of descendantElements(root, 'del')) {
+  for (const del of wordElements(root, 'del')) {
     del.parentNode?.removeChild(del);
     count += 1;
   }
-  for (const ins of descendantElements(root, 'ins')) {
+  for (const ins of wordElements(root, 'ins')) {
     unwrapElement(ins);
     count += 1;
   }
@@ -2207,86 +2357,70 @@ function clearRedHintsIn(root: Element): number {
   return count;
 }
 
-async function stripCommentsFromPackage(pkg: DocxPackage): Promise<number> {
-  let removed = 0;
+const COMMENT_PART = /^word\/(?:glossary\/)?(?:comments(?:Extended|Ids|Extensible|UserData|Ex)?|people)\d*\.xml$/i;
+const COMMENT_TYPE = /^(?:comments(?:Extended|Ids|Extensible|UserData|Ex)?|people)$/i;
+const WORD_RELATIONSHIP = /^https?:\/\/(?:schemas\.openxmlformats\.org\/officeDocument\/2006|purl\.oclc\.org\/ooxml\/officeDocument|schemas\.microsoft\.com\/office\/\d{4}(?:\/\d{2})?)\/relationships\/(\w+)$/i;
 
-  const stripIn = (root: Element): void => {
-    for (const marker of COMMENT_MARKERS) {
-      for (const el of descendantElements(root, marker)) {
-        el.parentNode?.removeChild(el);
-        removed += 1;
-      }
-    }
-  };
+/** 只匹配批注专属部件和关系，不能按 comments 子串删除超链接、图片等资源。 */
+async function commentPackageItems(zip: JSZip, remove: boolean): Promise<number> {
+  const names = Object.keys(zip.files).filter((name) => !zip.files[name].dir);
+  const parts = new Set(names.filter((name) => COMMENT_PART.test(name)));
+  const typesName = '[Content_Types].xml';
+  const typesFile = zip.file(typesName);
+  const types = typesFile && parseXml(await typesFile.async('string'));
+  const overrides = types ? childElements(types.documentElement, 'Override') : [];
+  for (const entry of overrides) {
+    const type = entry.getAttribute('ContentType') ?? '';
+    const kind = /^application\/vnd\.(?:openxmlformats-officedocument\.wordprocessingml|ms-word)\.(\w+)\+xml$/i.exec(type)?.[1];
+    const path = (entry.getAttribute('PartName') ?? '').replace(/^\//, '');
+    if (kind && COMMENT_TYPE.test(kind) && path.startsWith('word/')) parts.add(path);
+  }
 
-  stripIn(pkg.body);
-  for (const name of textPartNames(pkg.zip)) {
-    if (name === 'word/comments.xml') continue;
-    const file = pkg.zip.file(name);
-    if (!file) continue;
-    let doc: Document;
-    try {
-      doc = parseXml(await file.async('string'));
-    } catch {
+  const isCommentPart = (path: string) => parts.has(path) || COMMENT_PART.test(path);
+  let count = 0;
+  for (const name of names) {
+    if (!/(^|\/)_rels\/[^/]*\.rels$/.test(name)) continue;
+    const source = name.replace(/(^|\/)_rels\/([^/]+)\.rels$/, '$1$2');
+    if (isCommentPart(source)) {
+      parts.add(name);
       continue;
     }
-    stripIn(doc.documentElement);
-    pkg.zip.file(name, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n${serializeXml(doc)}`);
-  }
-
-  // 删除 comments 系列部件。
-  const commentParts = Object.keys(pkg.zip.files).filter(
-    (name) => !pkg.zip.files[name].dir && /^word\/comments.*\.xml$/i.test(name),
-  );
-  for (const name of commentParts) {
-    pkg.zip.remove(name);
-    removed += 1;
-  }
-
-  // 关系项：任何指向 comments 的关系都删掉。
-  const relsNames = Object.keys(pkg.zip.files).filter(
-    (name) => !pkg.zip.files[name].dir && /^word\/_rels\/.*\.rels$/.test(name),
-  );
-  for (const name of relsNames) {
-    const file = pkg.zip.file(name);
-    if (!file) continue;
-    const doc = parseXml(await file.async('string'));
-    let changed = false;
-    for (const rel of descendantElements(doc.documentElement, 'Relationship')) {
+    const base = name.slice(0, name.lastIndexOf('_rels/'));
+    const doc = parseXml(await zip.file(name)!.async('string'));
+    const links = childElements(doc.documentElement, 'Relationship').filter((rel) => {
+      if (rel.getAttribute('TargetMode') === 'External') return false;
       const type = rel.getAttribute('Type') ?? '';
       const target = rel.getAttribute('Target') ?? '';
-      if (!/comments/i.test(type) && !/comments/i.test(target)) continue;
-      rel.parentNode?.removeChild(rel);
-      changed = true;
-    }
-    if (changed) {
-      pkg.zip.file(
-        name,
-        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n${serializeXml(doc)}`,
-      );
-    }
+      const kind = WORD_RELATIONSHIP.exec(type)?.[1];
+      return (kind && COMMENT_TYPE.test(kind)) || isCommentPart(resolveRelPath(target, base));
+    });
+    count += links.length;
+    if (!remove || !links.length) continue;
+    for (const link of links) link.parentNode?.removeChild(link);
+    zip.file(name, serializeDocumentXml(doc));
   }
 
-  // Content_Types：移除 comments 的 Override。
-  const typesFile = pkg.zip.file('[Content_Types].xml');
-  if (typesFile) {
-    const doc = parseXml(await typesFile.async('string'));
-    let changed = false;
-    for (const override of descendantElements(doc.documentElement, 'Override')) {
-      const partName = override.getAttribute('PartName') ?? '';
-      if (!/^\/word\/comments/i.test(partName)) continue;
-      override.parentNode?.removeChild(override);
-      changed = true;
-    }
-    if (changed) {
-      pkg.zip.file(
-        '[Content_Types].xml',
-        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n${serializeXml(doc)}`,
-      );
-    }
+  const declarations = overrides.filter((entry) => isCommentPart((entry.getAttribute('PartName') ?? '').replace(/^\//, '')));
+  if (remove && types && declarations.length) {
+    for (const entry of declarations) entry.parentNode?.removeChild(entry);
+    zip.file(typesName, serializeDocumentXml(types));
   }
+  for (const name of parts) {
+    if (!zip.file(name)) continue;
+    if (remove) zip.remove(name);
+    count += 1;
+  }
+  return count + declarations.length;
+}
 
-  return removed;
+async function stripCommentsFromPackage(pkg: DocxPackage): Promise<number> {
+  const stripIn = (root: Element): number => {
+    const markers = commentMarkers(root);
+    for (const el of markers) el.parentNode?.removeChild(el);
+    return markers.length;
+  };
+  const removed = stripIn(pkg.body) + await visitOtherStories(pkg.zip, stripIn);
+  return removed + await commentPackageItems(pkg.zip, true);
 }
 
 export interface DocxOperationOutcome {
@@ -2299,10 +2433,15 @@ export interface DocxOperationOutcome {
  * 输出前强制过 `verifyPackage()`，未触碰部件保持字节一致。
  */
 export async function applyDocxOperations(
-  buffer: ArrayBuffer,
+  input: ArrayBuffer | ParsedDocx,
   ops: DocxOperation[],
+  bodyEdited = false,
 ): Promise<DocxOperationOutcome> {
-  const pkg = await openDocxPackage(buffer);
+  const pkg = 'document' in input
+    ? { zip: input.zip, document: input.document, body: descendantElements(input.document.documentElement, 'body')[0] }
+    : await openDocxPackage(input);
+  // 仅清理作者或附属部件时，不重写原始正文 XML。
+  const originalXml = bodyEdited ? undefined : serializeDocumentXml(pkg.document);
   const applied: AppliedFix[] = [];
 
   for (const op of ops) {
@@ -2331,25 +2470,14 @@ export async function applyDocxOperations(
       }
 
       case 'acceptRevisions': {
-        const count = acceptRevisionsIn(pkg.body);
-        for (const name of textPartNames(pkg.zip)) {
-          if (name === 'word/comments.xml') continue;
-          const file = pkg.zip.file(name);
-          if (!file) continue;
-          const doc = parseXml(await file.async('string'));
-          if (acceptRevisionsIn(doc.documentElement) === 0) continue;
-          pkg.zip.file(
-            name,
-            `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n${serializeXml(doc)}`,
-          );
-        }
+        const count = acceptRevisionsIn(pkg.body) + await visitOtherStories(pkg.zip, acceptRevisionsIn);
         if (count > 0) {
           applied.push({
             code: 'TRACK_CHANGES_UNACCEPTED',
             title: '修订痕迹',
             coordinate: '',
             before: `${count} 处修订记录`,
-            after: '已全部接受（保留插入内容、删除删除内容）',
+            after: '已接受修订，保留插入内容并移除已删除内容',
           });
         }
         break;
@@ -2364,6 +2492,20 @@ export async function applyDocxOperations(
             coordinate: '',
             before: `${count} 处批注引用 / 部件`,
             after: '批注、关系项与 Content_Type 已彻底剥离',
+          });
+        }
+        break;
+      }
+
+      case 'clearAuthorMetadata': {
+        const count = await clearAuthorMetadata(pkg.zip);
+        if (count > 0) {
+          applied.push({
+            code: 'AUTHOR_METADATA_RESIDUAL',
+            title: '文档作者信息',
+            coordinate: '',
+            before: `${count} 个非空作者字段`,
+            after: '已清空作者和最后修改者',
           });
         }
         break;
@@ -2428,7 +2570,7 @@ export async function applyDocxOperations(
     }
   }
 
-  const bytes = await writeDocxPackage(pkg);
+  const bytes = await writeDocxPackage(pkg, originalXml);
   const problems = await verifyPackage(bytes);
   if (problems.length > 0) {
     throw new Error(`写回后包结构校验未通过：${problems.join('；')}`);
@@ -2716,14 +2858,30 @@ function maskParagraph(p: Element, terms: readonly string[]): number {
   return 1;
 }
 
-const CORE_AUTHOR_TAGS = ['creator', 'lastModifiedBy'];
+const CORE_PART = 'docProps/core.xml';
 
 function coreAuthorNodes(doc: Document): Element[] {
-  const out: Element[] = [];
-  for (const tag of CORE_AUTHOR_TAGS) {
-    for (const el of descendantElements(doc.documentElement, tag)) out.push(el);
-  }
-  return out;
+  return childElements(doc.documentElement).filter((node) => {
+    if (!(node.textContent ?? '').trim()) return false;
+    const tag = localNameOf(node);
+    if (tag === 'creator') return node.namespaceURI === 'http://purl.org/dc/elements/1.1/';
+    return tag === 'lastModifiedBy' && node.namespaceURI === doc.documentElement.namespaceURI;
+  });
+}
+
+/** 独立于盲审敏感词，只检查文档属性中实际有值的作者字段。 */
+export async function probeCoreAuthors(zip: JSZip): Promise<Element[]> {
+  const file = zip.file(CORE_PART);
+  if (!file) return [];
+  return coreAuthorNodes(parseXml(await file.async('string')));
+}
+
+async function clearAuthorMetadata(zip: JSZip): Promise<number> {
+  const nodes = await probeCoreAuthors(zip);
+  if (!nodes.length) return 0;
+  for (const node of nodes) node.textContent = '';
+  zip.file(CORE_PART, serializeDocumentXml(nodes[0].ownerDocument));
+  return nodes.length;
 }
 
 function whereOfPart(name: string): BlindLeakWhere {
@@ -2823,24 +2981,7 @@ async function blindDesensitizePackage(pkg: DocxPackage, terms: string[]): Promi
     count += 1;
   }
 
-  const coreFile = pkg.zip.file('docProps/core.xml');
-  if (coreFile) {
-    const doc = parseXml(await coreFile.async('string'));
-    let changed = false;
-    for (const node of coreAuthorNodes(doc)) {
-      if ((node.textContent ?? '').trim() === '') continue;
-      node.textContent = '';
-      changed = true;
-      count += 1;
-    }
-    if (changed) {
-      pkg.zip.file(
-        'docProps/core.xml',
-        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n${serializeXml(doc)}`,
-      );
-    }
-  }
-
+  count += await clearAuthorMetadata(pkg.zip);
   return count;
 }
 

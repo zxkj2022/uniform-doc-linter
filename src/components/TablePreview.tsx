@@ -1,7 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { MoveHorizontal } from 'lucide-react';
 import { cellKey } from '../core/diagnostics';
-import { extractFields, findLabelCells, probeCellImages } from '../core/docxEngine';
+import {
+  coordinateLabel,
+  extractFields,
+  findLabelCells,
+  previewUnicodeCheckboxes,
+  probeCellImages,
+  type CheckboxTarget,
+  type UnicodeCheckboxEdit,
+} from '../core/docxEngine';
+import { parseCheckboxOptions } from '../core/ruleEngine';
 import { readImagePartUrl } from '../core/photoEmbedder';
 import { maskFieldValue } from '../core/privacyMask';
 import { usePrivacyMask } from '../hooks/usePrivacyMask';
@@ -25,6 +34,8 @@ interface TablePreviewProps {
   onSelect: (diagnostic: Diagnostic) => void;
   /** 双击单元格原地编辑后无损写回 .docx。 */
   onCommitCellEdit?: (patch: CellEditPatch) => Promise<void>;
+  onToggleCheckbox?: (edit: UnicodeCheckboxEdit) => Promise<void>;
+  checkboxDisabled?: boolean;
   /** 悬停「修复」时的淡色预览态：`cellKey → 修复后文本`。 */
   preview?: Map<string, string> | null;
   /** 一键修复后在目标坐标显示确认微弹。 */
@@ -48,6 +59,8 @@ export function TablePreview({
   flashNonce,
   onSelect,
   onCommitCellEdit,
+  onToggleCheckbox,
+  checkboxDisabled = false,
   preview = null,
   confirm = null,
 }: TablePreviewProps) {
@@ -156,6 +169,49 @@ export function TablePreview({
     const timer = window.setTimeout(() => setConfirmCells(new Set()), 240);
     return () => window.clearTimeout(timer);
   }, [confirm]);
+
+  const renderCheckboxText = (text: string, root: Element, target: CheckboxTarget): ReactNode => {
+    if (structureOnly || !onToggleCheckbox) return text;
+    const boxes = previewUnicodeCheckboxes(root, text);
+    if (!boxes.length) return text;
+
+    const paragraph = 'paragraphIndex' in target;
+    const coordinate = paragraph
+      ? `正文第 ${target.paragraphIndex + 1} 段`
+      : coordinateLabel(target.tableIndex, target.row, target.col);
+    // 从展示文本取标签，避免在可访问名称中暴露脱敏前的内容。
+    const labels = parseCheckboxOptions(text);
+    const parts: ReactNode[] = [];
+    let start = 0;
+    for (const { position, index, char, checked } of boxes) {
+      parts.push(text.slice(start, position));
+      parts.push(
+        <button
+          key={index}
+          type="button"
+          role="checkbox"
+          aria-checked={checked}
+          aria-label={`${coordinate} · ${labels[index] || `选项 ${index + 1}`}`}
+          aria-disabled={checkboxDisabled || !!editing}
+          data-checkbox-scope={paragraph ? 'paragraph' : 'cell'}
+          data-checkbox-index={index}
+          title={checked ? '取消勾选' : '勾选此项'}
+          onClick={(event) => {
+            event.stopPropagation();
+            if (checkboxDisabled || editing) return;
+            void onToggleCheckbox({ ...target, kind: 'toggleUnicodeCheckbox', index, char });
+          }}
+          onDoubleClick={(event) => event.stopPropagation()}
+          className="inline-flex h-5 w-5 items-center justify-center rounded-sm align-middle text-base leading-none text-accent hover:bg-accent/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent aria-disabled:cursor-wait"
+        >
+          {char}
+        </button>,
+      );
+      start = position + 1;
+    }
+    parts.push(text.slice(start));
+    return parts;
+  };
 
   const renderCell = (tableIndex: number, cell: CellModel) => {
     const key = cellKey(tableIndex, cell.row, cell.col);
@@ -273,7 +329,11 @@ export function TablePreview({
                 className="mx-auto mb-1 max-h-[120px] w-auto rounded-sm border border-line object-contain"
               />
             )}
-            {shownText || (!structureOnly && <span className="text-muted/50">—</span>)}
+            {shownText
+              ? isPreviewing
+                ? shownText
+                : renderCheckboxText(shownText, cell.tc, { tableIndex, row: cell.row, col: cell.col })
+              : !structureOnly && <span className="text-muted/50">—</span>}
           </>
         )}
         {issue && (
@@ -292,6 +352,8 @@ export function TablePreview({
     );
   };
 
+  // blocks 中还穿插表格，正文锚点只按非空段落计数。
+  let nextParagraph = 0;
   return (
     <div className="flex h-full flex-col">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line px-4 py-2 text-2xs text-muted">
@@ -321,6 +383,8 @@ export function TablePreview({
           {parsed.blocks.map((block, index) => {
             if (block.kind === 'paragraph') {
               const isTitle = index === 0;
+              const paragraphIndex = nextParagraph++;
+              const text = masked ? maskFieldValue(undefined, block.text) : block.text;
               return (
                 <p
                   key={`p-${index}`}
@@ -330,7 +394,7 @@ export function TablePreview({
                       : 'mb-2 text-xs leading-relaxed text-muted'
                   }
                 >
-                  {block.text}
+                  {renderCheckboxText(text, parsed.paragraphNodes[paragraphIndex], { paragraphIndex })}
                 </p>
               );
             }

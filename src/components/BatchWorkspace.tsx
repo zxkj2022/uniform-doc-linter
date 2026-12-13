@@ -46,8 +46,10 @@ import { Button, Segmented, SeverityChip } from './ui';
 import { CircularProgress } from './CircularProgress';
 import { PrivacyMaskToggle } from './PrivacyMaskToggle';
 import { useToast } from './Toast';
+import { TemplateCalibration, type CalibrationProps } from './TemplateCalibration';
 
 interface BatchWorkspaceProps {
+  calibration: CalibrationProps;
   files: RawFile[];
   pack: RulePack;
   onFilesChange: (files: RawFile[]) => void;
@@ -88,6 +90,7 @@ async function copyText(text: string): Promise<boolean> {
 }
 
 export function BatchWorkspace({
+  calibration,
   files,
   pack,
   onFilesChange,
@@ -96,7 +99,7 @@ export function BatchWorkspace({
   onReset,
   onAutoDetect,
 }: BatchWorkspaceProps) {
-  const { items, busy } = useBatch(files, pack);
+  const { items, busy } = useBatch(files, pack, calibration.baseline);
   const { masked } = usePrivacyMask();
   const detectedRef = useRef<BatchItem[] | null>(null);
 
@@ -311,6 +314,7 @@ export function BatchWorkspace({
         <span className="text-2xs text-muted">
           拖进全班材料，秒揪假 .docx 与错学号，一键复制群催改清单
         </span>
+        <TemplateCalibration {...calibration} />
       </header>
 
       <section aria-label="全班质检大盘" className="card-surface shrink-0 overflow-hidden">

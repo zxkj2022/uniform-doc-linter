@@ -41,7 +41,7 @@ const serializer: SerializerLike = globalScope.XMLSerializer
 /** Parse XML strictly. Throws with the parser message on malformed input. */
 export function parseXml(source: string): Document {
   const doc = parser.parseFromString(source, 'application/xml');
-  const failure = firstElement(doc, 'parsererror');
+  const failure = firstElement(doc, 'parsererror') ?? doc.documentElement?.getElementsByTagName('parsererror').item(0);
   if (failure) {
     throw new Error(`XML 解析失败：${(failure.textContent ?? '').trim().slice(0, 200)}`);
   }

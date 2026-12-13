@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Download, Search } from 'lucide-react';
 import { downloadBlob } from '../core/batch';
-import { parseDocx, toDocxBlob } from '../core/docxEngine';
+import { extractTemplateBaseline, parseDocx, toDocxBlob } from '../core/docxEngine';
 import { fetchTemplate, loadLibrary, type LibraryManifest, type LibraryTemplate } from '../core/templateLibrary';
 import { GENERAL_FALLBACK_RULE_PACK } from '../rules/generalFallbackRulePack';
-import type { ParsedDocx } from '../types';
+import type { ParsedDocx, TemplateBaseline } from '../types';
 import { TablePreview } from './TablePreview';
 import { Button } from './ui';
 
@@ -21,7 +21,7 @@ function matches(item: LibraryTemplate, words: string[]) {
   return words.every((word) => fields.includes(word) || word.replace(/(省|市|壮族自治区|回族自治区|维吾尔自治区|自治区)$/, '') === item.province);
 }
 
-export function TemplateLibrary() {
+export function TemplateLibrary({ onCalibrate }: { onCalibrate: (baseline: TemplateBaseline) => void }) {
   const [data, setData] = useState<LibraryManifest>();
   const [query, setQuery] = useState('');
   const [scenario, setScenario] = useState('');
@@ -41,7 +41,7 @@ export function TemplateLibrary() {
     return () => request.current?.abort();
   }, []);
 
-  async function open(item: LibraryTemplate, action: 'preview' | 'download') {
+  async function open(item: LibraryTemplate, action: 'preview' | 'download' | 'calibrate') {
     const controller = new AbortController();
     request.current = controller;
     setPending(item.arcname);
@@ -53,7 +53,11 @@ export function TemplateLibrary() {
         downloadBlob(toDocxBlob(bytes), item.filename);
       } else {
         const parsed = await parseDocx(bytes, item.filename);
-        if (!controller.signal.aborted) setPreview({ parsed, bytes });
+        if (controller.signal.aborted) return;
+        if (action === 'calibrate') {
+          if (!parsed.tables.length) throw new Error('这份文档没有表格，请换一份空表校准。');
+          onCalibrate(extractTemplateBaseline(parsed));
+        } else setPreview({ parsed, bytes });
       }
     } catch (cause) {
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : '空表加载失败，请重试。');
@@ -93,6 +97,7 @@ export function TemplateLibrary() {
             <h3 className="order-last w-full break-words text-sm font-medium text-ink sm:order-none sm:min-w-0 sm:flex-1">
               {preview.parsed.fileName}
             </h3>
+            <Button size="sm" disabled={!preview.parsed.tables.length} onClick={() => onCalibrate(extractTemplateBaseline(preview.parsed))}>设为校准空表</Button>
             <Button size="sm" className="ml-auto" onClick={() => downloadBlob(toDocxBlob(preview.bytes), preview.parsed.fileName)}>
               下载空表
             </Button>
@@ -141,7 +146,8 @@ export function TemplateLibrary() {
                   {item.form_type !== '纯空表' && <span>{item.form_type}</span>}
                 </div>
               </div>
-              <div className="flex shrink-0 items-center gap-2">
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <Button size="sm" disabled={!!pending} onClick={() => void open(item, 'calibrate')}>设为校准空表</Button>
                 <Button size="sm" disabled={!!pending} onClick={() => void open(item, 'download')}
                   icon={<Download className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />}>下载空表</Button>
                 <button type="button" disabled={!!pending} className="rounded-md px-2 py-1 text-xs font-medium text-accent hover:underline disabled:opacity-60"

@@ -18,7 +18,7 @@ import { parseRuleShareHash } from './core/ruleShare';
 import { CHECKLIST_GROUPS, type NoticeChecklist } from './core/noticeChecklist';
 import { PrivacyMaskProvider } from './hooks/usePrivacyMask';
 import { DEFAULT_PRESET_ID, getDefaultPreset, getPresetById } from './rules/presets';
-import type { RulePack, SourceFile } from './types';
+import type { RulePack, SourceFile, TemplateBaseline } from './types';
 
 /* ------------------------------------------------------------------ */
 /* 路由级懒加载：非首屏必需的重型模块一律拆包                              */
@@ -124,6 +124,9 @@ function AppShell() {
   const [rulesOpen, setRulesOpen] = useState(false);
   const [compilerOpen, setCompilerOpen] = useState(false);
   const [templateHubOpen, setTemplateHubOpen] = useState(false);
+  const [choosingBaseline, setChoosingBaseline] = useState(false);
+  const [baseline, setBaseline] = useState<TemplateBaseline>();
+  const calibration = { baseline, onChange: setBaseline, onOpenLibrary: () => setChoosingBaseline(true) };
 
   const [singleSource, setSingleSource] = useState<SourceFile | null>(null);
   const [batchFiles, setBatchFiles] = useState<RawFile[]>([]);
@@ -731,6 +734,7 @@ function AppShell() {
           ) : nav === 'monitor' ? (
             batchFiles.length > 0 ? (
               <BatchWorkspace
+                calibration={calibration}
                 files={batchFiles}
                 pack={pack}
                 onFilesChange={setBatchFiles}
@@ -748,7 +752,7 @@ function AppShell() {
                 }}
               />
             ) : (
-              <UploadPanel
+              <UploadPanel calibration={calibration}
                 mode="batch"
                 busy={busy}
                 error={error}
@@ -773,6 +777,7 @@ function AppShell() {
               />
             ) : (
               <SingleWorkspace
+                calibration={calibration}
                 key={singleSource.practice?.pack.name}
                 source={singleSource}
                 pack={singleSource.practice?.pack ?? pack}
@@ -803,7 +808,7 @@ function AppShell() {
               />
             )
           ) : (
-            <UploadPanel
+            <UploadPanel calibration={calibration}
               mode="single"
               onLoadPractice={loadPractice}
               busy={busy}
@@ -850,11 +855,16 @@ function AppShell() {
         />
       </Suspense>
 
-      {templateHubOpen && (
+      {(templateHubOpen || choosingBaseline) && (
         <Suspense fallback={null}>
           <TemplateHubModal
-            open={templateHubOpen}
-            onClose={() => setTemplateHubOpen(false)}
+            open
+            initialLibrary={choosingBaseline}
+            onCalibrate={(next) => {
+              setBaseline(next);
+              if (nav === 'home') setNav('student');
+            }}
+            onClose={() => { setTemplateHubOpen(false); setChoosingBaseline(false); }}
             onStartWithScenario={handleStartWithScenario}
           />
         </Suspense>

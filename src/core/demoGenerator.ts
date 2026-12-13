@@ -631,8 +631,8 @@ function coreProps(title: string): string {
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <dc:title>${esc(title)}</dc:title>
-  <dc:creator>UniForm · 格度 演示样表</dc:creator>
-  <cp:lastModifiedBy>UniForm · 格度</cp:lastModifiedBy>
+  <dc:creator/>
+  <cp:lastModifiedBy/>
   <dcterms:created xsi:type="dcterms:W3CDTF">2026-09-01T08:00:00Z</dcterms:created>
   <dcterms:modified xsi:type="dcterms:W3CDTF">2026-09-01T08:00:00Z</dcterms:modified>
 </cp:coreProperties>`;

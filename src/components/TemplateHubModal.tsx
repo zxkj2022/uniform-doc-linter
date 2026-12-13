@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { TemplateLibrary } from './TemplateLibrary';
+import type { TemplateBaseline } from '../types';
 import {
   AlertTriangle,
   Check,
@@ -26,6 +27,8 @@ import { Button } from './ui';
 
 interface TemplateHubModalProps {
   open: boolean;
+  initialLibrary: boolean;
+  onCalibrate: (baseline: TemplateBaseline) => void;
   onClose: () => void;
   /** 打开时默认选中的场景。 */
   initialScenario?: TemplateScenarioId;
@@ -55,13 +58,15 @@ export function TemplateHubModal({
   open,
   onClose,
   initialScenario,
+  initialLibrary,
+  onCalibrate,
   onStartWithScenario,
 }: TemplateHubModalProps) {
   const [scenarioId, setScenarioId] = useState<TemplateScenarioId>(
     initialScenario ?? BLANK_TEMPLATES[0].id,
   );
   const [group, setGroup] = useState<ScenarioGroupId | 'all'>('all');
-  const [library, setLibrary] = useState(false);
+  const [library, setLibrary] = useState(initialLibrary);
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -151,7 +156,7 @@ export function TemplateHubModal({
           ))}
         </nav>
 
-        {library ? <TemplateLibrary /> : <>
+        {library ? <TemplateLibrary onCalibrate={(baseline) => { onCalibrate(baseline); onClose(); }} /> : <>
         {/* 9 大场景切换（按「评优资助 / 毕业实践 / 学业深造」轻量分组） */}
         <nav aria-label="9 大场景" className="border-b border-line px-4 py-2.5">
           <div className="flex flex-wrap items-center gap-1.5">

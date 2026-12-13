@@ -37,6 +37,10 @@ export const HUMANIZED_CODES: readonly string[] = [
   'MANUAL_BREAK_IN_BODY',
   'PAGINATION_OK',
   'ROW_HEIGHT_CLIP_RISK',
+  'TEMPLATE_TABLE_COUNT',
+  'TEMPLATE_DIMENSIONS',
+  'TEMPLATE_MERGES',
+  'TEMPLATE_HEADER_CHANGED',
   'FIELD_NOT_FOUND',
   'FIELD_REQUIRED',
   'FIELD_OK',
@@ -64,6 +68,8 @@ export const HUMANIZED_CODES: readonly string[] = [
   'CROSS_OK',
   'PHOTO_MISSING',
   'PHOTO_ASPECT_DISTORTED',
+  'PHOTO_TOO_LARGE',
+  'PHOTO_SIZE_ABNORMAL',
   'PLACEHOLDER_RESIDUAL',
   'CHECKBOX_UNSELECTED',
   'TIMELINE_INCONSISTENT',
@@ -72,6 +78,7 @@ export const HUMANIZED_CODES: readonly string[] = [
   'TRAILING_EMPTY_PARAGRAPHS',
   'TRACK_CHANGES_UNACCEPTED',
   'COMMENTS_RESIDUAL',
+  'AUTHOR_METADATA_RESIDUAL',
   'RED_TEMPLATE_HINT_RESIDUAL',
   /* v1.5.1 · 复杂结构 */
   'OUTER_HEADER_UNFILLED',
@@ -92,6 +99,7 @@ export const HUMANIZED_CODES: readonly string[] = [
   'CROSS_FILE_ID_COLLISION',
   'TEXT_PLAGIARISM_RISK',
   'PHOTO_PLACEHOLDER_CLEARED',
+  'ENCRYPTED_DOCX',
   'LEGACY_DOC_FORMAT',
   'FAKE_DOCX_FORMAT',
   'INVALID_OOXML_ARCHIVE',
@@ -186,6 +194,12 @@ export function humanizeDiagnostic(diagnostic: Diagnostic, pack: RulePack): Huma
         '正文被强制分页，如果不是有意分页，会多出半页空白',
         '确认是不是有意分页；不需要就删掉它',
       );
+
+    case 'TEMPLATE_TABLE_COUNT':
+    case 'TEMPLATE_DIMENSIONS':
+    case 'TEMPLATE_MERGES':
+    case 'TEMPLATE_HEADER_CHANGED':
+      return build(diagnostic.title, diagnostic.message, '确认校准空表选对后，按原表恢复表头和行列结构');
 
     case 'ROW_HEIGHT_CLIP_RISK':
       return build(
@@ -324,7 +338,7 @@ export function humanizeDiagnostic(diagnostic: Diagnostic, pack: RulePack): Huma
     case 'ID_INVALID':
       return build(
         '身份证号校验不通过',
-        '按国家标准算下来，最后一位校验码和前面 17 位对不上',
+        `按 GB 11643-1999 计算，${diagnostic.message}`,
         ID_HOW_TO_FIX,
       );
 
@@ -368,6 +382,12 @@ export function humanizeDiagnostic(diagnostic: Diagnostic, pack: RulePack): Huma
         '右上角照片格是空的，还留着「粘贴一寸免冠近照」这类提示语，交上去会被当成没贴照片',
         '在 Word 里把光标放进照片格 → 插入 → 图片 → 选一张一寸免冠近照，把提示文字删掉',
       );
+
+    case 'PHOTO_TOO_LARGE':
+      return build(diagnostic.title, diagnostic.message, '在 Word 或 WPS 的「图片格式」中压缩图片，建议单张不超过 1 MB');
+
+    case 'PHOTO_SIZE_ABNORMAL':
+      return build(diagnostic.title, diagnostic.message, `在「图片格式」中锁定纵横比后调整大小，${diagnostic.expected}`);
 
     case 'PHOTO_ASPECT_DISTORTED':
       return build(
@@ -426,6 +446,13 @@ export function humanizeDiagnostic(diagnostic: Diagnostic, pack: RulePack): Huma
         '文档里还留着批注',
         `${diagnostic.originalValue}，批注会暴露谁在什么时候提了什么意见`,
         '点「一键剥离全部批注」：批注、关系项与类型声明一起清干净，不留悬空引用',
+      );
+
+    case 'AUTHOR_METADATA_RESIDUAL':
+      return build(
+        '文档属性里还留着作者信息',
+        `${diagnostic.originalValue}有记录，别人查看文件属性时就能看到身份信息`,
+        '点「一键清空作者信息」，只清空文档属性中的作者和最后修改者，保留正文和其他属性',
       );
 
     case 'RED_TEMPLATE_HINT_RESIDUAL':
@@ -547,6 +574,9 @@ export function humanizeDiagnostic(diagnostic: Diagnostic, pack: RulePack): Huma
       return build('照片格里的占位文字已清空', diagnostic.message, '不用改');
 
     /* ---------------- 格式防呆 ---------------- */
+    case 'ENCRYPTED_DOCX':
+      return build(diagnostic.title, diagnostic.message, '另存为未加密的 .docx 后再交');
+
     case 'LEGACY_DOC_FORMAT':
     case 'FAKE_DOCX_FORMAT':
       return build(

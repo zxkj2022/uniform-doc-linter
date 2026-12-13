@@ -1,7 +1,6 @@
 import { blindReviewPack } from '../rules/presets';
 import { scholarshipRulePack } from '../rules/scholarshipRulePack';
-import type { Diagnostic, DocxOperation, ParsedDocx, RulePack, ValidationResult } from '../types';
-import { applyDocxOperations, toDocxBlob } from './docxEngine';
+import type { Diagnostic, DocxOperation, ParsedDocx, RulePack, TemplateBaseline, ValidationResult } from '../types';
 import { withNamingTemplate } from './fileNaming';
 import { fixDocument, inspectBytesDeep } from './pipeline';
 import { parseYearMonth, withExtraDiagnostics } from './ruleEngine';
@@ -50,8 +49,8 @@ function mixedMonths(result: ValidationResult): Diagnostic[] {
   }];
 }
 
-export async function inspectPractice(bytes: Uint8Array, fileName: string, pack: RulePack, terms: readonly string[]) {
-  const { parsed, result } = await inspectBytesDeep(bytes, fileName, pack, { blindTerms: terms });
+export async function inspectPractice(bytes: Uint8Array, fileName: string, pack: RulePack, terms: readonly string[], baseline?: TemplateBaseline) {
+  const { parsed, result } = await inspectBytesDeep(bytes, fileName, pack, { blindTerms: terms, baseline });
   const checked = withExtraDiagnostics(result, mixedMonths(result), pack);
   // 合规原名优先，避免从带年份的多行表头推导出残缺的文件名。
   if (checked.diagnostics.some((issue) => issue.code === 'FILE_NAME_OK')) {
@@ -70,15 +69,11 @@ export async function inspectPractice(bytes: Uint8Array, fileName: string, pack:
 }
 
 export async function fixPractice(parsed: ParsedDocx, result: ValidationResult) {
-  const outcome = await fixDocument(parsed, result);
   const ops: DocxOperation[] = [];
   for (const { autoFixable, fix } of result.diagnostics) {
     if (!autoFixable || fix?.type !== 'docxOp') continue;
     if (fix.op.kind === 'blindDesensitize' && ops.some((op) => op.kind === 'blindDesensitize')) continue;
     ops.push(fix.op);
   }
-  if (!ops.length) return outcome;
-  const extra = await applyDocxOperations(new Uint8Array(outcome.bytes).buffer, ops);
-  const bytes = new Uint8Array(extra.buffer);
-  return { ...outcome, bytes, blob: toDocxBlob(bytes), applied: [...outcome.applied, ...extra.applied] };
+  return fixDocument(parsed, result, ops);
 }

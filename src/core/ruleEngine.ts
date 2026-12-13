@@ -12,17 +12,21 @@
 import {
   coordinateLabel,
   extractFields,
+  extractTemplateBaseline,
   findDetailTables,
   findLabelCells,
+  invalidDocxArchive,
   normalizeBlindTerms,
-  probeComments,
+  probeCoreAuthors,
   probePhotoCells,
   probeRedTemplateHints,
   probeRevisions,
   probeTrailingEmptyParagraphs,
+  probeWordStories,
   scanBlindLeaks,
   scanOuterHeaderSlots,
   type BlindLeak,
+  type RevisionProbe,
 } from './docxEngine';
 import { descendantElements } from './dom';
 import {
@@ -47,6 +51,7 @@ import type {
   RulePack,
   RuleSeverity,
   Severity,
+  TemplateBaseline,
   ValidationResult,
 } from '../types';
 
@@ -736,6 +741,7 @@ function checkCrossField(
 
     if (rule.kind === 'idGender') {
       const actual = target.value.trim();
+      if (actual !== '男' && actual !== '女') continue;
       if (actual === idCheck.gender) {
         out.add({
           code: 'CROSS_OK',
@@ -762,7 +768,7 @@ function checkCrossField(
         location: { tableIndex: target.tableIndex, row: target.row, col: target.col },
         originalValue: actual,
         expected: idCheck.gender,
-        message: `身份证第 17 位为“${source.value.trim()[16]}”，推算性别应为“${idCheck.gender}”，与表内“${actual}”矛盾`,
+        message: `身份证第 17 位为“${source.value.replace(/\s/g, '')[16]}”，推算性别应为“${idCheck.gender}”，与表内“${actual}”矛盾`,
         autoFixable: false,
       });
       continue;
@@ -891,10 +897,49 @@ function checkFileName(
   return suggested;
 }
 
-function checkLayout(pack: RulePack, parsed: ParsedDocx, out: DiagnosticCollector): void {
-  // Fonts.
+function checkTemplate(parsed: ParsedDocx, baseline: TemplateBaseline, out: DiagnosticCollector): void {
+  const current = extractTemplateBaseline(parsed);
+  const base = { layer: 'layout', severity: 'error', autoFixable: false } as const;
+  if (baseline.tables.length !== current.tables.length) {
+    out.add({ ...base, code: 'TEMPLATE_TABLE_COUNT', title: '表格数量与原表不符', coordinate: '',
+      originalValue: `${current.tables.length} 个表格`, expected: `${baseline.tables.length} 个表格`,
+      message: `空表有 ${baseline.tables.length} 个表格，当前有 ${current.tables.length} 个，请核对是否增删了整张表。` });
+  }
+  baseline.tables.forEach((original, index) => {
+    const actual = current.tables[index];
+    if (!actual) return;
+    const tableIndex = index + 1;
+    const coordinate = `表 ${tableIndex}`;
+    const shape = (table: typeof original) => `${table.rowCount} 行 ${table.columnCount} 列`;
+    if (actual.rowCount !== original.rowCount || actual.columnCount !== original.columnCount) {
+      out.add({ ...base, code: 'TEMPLATE_DIMENSIONS', title: '表格行列数与原表不符', coordinate,
+        originalValue: shape(actual), expected: shape(original),
+        message: `${coordinate} 原为 ${shape(original)}，当前为 ${shape(actual)}。` });
+      return;
+    }
+    const changed = original.mergeLayout.findIndex((layout, row) => actual.mergeLayout[row] !== layout);
+    if (changed !== -1) {
+      out.add({ ...base, code: 'TEMPLATE_MERGES', title: '合并单元格与原表不符', coordinate,
+        originalValue: '合并方式变化', expected: '保留原表合并方式',
+        message: `${coordinate} 从第 ${changed + 1} 行起出现单元格合并或拆分变化。` });
+      return;
+    }
+    for (const { row, col, text } of original.headers) {
+      const value = parsed.tables[index].matrix[row - 1]?.[col - 1]?.text ?? '';
+      if (value.replace(/\s+/g, '') === text) continue;
+      out.add({ ...base, code: 'TEMPLATE_HEADER_CHANGED', title: '表头文字与原表不符',
+        coordinate: coordinateLabel(tableIndex, row, col), location: { tableIndex, row, col },
+        originalValue: value || '（空白）', expected: text,
+        message: `原表表头为“${text}”，当前为“${value || '空白'}”。` });
+    }
+  });
+}
+
+function checkLayout(pack: RulePack, parsed: ParsedDocx, out: DiagnosticCollector, baseline?: TemplateBaseline): void {
+  if (baseline) checkTemplate(parsed, baseline, out);
   const fontSeverity = severityOf(pack.fonts.severity);
-  const whitelist = pack.fonts.whitelist.map((f) => f.toLowerCase());
+  const allowed = [...new Set([...pack.fonts.whitelist, ...(baseline?.fonts ?? [])])];
+  const whitelist = allowed.map((f) => f.toLowerCase());
   const offenders = parsed.fonts.filter((font) => !whitelist.includes(font.toLowerCase()));
   if (fontSeverity) {
     if (offenders.length === 0) {
@@ -905,7 +950,7 @@ function checkLayout(pack: RulePack, parsed: ParsedDocx, out: DiagnosticCollecto
         title: '字体白名单',
         coordinate: '',
         originalValue: parsed.fonts.join('、') || '（未显式声明字体）',
-        expected: `仅允许 ${pack.fonts.whitelist.join('、')}`,
+        expected: `仅允许 ${allowed.join('、')}`,
         message: '文档内未出现白名单以外的字体',
         autoFixable: false,
       });
@@ -918,7 +963,7 @@ function checkLayout(pack: RulePack, parsed: ParsedDocx, out: DiagnosticCollecto
           title: '异常字体',
           coordinate: '',
           originalValue: font,
-          expected: `仅允许 ${pack.fonts.whitelist.join('、')}`,
+          expected: `仅允许 ${allowed.join('、')}`,
           message: `文档使用了白名单以外的字体“${font}”，打印或报送时可能被替换`,
           autoFixable: false,
         });
@@ -1005,6 +1050,8 @@ function checkLayout(pack: RulePack, parsed: ParsedDocx, out: DiagnosticCollecto
   // Rows locked to an exact height that cannot fit their own text.
   for (const table of parsed.tables) {
     for (const risk of table.rowHeightRisks) {
+      const original = baseline?.tables[table.index - 1]?.exactRows.find((r) => r.row === risk.row);
+      if (original?.twips === risk.exactTwips && original.requiredTwips >= risk.requiredTwips) continue;
       const exactPt = (risk.exactTwips / 20).toFixed(1);
       const requiredPt = (risk.requiredTwips / 20).toFixed(1);
       out.add({
@@ -1032,10 +1079,10 @@ export const PHOTO_ASPECT_MIN = 0.55;
 export const PHOTO_ASPECT_MAX = 0.92;
 
 /** 未勾选方框与已选符号。 */
-const UNCHECKED_BOX = /□/g;
-const CHECKED_MARK = /[☑■√✓✔]/;
-/** 一个勾选选项 = 一个方框 + 紧随其后的标签文字。 */
-const CHECKBOX_OPTION = /([□☑■√✓✔])(\s*[^\s□☑■√✓✔\n]*)/g;
+const UNCHECKED_BOX = /[□☐]/g;
+const CHECKED_MARK = /[☑☒■√✓✔\u2705]/;
+/** 一个勾选选项 = 一个方框 + 可选标签。 */
+const CHECKBOX_OPTION = /([□☐☑☒■√✓✔\u2705])(\s*[^\s□☐☑☒■√✓✔\u2705]*)/g;
 
 /** 模板里没删干净的占位废话。 */
 export const PLACEHOLDER_RULES: readonly { re: RegExp; reason: string }[] = [
@@ -1131,23 +1178,42 @@ function checkPhotoCells(pack: RulePack, parsed: ParsedDocx, out: DiagnosticColl
         message: '照片格内没有图片节点（或仍残留“粘贴一寸免冠近照”提示文字）',
         autoFixable: false,
       });
-      continue;
     }
+  }
 
-    if (probe.aspect === null) continue;
-    if (probe.aspect >= PHOTO_ASPECT_MIN && probe.aspect <= PHOTO_ASPECT_MAX) continue;
-    out.add({
-      code: 'PHOTO_ASPECT_DISTORTED',
-      layer: 'layout',
-      severity: 'warning',
-      title: '证件照比例',
-      coordinate: probe.coordinate,
-      location,
-      originalValue: `宽高比 ${probe.aspect.toFixed(2)}`,
-      expected: `5:7 左右（${PHOTO_ASPECT_MIN}–${PHOTO_ASPECT_MAX}）`,
-      message: `照片宽高比为 ${probe.aspect.toFixed(2)}，明显偏离一寸证件照的 5:7 比例`,
-      autoFixable: false,
-    });
+  const oversized = new Set<string>();
+  for (const { partPath, byteLength, cx, cy, location } of parsed.images) {
+    const coordinate = location ? coordinateLabel(location.tableIndex, location.row, location.col) : '';
+    const base = { layer: 'layout', severity: 'warning', coordinate, location, autoFixable: false } as const;
+    if (byteLength > 1024 * 1024 && !oversized.has(partPath)) {
+      oversized.add(partPath);
+      const size = `${(byteLength / 1024 ** 2).toFixed(2)} MB`;
+      out.add({
+        ...base, code: 'PHOTO_TOO_LARGE', title: '嵌入图片体积过大',
+        originalValue: size, expected: '单张图片建议不超过 1 MB',
+        message: `这张图片占 ${size}，可能导致整份表格超过上传限制。`,
+      });
+    }
+    if (cx <= 0 || cy <= 0) continue;
+    const aspect = cx / cy;
+    if (aspect < PHOTO_ASPECT_MIN || aspect > PHOTO_ASPECT_MAX) {
+      out.add({
+        ...base, code: 'PHOTO_ASPECT_DISTORTED', title: '证件照比例',
+        originalValue: `宽高比 ${aspect.toFixed(2)}`,
+        expected: `5:7 左右（${PHOTO_ASPECT_MIN}–${PHOTO_ASPECT_MAX}）`,
+        message: `照片宽高比为 ${aspect.toFixed(2)}，明显偏离一寸证件照的 5:7 比例`,
+      });
+    }
+    const width = cx / 36000;
+    const height = cy / 36000;
+    if (width < 15 || height < 20 || width > 50 || height > 60) {
+      const size = `${width.toFixed(1)} × ${height.toFixed(1)} mm`;
+      out.add({
+        ...base, code: 'PHOTO_SIZE_ABNORMAL', title: '证件照显示尺寸异常',
+        originalValue: size, expected: '一寸约 25 × 35 mm，二寸约 35 × 49 mm',
+        message: `图片打印尺寸为 ${size}。若为证件照，请按通知核实照片大小。`,
+      });
+    }
   }
 }
 
@@ -1185,30 +1251,34 @@ function checkPlaceholderResidual(
   }
 }
 
-function checkCheckboxes(parsed: ParsedDocx, pack: RulePack, out: DiagnosticCollector): void {
-  for (const { cell, tableIndex } of collectScannableCells(parsed, pack)) {
-    const value = cell.text;
-    if (!value) continue;
+function checkCheckboxes(parsed: ParsedDocx, out: DiagnosticCollector): void {
+  const check = (value: string, coordinate: string, location?: Diagnostic['location']): void => {
     const boxes = value.match(UNCHECKED_BOX)?.length ?? 0;
-    if (boxes < 2) continue;
-    if (CHECKED_MARK.test(value)) continue;
+    if (boxes < 2 || CHECKED_MARK.test(value)) return;
 
-    const options = parseCheckboxOptions(value);
-    if (options.length < 2) continue;
-
+    const options = parseCheckboxOptions(value).map((label, i) => label || `选项 ${i + 1}`);
     out.add({
       code: 'CHECKBOX_UNSELECTED',
       layer: 'field',
       severity: 'warning',
       title: '勾选框未勾选',
-      coordinate: coordinateLabel(tableIndex, cell.row, cell.col),
-      location: { tableIndex, row: cell.row, col: cell.col },
+      coordinate,
+      location,
       originalValue: value,
       expected: `在 ${options.join(' / ')} 中勾选一项`,
-      message: `该格有 ${options.length} 个方框，但一个都没勾`,
+      message: `${location ? '该格' : '该段'}有 ${boxes} 个方框，但一个都没勾`,
       autoFixable: false,
     });
+  };
+
+  for (const { index: tableIndex, rows } of parsed.tables) {
+    for (const cells of rows) {
+      for (const { text, row, col, continuation } of cells) {
+        if (!continuation) check(text, coordinateLabel(tableIndex, row, col), { tableIndex, row, col });
+      }
+    }
   }
+  parsed.paragraphs.forEach((text, index) => check(text, `正文第 ${index + 1} 段`));
 }
 
 /** 用关键字找一处「标签 → 值」单元格，规则包没声明该字段时也能用。 */
@@ -1329,6 +1399,22 @@ function bodyOf(parsed: ParsedDocx): Element | null {
   return descendantElements(root, 'body')[0] ?? null;
 }
 
+function checkRevisions({ insertions, deletions }: RevisionProbe, out: DiagnosticCollector): void {
+  if (!insertions && !deletions) return;
+  out.add({
+    code: 'TRACK_CHANGES_UNACCEPTED',
+    layer: 'layout',
+    severity: 'error',
+    title: '修订痕迹未接受',
+    coordinate: '',
+    originalValue: `插入 ${insertions} 处 / 删除 ${deletions} 处`,
+    expected: '文档中不含任何未接受的修订',
+    message: `文档里还留着 ${insertions + deletions} 处修订记录，收件人可以查看修改历史`,
+    autoFixable: true,
+    fix: { type: 'docxOp', op: { kind: 'acceptRevisions' } },
+  });
+}
+
 /** 文末隐藏空行 / 未接受修订 / 模板红字说明——提交前必须净表。 */
 function checkCleanTable(parsed: ParsedDocx, out: DiagnosticCollector): void {
   const body = bodyOf(parsed);
@@ -1354,22 +1440,7 @@ function checkCleanTable(parsed: ParsedDocx, out: DiagnosticCollector): void {
     });
   }
 
-  const revisions = probeRevisions(body);
-  const revisionCount = revisions.insertions + revisions.deletions;
-  if (revisionCount > 0) {
-    out.add({
-      code: 'TRACK_CHANGES_UNACCEPTED',
-      layer: 'layout',
-      severity: 'error',
-      title: '修订痕迹未接受',
-      coordinate: '',
-      originalValue: `插入 ${revisions.insertions} 处 / 删除 ${revisions.deletions} 处`,
-      expected: '文档中不含任何未接受的修订',
-      message: `文档里还留着 ${revisionCount} 处修订记录，老师能看到你删掉的内容`,
-      autoFixable: true,
-      fix: { type: 'docxOp', op: { kind: 'acceptRevisions' } },
-    });
-  }
+  checkRevisions(probeRevisions(body), out);
 
   const redHits = probeRedTemplateHints(body);
   if (redHits.length > 0) {
@@ -1912,7 +1983,18 @@ export async function auditDocumentDeep(
 ): Promise<Diagnostic[]> {
   const out = new DiagnosticCollector();
 
-  const comments = await probeComments(parsed.zip);
+  const body = bodyOf(parsed);
+  const [{ comments, otherRevisions }, authors] = await Promise.all([
+    probeWordStories(parsed.zip, body ?? undefined),
+    probeCoreAuthors(parsed.zip),
+  ]).catch(() => { throw invalidDocxArchive(parsed.fileName); });
+  if (otherRevisions.insertions || otherRevisions.deletions) {
+    const main = body && probeRevisions(body);
+    checkRevisions({
+      insertions: (main?.insertions ?? 0) + otherRevisions.insertions,
+      deletions: (main?.deletions ?? 0) + otherRevisions.deletions,
+    }, out);
+  }
   if (comments.hasPart || comments.markers > 0) {
     out.add({
       code: 'COMMENTS_RESIDUAL',
@@ -1920,13 +2002,28 @@ export async function auditDocumentDeep(
       severity: 'error',
       title: '残留批注',
       coordinate: '',
-      originalValue: `${comments.markers} 处批注引用${comments.hasPart ? ' + comments.xml' : ''}`,
+      originalValue: `${comments.markers} 处批注引用或锚点${comments.hasPart ? '，另有批注部件或声明' : ''}`,
       expected: '文档中不含任何批注',
       message: comments.hasPart
-        ? '文档还带着批注部件 word/comments.xml，提交前必须剥离'
-        : '正文里还留着批注引用标记',
+        ? '文档还带有批注部件或相关声明，提交前请清除'
+        : '批注内容已不存在，文档里仍留有批注引用或范围标记',
       autoFixable: true,
       fix: { type: 'docxOp', op: { kind: 'stripComments' } },
+    });
+  }
+
+  if (authors.length) {
+    out.add({
+      code: 'AUTHOR_METADATA_RESIDUAL',
+      layer: 'file',
+      severity: pack.features?.blindReview ? 'error' : 'warning',
+      title: '文档作者信息未清空',
+      coordinate: '',
+      originalValue: authors.map((node) => node.localName === 'creator' ? '作者（creator）' : '最后修改者（lastModifiedBy）').join('、'),
+      expected: '文档属性中的作者和最后修改者为空',
+      message: 'docProps/core.xml 中的作者信息会在文件属性中显示，可能泄露身份',
+      autoFixable: true,
+      fix: { type: 'docxOp', op: { kind: 'clearAuthorMetadata' } },
     });
   }
 
@@ -1960,7 +2057,11 @@ export function withExtraDiagnostics(
   pack: RulePack,
 ): ValidationResult {
   if (extra.length === 0) return result;
-  const diagnostics = [...result.diagnostics, ...extra];
+  // 附属部件也有修订时，深度审计的合计数替换正文计数，避免重复扣分。
+  const base = extra.some((item) => item.code === 'TRACK_CHANGES_UNACCEPTED')
+    ? result.diagnostics.filter((item) => item.code !== 'TRACK_CHANGES_UNACCEPTED')
+    : result.diagnostics;
+  const diagnostics = [...base, ...extra];
   const errorCount = diagnostics.filter((d) => d.severity === 'error').length;
   const warningCount = diagnostics.filter((d) => d.severity === 'warning').length;
   const passCount = diagnostics.filter((d) => d.severity === 'pass').length;
@@ -1986,7 +2087,7 @@ export function withExtraDiagnostics(
 /* Entry point                                                         */
 /* ------------------------------------------------------------------ */
 
-export function validateDocument(parsed: ParsedDocx, pack: RulePack): ValidationResult {
+export function validateDocument(parsed: ParsedDocx, pack: RulePack, baseline?: TemplateBaseline): ValidationResult {
   const started = performance.now();
   const out = new DiagnosticCollector();
   if (!pack.dates.locked && pack.dates.targetFormat === 'YYYY.MM' &&
@@ -1996,7 +2097,7 @@ export function validateDocument(parsed: ParsedDocx, pack: RulePack): Validation
   const fields = extractFields(parsed, pack.fields);
 
   const suggestedFileName = checkFileName(pack, parsed, fields, out);
-  checkLayout(pack, parsed, out);
+  checkLayout(pack, parsed, out, baseline);
 
   for (const field of pack.fields) {
     const extraction = fields[field.key];
@@ -2025,7 +2126,7 @@ export function validateDocument(parsed: ParsedDocx, pack: RulePack): Validation
   // v1.4 · 4 类校园隐形雷区
   checkPhotoCells(pack, parsed, out);
   checkPlaceholderResidual(parsed, pack, out);
-  checkCheckboxes(parsed, pack, out);
+  checkCheckboxes(parsed, out);
   checkTimeline(pack, parsed, out);
 
   // v1.5.1 · 净表黑科技 + 复杂结构
