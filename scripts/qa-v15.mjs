@@ -208,6 +208,10 @@ record('本地 DOCX 还原两组装袋顺序', (await reminders('纸质材料与
 const image = await page.getByTestId('notice-dropzone').screenshot();
 await page.locator('#notice-image').setInputFiles({ name: '通知.png', mimeType: 'image/png', buffer: image });
 await imagePreview.waitFor();
+const visionToggle = page.locator('[aria-controls="notice-vision-config"]');
+const localAction = page.locator('#notice-local-ocr');
+record('截图默认本地 OCR，外部视觉接口折叠', await localAction.isEnabled() && await page.locator('#notice-vision-send').isHidden());
+await visionToggle.click();
 await fallback.waitFor();
 await page.locator('#notice-vision-send').click();
 record('未配置识图时只预览并提示改用本地识别', await fallback.isVisible() && unexpectedRequests.length === 0);
@@ -220,7 +224,8 @@ await page.evaluate(async (bytes) => {
 }, [...image]);
 await page.keyboard.press('Control+v');
 await imagePreview.waitFor();
-record('Ctrl+V 截图保留原文且仍然仅本地预览', await fallback.isVisible() && (await noticeText.inputValue()).includes('班级评审情况表'));
+record('Ctrl+V 截图保留原文且仍然仅本地预览', await localAction.isEnabled() && await fallback.isHidden() && (await noticeText.inputValue()).includes('班级评审情况表'));
+await visionToggle.click();
 await page.locator('#notice-vision-apiKey').fill('session-only-example');
 record('识图配置仅保存在当前会话，未点发送无外部请求', await page.evaluate(() =>
   sessionStorage.getItem('uniform.notice.vision')?.includes('session-only-example') && !localStorage.getItem('uniform.notice.vision')) && !unexpectedRequests.length);

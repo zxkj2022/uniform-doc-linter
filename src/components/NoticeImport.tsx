@@ -38,19 +38,20 @@ function readScreenshot(file: File): Promise<string> {
   });
 }
 
-type Feedback = { kind: 'local' | 'sending' | 'success' | 'error'; text: string };
+type Feedback = { kind: 'local' | 'ocr' | 'sending' | 'success' | 'error'; text: string; progress?: number; total?: number };
 
-export function NoticeImport({ onText }: { onText: (text: string) => void }) {
+export function NoticeImport({ onText, noticeText }: { onText: (text: string) => void; noticeText: string }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
   const active = useRef<AbortController | null>(null);
   const [dragging, setDragging] = useState(false);
-  const [preview, setPreview] = useState('');
+  const [preview, setPreview] = useState<{ file: File; url: string } | null>(null);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [config, setConfig] = useState(readConfig);
   const [memoryOnly, setMemoryOnly] = useState(false);
-  const sending = feedback?.kind === 'sending';
+  const recognizing = feedback?.kind === 'ocr';
+  const sending = feedback?.kind === 'sending' || recognizing;
   const noKey = !config.apiKey.trim();
 
   function updateConfig(next: NoticeVisionConfig) {
@@ -66,29 +67,39 @@ export function NoticeImport({ onText }: { onText: (text: string) => void }) {
   const clearPreview = useCallback(() => {
     active.current?.abort();
     active.current = null;
-    setPreview('');
+    setPreview(null);
+    setExpanded(false);
     setFeedback(null);
   }, []);
+
+  useEffect(() => () => {
+    if (preview) URL.revokeObjectURL(preview.url);
+  }, [preview]);
+
+  // 输入框已被编辑或载入了另一份通知时，不能用迟到的识别结果覆盖原文。
+  useEffect(() => {
+    if (active.current) clearPreview();
+  }, [noticeText, clearPreview]);
 
   const selectFile = useCallback(async (file?: File) => {
     if (!file) return;
     clearPreview();
+    if (isScreenshot(file)) {
+      setPreview({ file, url: URL.createObjectURL(file) });
+      return;
+    }
     const task = new AbortController();
     active.current = task;
     setFeedback({ kind: 'local', text: '正在本地读取…' });
     try {
-      const image = isScreenshot(file);
-      const result = image ? await readScreenshot(file) : await extractNoticeText(file);
+      const result = await extractNoticeText(file);
       if (task.signal.aborted) return;
-      if (image) {
-        setPreview(result);
-        setFeedback(null);
-      } else {
-        onText(result);
-        setFeedback({ kind: 'success', text: `已在本地导入 ${file.name}` });
-      }
+      onText(result);
+      setFeedback({ kind: 'success', text: `已在本地导入 ${file.name}` });
     } catch (error) {
       if (!task.signal.aborted) setFeedback({ kind: 'error', text: (error as Error).message });
+    } finally {
+      if (active.current === task) active.current = null;
     }
   }, [clearPreview, onText]);
 
@@ -111,10 +122,40 @@ export function NoticeImport({ onText }: { onText: (text: string) => void }) {
     active.current = null;
   }, []);
 
-  async function recognize() {
-    if (!preview || sending) return;
+  async function recognizeLocally() {
+    if (!preview || active.current) return;
+    const task = new AbortController();
+    active.current = task;
+    setExpanded(false);
+    const start = performance.now();
+    setFeedback({ kind: 'ocr', text: '加载本地引擎…' });
+    try {
+      const { recognizeLocalScreenshot } = await import('../lib/localOcr');
+      if (task.signal.aborted) return;
+      const result = await recognizeLocalScreenshot(preview.file, (stage, text, progress, total) => {
+        if (stage !== 'done' && !task.signal.aborted) setFeedback({ kind: 'ocr', text, progress, total });
+      }, task.signal);
+      if (task.signal.aborted) return;
+      const seconds = ((performance.now() - start) / 1000).toFixed(1);
+      const lines = result.text.split('\n').length;
+      onText(result.text);
+      clearPreview();
+      const extra = [result.dark && '已反色', result.tiles > 1 && `${result.tiles} 片已合并`, !result.persisted && '离线缓存未就绪'].filter(Boolean);
+      setFeedback({ kind: 'success', text: [`本地 OCR 完成 · 识别 ${lines} 行 · 耗时 ${seconds}s · 零数据上传`, ...extra].join(' · ') });
+    } catch (error) {
+      if (task.signal.aborted) return;
+      const text = error instanceof Error && /^(本地|无法处理|未识别)/.test(error.message)
+        ? error.message : '本地 OCR 加载失败，请检查离线资源或联网重试。';
+      setFeedback({ kind: 'error', text });
+    } finally {
+      if (active.current === task) active.current = null;
+    }
+  }
+
+  async function recognizeWithVision() {
+    if (!preview || active.current) return;
     if (noKey) {
-      setExpanded(true);
+      document.getElementById('notice-vision-apiKey')?.focus();
       return;
     }
     const task = new AbortController();
@@ -122,7 +163,9 @@ export function NoticeImport({ onText }: { onText: (text: string) => void }) {
     const timeout = window.setTimeout(() => task.abort(), 45_000);
     setFeedback({ kind: 'sending', text: '正在识别公开截图…' });
     try {
-      const text = await recognizeNoticeScreenshot(preview, config, task.signal);
+      const image = await readScreenshot(preview.file);
+      if (active.current !== task) return;
+      const text = await recognizeNoticeScreenshot(image, config, task.signal);
       if (active.current !== task) return;
       onText(text);
       clearPreview();
@@ -131,6 +174,7 @@ export function NoticeImport({ onText }: { onText: (text: string) => void }) {
       if (active.current === task) setFeedback({ kind: 'error', text: (error as Error).message });
     } finally {
       window.clearTimeout(timeout);
+      if (active.current === task) active.current = null;
     }
   }
 
@@ -180,15 +224,51 @@ export function NoticeImport({ onText }: { onText: (text: string) => void }) {
         <button type="button" onClick={() => imageInput.current?.click()} className="inline-flex items-center gap-1 py-1 font-medium text-accent hover:underline">
           <ImagePlus className="h-4 w-4" aria-hidden />选择截图
         </button>
-        <span className="text-2xs">PNG / JPG · Ctrl+V 粘贴</span>
-        <button
-          type="button" aria-expanded={expanded} aria-controls="notice-vision-config"
-          className="ml-auto inline-flex items-center gap-1 py-1 hover:text-accent"
-          onClick={() => setExpanded(!expanded)}
-        >
-          配置识图接口<ChevronDown className={`h-3.5 w-3.5 ${expanded ? 'rotate-180' : ''}`} aria-hidden />
-        </button>
+        <span className="text-2xs">PNG / JPG · Ctrl+V 粘贴 · 支持长截图</span>
       </div>
+      {preview && (
+        <div className="space-y-2 rounded-lg border border-line p-2.5" aria-busy={sending}>
+          <div className="flex items-center gap-2">
+            <img
+              src={preview.url} alt="通知截图预览" className="h-12 w-12 shrink-0 rounded-sm bg-canvas object-contain"
+              onError={() => {
+                clearPreview();
+                setFeedback({ kind: 'error', text: '无法预览截图，请重新选择 PNG 或 JPG 文件。' });
+              }}
+            />
+            <div className="min-w-0 flex-1">
+              <p className="truncate font-medium text-ink">{preview.file.name}</p>
+              <p className="text-2xs">中文模型约 15 MB，缓存后可离线使用</p>
+            </div>
+            <button type="button" aria-label={sending ? '取消识别并移除截图' : '移除截图'} onClick={clearPreview} className="shrink-0 rounded-md p-2 hover:bg-canvas hover:text-ink">
+              <X className="h-4 w-4" aria-hidden />
+            </button>
+          </div>
+          <button type="button" id="notice-local-ocr" disabled={sending} onClick={() => void recognizeLocally()}
+            className="inline-flex w-full items-center justify-center gap-1 rounded-md bg-accent px-2 py-2.5 font-medium text-white hover:bg-accent-hover disabled:opacity-60">
+            <ScanText className="h-4 w-4 shrink-0" aria-hidden />本地开源 OCR 识别（免 Key · 零上传）
+          </button>
+        </div>
+      )}
+      {feedback && (
+        <div role={feedback.kind === 'error' ? 'alert' : 'status'} className={`tabular-nums break-words ${feedback.kind === 'error' ? 'text-error' : 'text-slate-700'}`}>
+          {recognizing && <progress aria-label="本地 OCR 进度" value={feedback.progress} max={feedback.total} className="block h-1 w-full accent-accent" />}
+          <span className={recognizing ? 'font-mono' : ''}>{feedback.text}</span>
+          {feedback.kind === 'error' && preview && !expanded && (
+            <p className="text-muted">
+              <button type="button" className="font-medium text-accent hover:underline" onClick={() => fileInput.current?.click()}>改用原件导入</button>
+              ，或用微信、系统提取文字后粘贴。
+            </p>
+          )}
+        </div>
+      )}
+      <button
+        type="button" aria-expanded={expanded} aria-controls="notice-vision-config" disabled={sending}
+        className="inline-flex items-center gap-1 py-1 hover:text-accent"
+        onClick={() => setExpanded(!expanded)}
+      >
+        拍照歪斜/手写体？切换自有视觉模型<ChevronDown className={`h-3.5 w-3.5 ${expanded ? 'rotate-180' : ''}`} aria-hidden />
+      </button>
       <div id="notice-vision-config" hidden={!expanded} className="space-y-2 rounded-md border border-line bg-canvas p-2.5">
         {([['baseUrl', 'BaseURL'], ['model', 'Model'], ['apiKey', 'API Key']] as const).map(([field, label]) => (
           <label key={field} className="grid grid-cols-[54px_minmax(0,1fr)] items-center gap-2">
@@ -202,39 +282,19 @@ export function NoticeImport({ onText }: { onText: (text: string) => void }) {
           </label>
         ))}
         <p className="text-2xs">兼容 OpenAI Vision · {memoryOnly ? '会话存储不可用，仅在当前页面有效' : '配置仅保留在当前标签页会话中'}</p>
-      </div>
-      {preview && (
-        <div className="flex items-start gap-2 rounded-md border border-line p-2">
-          <img
-            src={preview} alt="通知截图预览" className="h-16 w-16 shrink-0 rounded-sm bg-canvas object-contain"
-            onError={() => {
-              clearPreview();
-              setFeedback({ kind: 'error', text: '无法预览截图，请重新选择 PNG 或 JPG 文件。' });
-            }}
-          />
-          <div className="min-w-0 flex-1 space-y-1.5">
-            <p className="break-all text-2xs">{noKey ? '仅本地预览' : `仅发送此图至 ${config.baseUrl}`}</p>
-            <button
-              type="button" id="notice-vision-send" disabled={sending} onClick={() => void recognize()}
-              className="inline-flex items-center gap-1 rounded-sm bg-accent px-2.5 py-1.5 font-medium text-white hover:bg-accent-hover disabled:opacity-60"
-            >
-              <ScanText className="h-4 w-4 shrink-0" aria-hidden />{noKey ? '配置后识别截图' : '发送并识别截图'}
+        {preview && (
+          <>
+            <p role="status" className="break-all text-warning">{noKey ? NO_VISION_KEY : `仅限公开通知。点击发送将把此图上传至 ${config.baseUrl}`}</p>
+            <button type="button" id="notice-vision-send" disabled={sending} onClick={() => void recognizeWithVision()}
+              className="rounded-md border border-line bg-surface px-2.5 py-1.5 font-medium text-ink hover:border-accent disabled:opacity-60">
+              {noKey ? '填写 API Key' : '发送并识别截图'}
             </button>
-          </div>
-          <button type="button" aria-label="移除截图" onClick={clearPreview} className="shrink-0 p-1 hover:bg-canvas hover:text-ink">
-            <X className="h-4 w-4" aria-hidden />
-          </button>
-        </div>
-      )}
-      {preview && noKey && <p role="status" className="text-warning">{NO_VISION_KEY}</p>}
-      {feedback && (
-        <p role={feedback.kind === 'error' ? 'alert' : 'status'} className={`break-all ${feedback.kind === 'error' ? 'text-error' : 'text-muted'}`}>
-          {feedback.text}
-        </p>
-      )}
+          </>
+        )}
+      </div>
       <p className="flex items-start gap-1.5 text-2xs leading-relaxed">
         <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-signal-ink" aria-hidden />
-        仅公开通知截图可选调用识图；学生个人表格全程 100% 本地零上传
+        原件和本地 OCR 均在浏览器处理。只有手动发送到自有模型才会上传截图。
       </p>
     </div>
   );

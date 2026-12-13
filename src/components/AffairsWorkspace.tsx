@@ -538,7 +538,7 @@ export function AffairsWorkspace({
             </div>
           </div>
 
-          <NoticeImport onText={handleNotice} />
+          <NoticeImport onText={handleNotice} noticeText={noticeText} />
           <NoticeSamples onLoad={handleSample} />
           <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
             <span className="text-xs font-medium text-ink">通知原文</span>
@@ -554,7 +554,7 @@ export function AffairsWorkspace({
           {noticeView === 'edit' || noticeText.trim() === '' ? (
             <>
               <label htmlFor="affairs-notice" className="mt-2 block text-2xs text-muted">
-                把辅导员群里的通知原文粘进来，系统会在本地把它翻译成一条条可勾选的检查要求
+                粘贴通知或校对识别结果，修改后自动更新格式、日期、资格和材料要求。
               </label>
               <textarea
                 id="affairs-notice"

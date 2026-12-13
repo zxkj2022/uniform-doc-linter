@@ -8,12 +8,8 @@ const runtime = dirname(fileURLToPath(import.meta.resolve('onnxruntime-web')));
 const models = join(root, 'ocr-models');
 const wasm = join(root, 'ocr-wasm');
 const maxSize = 25 * 1024 * 1024;
-// @gutenye/ocr-models 1.4.2（PP-OCRv4 mobile）。同时拒绝下载错误页、LFS 指针和截断文件。
-const hashes = {
-  'ch_PP-OCRv4_det_infer.onnx': '30a86f5731181461d08021402766601e4302a9b9b9666be8aff402696339cdff',
-  'ch_PP-OCRv4_rec_infer.onnx': '06b3e6af6c59a1ba5d53790ed8c2e4b2de389870b6cf5a97f349f3412cb269c0',
-  'ppocr_keys_v1.txt': '28b2362ad4ab2dc38769aa72feb535e3a9ddb3fd2a7585a05920e6393b1dc7f7',
-};
+// PP-OCRv4 Mobile。与 Worker 共用校验值，拒绝错误页、LFS 指针和截断文件。
+const manifest = JSON.parse(await readFile(new URL('../src/lib/ocrModels.json', import.meta.url), 'utf8'));
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 async function validFile(path, hash) {
   try {
@@ -41,11 +37,11 @@ async function getModel(name, hash) {
 }
 
 await Promise.all([models, wasm].map((dir) => mkdir(dir, { recursive: true })));
-for (const [name, hash] of Object.entries(hashes)) {
+for (const { name, sha256: hash } of Object.values(manifest)) {
   const target = join(models, name);
   if (!await validFile(target, hash)) await writeFile(target, await getModel(name, hash));
 }
-// ORT 1.22 的 SIMD 构建在 numThreads=1 下无需共享内存。不要复制 GPU/JSEP 后端。
+// ORT 的 SIMD 构建在 numThreads=1 下无需共享内存。不要复制 GPU/JSEP 后端。
 for (const ext of ['mjs', 'wasm']) {
   const name = `ort-wasm-simd-threaded.${ext}`;
   const bytes = await readFile(join(runtime, name));
