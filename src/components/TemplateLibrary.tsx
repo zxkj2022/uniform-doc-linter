@@ -21,7 +21,10 @@ function matches(item: LibraryTemplate, words: string[]) {
   return words.every((word) => fields.includes(word) || word.replace(/(省|市|壮族自治区|回族自治区|维吾尔自治区|自治区)$/, '') === item.province);
 }
 
-export function TemplateLibrary({ onCalibrate }: { onCalibrate: (baseline: TemplateBaseline) => void }) {
+export function TemplateLibrary({ onCalibrate, onLoad }: {
+  onCalibrate: (baseline: TemplateBaseline) => void;
+  onLoad?: (fileName: string, bytes: Uint8Array) => void;
+}) {
   const [data, setData] = useState<LibraryManifest>();
   const [query, setQuery] = useState('');
   const [scenario, setScenario] = useState('');
@@ -41,7 +44,7 @@ export function TemplateLibrary({ onCalibrate }: { onCalibrate: (baseline: Templ
     return () => request.current?.abort();
   }, []);
 
-  async function open(item: LibraryTemplate, action: 'preview' | 'download' | 'calibrate') {
+  async function open(item: LibraryTemplate, action: 'preview' | 'download' | 'calibrate' | 'load') {
     const controller = new AbortController();
     request.current = controller;
     setPending(item.arcname);
@@ -49,7 +52,10 @@ export function TemplateLibrary({ onCalibrate }: { onCalibrate: (baseline: Templ
     try {
       const bytes = await fetchTemplate('template-library', item.arcname, controller.signal);
       if (bytes.length !== item.size_bytes) throw new Error('原表大小与目录不符，请刷新后重试。');
-      if (action === 'download') {
+      if (controller.signal.aborted) return;
+      if (action === 'load') {
+        onLoad?.(item.filename, bytes);
+      } else if (action === 'download') {
         downloadBlob(toDocxBlob(bytes), item.filename);
       } else {
         const parsed = await parseDocx(bytes, item.filename);
@@ -97,6 +103,7 @@ export function TemplateLibrary({ onCalibrate }: { onCalibrate: (baseline: Templ
             <h3 className="order-last w-full break-words text-sm font-medium text-ink sm:order-none sm:min-w-0 sm:flex-1">
               {preview.parsed.fileName}
             </h3>
+            {onLoad && <Button size="sm" variant="primary" onClick={() => onLoad(preview.parsed.fileName, preview.bytes)}>载入自查并填写</Button>}
             <Button size="sm" disabled={!preview.parsed.tables.length} onClick={() => onCalibrate(extractTemplateBaseline(preview.parsed))}>设为校准空表</Button>
             <Button size="sm" className="ml-auto" onClick={() => downloadBlob(toDocxBlob(preview.bytes), preview.parsed.fileName)}>
               下载空表
@@ -147,6 +154,7 @@ export function TemplateLibrary({ onCalibrate }: { onCalibrate: (baseline: Templ
                 </div>
               </div>
               <div className="flex shrink-0 flex-wrap items-center gap-2">
+                {onLoad && <Button size="sm" variant="primary" disabled={!!pending} onClick={() => void open(item, 'load')}>载入自查并填写</Button>}
                 <Button size="sm" disabled={!!pending} onClick={() => void open(item, 'calibrate')}>设为校准空表</Button>
                 <Button size="sm" disabled={!!pending} onClick={() => void open(item, 'download')}
                   icon={<Download className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />}>下载空表</Button>

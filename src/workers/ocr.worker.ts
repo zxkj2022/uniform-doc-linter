@@ -59,7 +59,7 @@ async function initialize() {
 }
 
 let engine: ReturnType<typeof initialize> | undefined;
-self.onmessage = async ({ data }: MessageEvent<Blob>) => {
+self.onmessage = async ({ data }: MessageEvent<{ image: Blob; layout: 'notice' | 'roster' }>) => {
   let bitmap: ImageBitmap | undefined;
   let error = '本地 OCR 模型或运行时加载失败，请联网重试或检查站点资源。';
   try {
@@ -69,7 +69,7 @@ self.onmessage = async ({ data }: MessageEvent<Blob>) => {
     }
     const { service, persisted } = await engine;
     error = '无法处理截图，请使用支持画布的新版浏览器，或换一张清晰的 PNG / JPG。';
-    bitmap = await createImageBitmap(data);
+    bitmap = await createImageBitmap(data.image);
     const { tiles, dark, slices } = preprocessScreenshot(bitmap);
     const items: OcrItem[] = [];
     let current = 0;
@@ -79,9 +79,9 @@ self.onmessage = async ({ data }: MessageEvent<Blob>) => {
       const { results } = await service.recognize(canvas, { flatten: true, noCache: true });
       for (const item of results) items.push({ ...item, tile });
     }
-    const text = reconstructLinesFromOcr(items);
+    const text = reconstructLinesFromOcr(items, data.layout);
     if (!text) {
-      send({ stage: 'error', detail: '未识别出文字，请换一张清晰的通知截图。' });
+      send({ stage: 'error', detail: '未识别出文字，请换一张清晰的截图。' });
       return;
     }
     send({ stage: 'done', text, persisted, dark, tiles: tiles.length });

@@ -28,7 +28,7 @@ async function enableOffline() {
   return Promise.race([register().catch(() => false), new Promise<false>((resolve) => setTimeout(() => resolve(false), 6000))]);
 }
 
-export async function recognizeLocalScreenshot(image: Blob, onProgress: Progress, signal: AbortSignal): Promise<Result> {
+export async function recognizeLocalScreenshot(image: Blob, onProgress: Progress, signal: AbortSignal, layout: 'notice' | 'roster' = 'notice'): Promise<Result> {
   if (running) throw new Error('请等待当前截图识别完成。');
   running = true;
   try {
@@ -67,7 +67,7 @@ export async function recognizeLocalScreenshot(image: Blob, onProgress: Progress
         if (data.stage === 'recognizing') onProgress(data.stage, data.detail, data.current, data.total);
         else onProgress(data.stage, data.detail);
       };
-      instance.postMessage(image);
+      instance.postMessage({ image, layout });
     });
   } finally {
     running = false;

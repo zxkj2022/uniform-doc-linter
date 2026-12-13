@@ -41,7 +41,7 @@ function fragments(items: readonly OcrItem[]) {
 
 type Row = ReturnType<typeof fragments>;
 
-function readRow(row: Row) {
+function readRow(row: Row, layout: 'notice' | 'roster') {
   // 接缝处同一行可能一边是整框、另一边是多个残框。优先保留离切边远的版本。
   const kept: Row = [];
   for (const part of row.sort((a, b) => b.margin - a.margin || b.score - a.score)) {
@@ -49,12 +49,14 @@ function readRow(row: Row) {
       Math.min(p.left + p.width, part.left + part.width) - Math.max(p.left, part.left) > 0.5 * Math.min(p.width, part.width));
     if (!duplicate) kept.push(part);
   }
-  return kept.sort((a, b) => a.left - b.left).map(({ text }) => text).join('')
+  const parts = kept.sort((a, b) => a.left - b.left).map(({ text }) => text);
+  if (layout === 'roster') return parts.join('\t');
+  return parts.join('')
     .replace(/([\d年月])\s+(?=[\d年月日])/g, '$1')
     .replace(/(\p{Script=Han})\s+(?=\p{Script=Han})/gu, '$1');
 }
 
-export function reconstructLinesFromOcr(items: readonly OcrItem[]): string {
+export function reconstructLinesFromOcr(items: readonly OcrItem[], layout: 'notice' | 'roster' = 'notice'): string {
   const rows: Row[] = [];
   for (const part of fragments(items)) {
     const row = rows.at(-1);
@@ -63,7 +65,8 @@ export function reconstructLinesFromOcr(items: readonly OcrItem[]): string {
     else rows.push([part]);
   }
   // 正文排满一行时，中文词语可能被硬换行截断。保留标题、短行和编号段落。
-  const lines = rows.map(readRow);
+  const lines = rows.map(row => readRow(row, layout));
+  if (layout === 'roster') return lines.join('\n');
   return lines.map((line, index) => {
     const previous = lines[index - 1];
     if (!previous) return line;

@@ -28,6 +28,7 @@ interface TablePreviewProps {
   pack: RulePack;
   diagnostics: Diagnostic[];
   structureOnly?: boolean;
+  profileKeys?: string[];
   numbers: Map<string, number>;
   activeId: string | null;
   flashNonce: number;
@@ -54,6 +55,7 @@ export function TablePreview({
   pack,
   diagnostics,
   structureOnly = false,
+  profileKeys,
   numbers,
   activeId,
   flashNonce,
@@ -281,7 +283,9 @@ export function TablePreview({
             onSelect(issue.items[0].diagnostic);
           }
         }}
-        title={editable ? '双击或按 Enter 可原地改字' : undefined}
+        data-prefilled={profileKeys?.includes(key) || undefined}
+        style={profileKeys?.includes(key) ? { backgroundColor: '#e9f9fc' } : undefined}
+        title={profileKeys?.includes(key) ? '档案预填，请核对' : editable ? '双击或按 Enter 可原地改字' : undefined}
         className={[
           'relative border border-slate-300 px-2 py-1.5 align-middle text-[13px] leading-[1.45] whitespace-pre-wrap break-words',
           issue ? 'pr-5' : '',

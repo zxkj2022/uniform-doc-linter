@@ -9,6 +9,7 @@
 export interface DocumentSnapshot {
   fileName: string;
   bytes: Uint8Array;
+  profileKeys?: string[];
 }
 
 export const HISTORY_LIMIT = 20;
@@ -37,7 +38,7 @@ export class DocumentHistory {
 
   /** 记录一次修改「之前」的状态；任何新操作都会清空重做栈。 */
   record(before: DocumentSnapshot): void {
-    this.past.push({ fileName: before.fileName, bytes: before.bytes.slice() });
+    this.past.push({ ...before, bytes: before.bytes.slice() });
     if (this.past.length > this.limit) this.past.shift();
     this.future = [];
   }
@@ -46,7 +47,7 @@ export class DocumentHistory {
   undo(current: DocumentSnapshot): DocumentSnapshot | null {
     const previous = this.past.pop();
     if (!previous) return null;
-    this.future.push({ fileName: current.fileName, bytes: current.bytes.slice() });
+    this.future.push({ ...current, bytes: current.bytes.slice() });
     return previous;
   }
 
@@ -54,7 +55,7 @@ export class DocumentHistory {
   redo(current: DocumentSnapshot): DocumentSnapshot | null {
     const next = this.future.pop();
     if (!next) return null;
-    this.past.push({ fileName: current.fileName, bytes: current.bytes.slice() });
+    this.past.push({ ...current, bytes: current.bytes.slice() });
     return next;
   }
 

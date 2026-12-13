@@ -1,4 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { applyRuleChanges, compileNoticeLocally } from '../core/noticeCompiler';
+import { CHECKLIST_GROUPS, type NoticeChecklist } from '../core/noticeChecklist';
+import { NoticeImport } from './NoticeImport';
 import {
   ArrowDown,
   ArrowUp,
@@ -42,6 +45,7 @@ interface RuleDrawerProps {
   onPackChange: (pack: RulePack) => void;
   onReset: () => void;
   onOpenCompiler: () => void;
+  onApplyNotice?: (pack: RulePack, label: string, checklist?: NoticeChecklist) => void;
   /** 当前场景模式：'auto'（自动识别）或某个具体预设 ID。 */
   sceneMode: string;
   /** 自动识别命中的预设（低置信度时为 null）。 */
@@ -96,11 +100,16 @@ export function RuleDrawer({
   onPackChange,
   onReset,
   onOpenCompiler,
+  onApplyNotice,
   sceneMode,
   detectedPresetId,
   onSceneModeChange,
 }: RuleDrawerProps) {
   const [view, setView] = useState<View>('simple');
+  const [noticeOpen, setNoticeOpen] = useState(false);
+  const [noticeText, setNoticeText] = useState('');
+  const notice = useMemo(() => noticeText.trim() ? compileNoticeLocally(noticeText, pack) : null, [noticeText, pack]);
+  const groups = CHECKLIST_GROUPS.filter(({ key }) => notice?.checklist[key].length);
   const [importError, setImportError] = useState<string | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -212,6 +221,30 @@ export function RuleDrawer({
         )}
 
         <div className="thin-scroll min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
+          {onApplyNotice && <details className="mb-6 rounded-lg border border-line bg-canvas px-3.5 py-3" onToggle={event => setNoticeOpen(event.currentTarget.open)}>
+            <summary className="cursor-pointer text-sm font-medium text-ink">从学院通知文件或截图导入本院标准</summary>
+            {noticeOpen && <div className="mt-3 space-y-3 text-xs text-muted">
+              <NoticeImport noticeText={noticeText} onText={setNoticeText} />
+              <label className="block">通知原文（可粘贴或校对）
+                <textarea value={noticeText} rows={4} onChange={event => setNoticeText(event.target.value)}
+                  className="mt-1 w-full rounded-md border border-line bg-surface p-2 leading-5 text-ink" />
+              </label>
+              {notice && <>
+                <ul className="space-y-1 break-words leading-5 text-ink">
+                  {notice.changes.map(change => <li key={change.id}>{change.label} · {change.afterValue}</li>)}
+                  {groups.map(({ key, label }) => <li key={key}>{label} · {notice.checklist[key].length} 项</li>)}
+                </ul>
+                {!notice.changes.length && !groups.length ? <p role="status">未识别到明确要求，请核对通知原文。</p> :
+                  <Button size="sm" variant="primary" onClick={() => {
+                    try {
+                      onApplyNotice(applyRuleChanges(pack, notice.changes), notice.publisher || '本院', groups.length ? notice.checklist : undefined);
+                    } catch (error) {
+                      setEditError(error instanceof Error ? error.message : '请核对通知中的格式要求');
+                    }
+                  }}>应用本院标准与清单</Button>}
+              </>}
+            </div>}
+          </details>}
           {/* ---------------- 场景选择：自动识别（推荐）+ 手动锁定 ---------------- */}
           <section className="mb-6">
             <h3 className="text-sm font-semibold text-ink">场景</h3>

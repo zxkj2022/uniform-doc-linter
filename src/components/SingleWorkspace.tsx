@@ -14,10 +14,12 @@ import {
   Wrench,
 } from 'lucide-react';
 import { downloadBlob } from '../core/batch';
-import { numberIssues } from '../core/diagnostics';
+import { cellKey, numberIssues } from '../core/diagnostics';
+import { ProfileActions } from './StudentProfile';
 import {
   applyCellEditsLosslessDetailed,
   applyDocxOperations,
+  coordinateLabel,
   toDocxBlob,
   type UnicodeCheckboxEdit,
 } from '../core/docxEngine';
@@ -185,10 +187,10 @@ export function SingleWorkspace({ source, pack, calibration, onSourceChange, rev
   /** 记录撤销帧 + 本地暂存 + 通知外部（连审流 / 列表同步）。 */
   const publish = useCallback(
     (next: SourceFile, label: string): void => {
-      history.current.record({ fileName: sourceRef.current.fileName, bytes: sourceRef.current.bytes });
+      history.current.record({ fileName: sourceRef.current.fileName, bytes: sourceRef.current.bytes, profileKeys: sourceRef.current.profileKeys });
       setHistoryVersion((value) => value + 1);
       onSourceChange(next);
-      if (next.practice) return;
+      if (next.practice || next.profileKeys) return;
       void draftStore
         .save({
           fileName: next.fileName,
@@ -238,25 +240,30 @@ export function SingleWorkspace({ source, pack, calibration, onSourceChange, rev
   const applyEdits = async (edits: (CellEditPatch | UnicodeCheckboxEdit)[]): Promise<void> => {
     if (edits.length === 0) return;
     const toggle = 'kind' in edits[0];
+    const prefill = !('kind' in edits[0]) && edits[0].source === '档案预填';
     setEditing(true);
     try {
       const outcome = await applyCellEditsLosslessDetailed(toArrayBuffer(source.bytes), edits);
-      if (toggle && sourceRef.current.bytes !== source.bytes) return;
+      if (sourceRef.current.bytes !== source.bytes) return;
       if (outcome.diffs.length === 0) {
         setStatus(toggle ? '方框已变化，请在当前预览中重新点选' : '这一格已经是目标内容，无需改写');
         return;
       }
       setScoreBefore(result?.score ?? null);
       setDiffs((prev) => [...prev, ...outcome.diffs]);
-      setDiffOpen(true);
+      setDiffOpen(!prefill);
+      const changed = new Set(outcome.diffs.map(diff => diff.coordinate));
+      const keys = edits.flatMap(edit => 'tableIndex' in edit && changed.has(coordinateLabel(edit.tableIndex, edit.row, edit.col))
+        ? [cellKey(edit.tableIndex, edit.row, edit.col)] : []);
+      const profileKeys = prefill
+        ? [...new Set([...(source.profileKeys ?? []), ...keys])]
+        : source.profileKeys?.filter(key => !keys.includes(key));
       publish(
-        {
-          ...source,
-          bytes: new Uint8Array(outcome.buffer),
-        },
-        toggle ? '勾选点选' : '原地补填',
+        { ...source, profileKeys, bytes: new Uint8Array(outcome.buffer) },
+        prefill ? '档案预填' : toggle ? '勾选点选' : '原地补填',
       );
-      setStatus(`已原地写回 ${outcome.diffs.length} 处 · 包结构校验通过`);
+      if (prefill) setMobileTab('preview');
+      setStatus(prefill ? `已预填 ${outcome.diffs.length} 处，请核对浅青色单元格 · 本次文档仅留在内存，记得下载` : `已原地写回 ${outcome.diffs.length} 处 · 包结构校验通过`);
     } catch (editError) {
       setStatus(editError instanceof Error ? editError.message : '原地写回失败');
     } finally {
@@ -347,11 +354,15 @@ export function SingleWorkspace({ source, pack, calibration, onSourceChange, rev
   /** 撤销 / 重做：纯内存版本栈，最多 20 步。 */
   const stepHistory = useCallback(
     (direction: 'undo' | 'redo'): void => {
-      const current = { fileName: sourceRef.current.fileName, bytes: sourceRef.current.bytes };
+      const current = { fileName: sourceRef.current.fileName, bytes: sourceRef.current.bytes, profileKeys: sourceRef.current.profileKeys };
       const snapshot =
         direction === 'undo' ? history.current.undo(current) : history.current.redo(current);
       if (!snapshot) return;
       setHistoryVersion((value) => value + 1);
+      if (sourceRef.current.profileKeys || snapshot.profileKeys) {
+        setDiffs([]);
+        setApplied([]);
+      }
       onSourceChange({ ...sourceRef.current, ...snapshot });
       setStatus(direction === 'undo' ? '已撤销上一步' : '已重做上一步');
       toast(direction === 'undo' ? '已撤销上一步' : '已重做上一步');
@@ -573,6 +584,12 @@ export function SingleWorkspace({ source, pack, calibration, onSourceChange, rev
         </div>
       </div>
 
+      {!review && source.origin !== 'batch' && !source.practice && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-canvas px-4 py-2 sm:px-6">
+          <ProfileActions parsed={parsed} disabled={busy || fixing || editing} onFill={applyEdits} />
+        </div>
+      )}
+
       {review && (
         <div
           role="status"
@@ -769,6 +786,7 @@ export function SingleWorkspace({ source, pack, calibration, onSourceChange, rev
               onCommitCellEdit={(patch) => applyEdits([patch])}
               onToggleCheckbox={(edit) => applyEdits([edit])}
               checkboxDisabled={busy || editing || fixing}
+              profileKeys={source.profileKeys}
               preview={previewMap}
               confirm={confirm}
             />

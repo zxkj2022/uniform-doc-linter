@@ -12,7 +12,6 @@ import {
 } from 'lucide-react';
 import {
   auditBatchCrossFiles,
-  batchFixToZip,
   buildRejectMessage,
   computeStats,
   crossRiskMemberIds,
@@ -22,6 +21,8 @@ import {
   type BatchItem,
   type RawFile,
 } from '../core/batch';
+import { buildClassArchive, buildClassSummaryCsv, buildPendingReminder, SUMMARY_FILE, summaryRows } from '../core/classSummary';
+import { parseRosterFromOcrText } from '../core/rosterOcr';
 import { SENSITIVE_ID_LABEL } from '../core/crossFileAudit';
 import { detectBatchMajorityPreset, type BatchMajorityResult } from '../core/autoDetectPreset';
 import { DEMO_SAMPLES } from '../core/demoGenerator';
@@ -99,7 +100,10 @@ export function BatchWorkspace({
   onReset,
   onAutoDetect,
 }: BatchWorkspaceProps) {
-  const { items, busy } = useBatch(files, pack, calibration.baseline);
+  const { items: inspected, busy } = useBatch(files, pack, calibration.baseline);
+  const [report, setReport] = useState<{ input: BatchItem[]; items: BatchItem[]; csv: string; count: number }>();
+  const archive = report?.input === inspected ? report : undefined;
+  const items = archive?.items ?? inspected;
   const { masked } = usePrivacyMask();
   const detectedRef = useRef<BatchItem[] | null>(null);
 
@@ -155,14 +159,6 @@ export function BatchWorkspace({
     [items],
   );
 
-  const rejectMessage = useMemo(
-    () => buildRejectMessage(items, crossAudit),
-    [items, crossAudit],
-  );
-  const displayRejectMessage = useMemo(
-    () => buildRejectMessage(displayItems, displayCrossAudit),
-    [displayItems, displayCrossAudit],
-  );
 
   const roster = useMemo(() => parseRosterText(rosterText), [rosterText]);
   const displayRoster = useMemo<RosterEntry[]>(
@@ -181,6 +177,12 @@ export function BatchWorkspace({
     () => buildRosterDiff(displayItems, displayRoster),
     [displayItems, displayRoster],
   );
+  const pending = archive && buildPendingReminder(items, rosterDiff.missing);
+  const pendingCount = pending?.count ?? stats.rejected;
+  const rejectMessage = pending?.message ?? buildRejectMessage(items, crossAudit);
+  const displayRejectMessage = archive
+    ? buildPendingReminder(displayItems, displayRosterDiff.missing).message
+    : buildRejectMessage(displayItems, displayCrossAudit);
   /** 花名册已提交率（折叠条右侧 32px 微圆环）。 */
   const rosterSubmittedRate = useMemo(() => {
     const total = displayRosterDiff.rosterSize;
@@ -223,10 +225,10 @@ export function BatchWorkspace({
     const ok = await copyText(rejectMessage);
     setStatus(
       ok
-        ? `已复制退回修改清单 · ${stats.rejected} 人 · ${rejectMessage.length} 字`
+        ? `已复制退回修改清单 · ${pendingCount} 人 · ${rejectMessage.length} 字`
         : '复制失败，请检查浏览器剪贴板权限',
     );
-    toast(ok ? `已复制群清单 · ${stats.rejected} 人待改` : '复制失败，请检查剪贴板权限', ok ? 'success' : 'warning');
+    toast(ok ? `已复制群清单 · ${pendingCount} 人待改` : '复制失败，请检查剪贴板权限', ok ? 'success' : 'warning');
   };
 
   const handleCopyReminder = async (): Promise<void> => {
@@ -254,32 +256,57 @@ export function BatchWorkspace({
     setRosterStatus('已填入演示全班名单');
   };
 
+  const screenshot = useRef<HTMLInputElement>(null);
+  const [recognizing, setRecognizing] = useState(false);
+  useEffect(() => {
+    if (batchTab !== 'roster') return;
+    const controller = new AbortController();
+    const input = screenshot.current!;
+    const recognize = async (image: File) => {
+      if (!image.type.startsWith('image/')) return;
+      setRecognizing(true);
+      setRosterStatus('正在准备本地识别…');
+      try {
+        const { recognizeLocalScreenshot } = await import('../lib/localOcr');
+        const result = await recognizeLocalScreenshot(image, (_, detail) => setRosterStatus(detail), controller.signal, 'roster');
+        const text = parseRosterFromOcrText(result.text);
+        if (controller.signal.aborted) return;
+        if (text) setRosterText(text);
+        setRosterStatus(text ? '已本地识别并比对，请核对学号和姓名' : '未识别到名单，请裁剪表格后重试');
+      } catch (error) {
+        if (!controller.signal.aborted) setRosterStatus(error instanceof Error ? error.message : '截图识别失败');
+      } finally {
+        if (!controller.signal.aborted) setRecognizing(false);
+      }
+    };
+    const paste = (event: ClipboardEvent) => {
+      const image = Array.from(event.clipboardData?.files ?? []).find(file => file.type.startsWith('image/'));
+      if (!image || input.disabled || document.querySelector('[aria-modal="true"]')) return;
+      event.preventDefault();
+      void recognize(image);
+    };
+    input.onchange = () => {
+      if (input.files?.[0]) void recognize(input.files[0]);
+      input.value = '';
+    };
+    window.addEventListener('paste', paste);
+    return () => {
+      controller.abort();
+      input.onchange = null;
+      window.removeEventListener('paste', paste);
+      setRecognizing(false);
+    };
+  }, [batchTab]);
+
   const handleBatchFix = async (): Promise<void> => {
     setWorking(true);
     try {
-      const { zipBytes, fixedItems, skipped, skippedPdfCount } = await batchFixToZip(items);
-      const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-      const zipName = `UniForm-班级材料-规范版-${stamp}.zip`;
-      downloadBlob(new Blob([zipBytes as unknown as BlobPart], { type: 'application/zip' }), zipName);
-
-      const byName = new Map(fixedItems.map((item) => [item.fileName, item.fixed]));
-      onFilesChange(
-        files.map((file) => {
-          const fixed = byName.get(file.name);
-          return fixed ? { name: fixed.fileName, bytes: fixed.bytes } : file;
-        }),
-      );
-      const pdfNote =
-        skippedPdfCount > 0 ? ` · 已跳过 ${skippedPdfCount} 份只读 PDF 文件` : '';
-      const otherSkipped = skipped.filter((entry) => entry.reason !== '只读 PDF 终稿');
-      const skipNote =
-        otherSkipped.length > 0
-          ? ` · 已跳过 ${otherSkipped.length} 份不可写回文件（${otherSkipped
-              .map((entry) => entry.fileName)
-              .join('、')}）`
-          : '';
-      setStatus(`已修复 ${fixedItems.length} 份并导出 ${zipName}${pdfNote}${skipNote}`);
-      toast(`已导出全班规范版 ZIP · ${fixedItems.length} 份`, 'success');
+      const { zipBytes, ...result } = await buildClassArchive(inspected, pack, calibration.baseline);
+      downloadBlob(new Blob([zipBytes as BlobPart], { type: 'application/zip' }), '规范归档.zip');
+      setReport({ input: inspected, ...result });
+      setBatchTab('reject');
+      setStatus(result.count < inspected.length ? `已跳过 ${inspected.length - result.count} 份只读或不可归档文件，详见汇总表` : null);
+      toast(`已导出规范归档 · ${result.count} 份`, 'success');
     } catch (error) {
       setStatus(error instanceof Error ? error.message : '批量修复失败');
       toast('批量修复失败', 'warning');
@@ -380,7 +407,8 @@ export function BatchWorkspace({
         <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-2.5">
           <Button
             onClick={() => void handleBatchFix()}
-            disabled={busy || working || fixableCount === 0}
+            variant="primary"
+            disabled={busy || working || !items.some(item => item.parsed && /\.docx$/i.test(item.fileName))}
             icon={
               working ? (
                 <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.5} aria-hidden />
@@ -389,10 +417,13 @@ export function BatchWorkspace({
               )
             }
           >
-            一键批量修复并导出全班 ZIP
-            <span className="tabular font-mono text-2xs text-muted">（{fixableCount} 份可修）</span>
+            一键无损代修并打包（.zip）
           </Button>
-          {needManualCount > 0 && (
+          <Button disabled={busy || working || !items.length} onClick={() => downloadBlob(
+            new Blob([archive?.csv ?? buildClassSummaryCsv(summaryRows(items))], { type: 'text/csv;charset=utf-8' }), SUMMARY_FILE,
+          )}>导出全班上报汇总表（.csv）</Button>
+          {archive && <p role="status" className="w-full font-mono text-xs text-ink">已无损代修并归档 {archive.count} 份，仅剩 {pendingCount} 人需本人补填或补交</p>}
+          {!archive && needManualCount > 0 && (
             <span className="text-2xs leading-relaxed text-warning">
               其余 {needManualCount} 份含占位废话 / 缺关键信息，需退回本人补填
             </span>
@@ -405,7 +436,6 @@ export function BatchWorkspace({
             重新选择材料
           </Button>
           <Button
-            variant="primary"
             onClick={() => setExportOpen(true)}
             disabled={busy || items.length === 0}
             icon={<FileSpreadsheet className="h-4 w-4" strokeWidth={1.5} aria-hidden />}
@@ -428,7 +458,7 @@ export function BatchWorkspace({
             options={[
               { value: 'risk', label: '跨文件风控', count: riskCount },
               { value: 'roster', label: '花名册对账', count: rosterIssueCount },
-              { value: 'reject', label: '群催改清单', count: stats.rejected },
+              { value: 'reject', label: '群催改清单', count: pendingCount },
             ]}
           />
         </div>
@@ -506,11 +536,17 @@ export function BatchWorkspace({
               </Button>
             </div>
 
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted">
+              <input ref={screenshot} type="file" hidden accept="image/*" disabled={recognizing} aria-label="花名册截图" />
+              <Button size="sm" disabled={recognizing} onClick={() => screenshot.current?.click()}>截图导入</Button>
+              也可按 Ctrl+V 粘贴截图 · 本地离线识别
+            </div>
             <label htmlFor="roster-paste" className="mt-3 block text-2xs text-muted">
               把班级名单整段粘进来（每行「学号 姓名」「姓名 学号」「学号,姓名」或纯姓名都行，表头和序号会自动跳过）
             </label>
             <textarea
               id="roster-paste"
+              disabled={recognizing}
               value={rosterText}
               onChange={(event) => setRosterText(event.target.value)}
               spellCheck={false}
@@ -623,7 +659,7 @@ export function BatchWorkspace({
                 disabled={busy || items.length === 0}
                 icon={<Copy className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden />}
               >
-                一键复制清单
+                {archive ? '一键复制催改清单' : '一键复制清单'}
               </Button>
             </div>
             <pre className="thin-scroll mt-2 max-h-[320px] overflow-auto whitespace-pre-wrap break-words font-sans text-xs leading-relaxed text-ink">

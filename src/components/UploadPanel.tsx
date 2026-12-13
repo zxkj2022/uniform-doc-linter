@@ -7,6 +7,7 @@ import { realDemos, type RealDemo } from '../core/realDemos';
 import { Button, LibrarySummary, LocalOnlyNote } from './ui';
 
 import { TemplateCalibration, type CalibrationProps } from './TemplateCalibration';
+import { ProfileActions } from './StudentProfile';
 
 interface UploadPanelProps {
   calibration: CalibrationProps;
@@ -309,7 +310,10 @@ export function UploadPanel({
             />
           </div>
 
-          <div className="mt-3"><TemplateCalibration {...calibration} /></div>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <TemplateCalibration {...calibration} />
+            {!isBatch && <ProfileActions />}
+          </div>
           <LocalOnlyNote className="mt-2" />
 
           <div className="mt-4 flex flex-wrap items-center gap-3">
