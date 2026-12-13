@@ -1135,20 +1135,41 @@ function checkPhotoCells(pack: RulePack, parsed: ParsedDocx, out: DiagnosticColl
       continue;
     }
 
-    if (probe.aspect === null) continue;
-    if (probe.aspect >= PHOTO_ASPECT_MIN && probe.aspect <= PHOTO_ASPECT_MAX) continue;
-    out.add({
-      code: 'PHOTO_ASPECT_DISTORTED',
-      layer: 'layout',
-      severity: 'warning',
-      title: '证件照比例',
-      coordinate: probe.coordinate,
-      location,
-      originalValue: `宽高比 ${probe.aspect.toFixed(2)}`,
-      expected: `5:7 左右（${PHOTO_ASPECT_MIN}–${PHOTO_ASPECT_MAX}）`,
-      message: `照片宽高比为 ${probe.aspect.toFixed(2)}，明显偏离一寸证件照的 5:7 比例`,
-      autoFixable: false,
-    });
+  }
+
+  const oversized = new Set<string>();
+  for (const { partPath, byteLength, cx, cy, location } of parsed.images) {
+    const coordinate = location ? coordinateLabel(location.tableIndex, location.row, location.col) : '';
+    const base = { layer: 'layout', severity: 'warning', coordinate, location, autoFixable: false } as const;
+    if (byteLength > 1024 * 1024 && !oversized.has(partPath)) {
+      oversized.add(partPath);
+      const size = `${(byteLength / 1024 ** 2).toFixed(2)} MB`;
+      out.add({
+        ...base, code: 'PHOTO_TOO_LARGE', title: '嵌入图片体积过大',
+        originalValue: size, expected: '单张图片建议不超过 1 MB',
+        message: `这张图片占 ${size}，可能导致整份表格超过上传限制。`,
+      });
+    }
+    if (cx <= 0 || cy <= 0) continue;
+    const aspect = cx / cy;
+    if (aspect < PHOTO_ASPECT_MIN || aspect > PHOTO_ASPECT_MAX) {
+      out.add({
+        ...base, code: 'PHOTO_ASPECT_DISTORTED', title: '证件照比例',
+        originalValue: `宽高比 ${aspect.toFixed(2)}`,
+        expected: `5:7 左右（${PHOTO_ASPECT_MIN}–${PHOTO_ASPECT_MAX}）`,
+        message: `照片宽高比为 ${aspect.toFixed(2)}，明显偏离一寸证件照的 5:7 比例`,
+      });
+    }
+    const width = cx / 36000;
+    const height = cy / 36000;
+    if (width < 15 || height < 20 || width > 50 || height > 60) {
+      const size = `${width.toFixed(1)} × ${height.toFixed(1)} mm`;
+      out.add({
+        ...base, code: 'PHOTO_SIZE_ABNORMAL', title: '证件照显示尺寸异常',
+        originalValue: size, expected: '一寸约 25 × 35 mm，二寸约 35 × 49 mm',
+        message: `图片打印尺寸为 ${size}。若为证件照，请按通知核实照片大小。`,
+      });
+    }
   }
 }
 

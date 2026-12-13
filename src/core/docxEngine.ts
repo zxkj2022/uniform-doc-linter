@@ -1306,6 +1306,7 @@ export async function parseDocx(
     pageBreaks: collectPageBreaks(body, tables, cellIndex),
     page,
     relationships,
+    images: await readEmbeddedImages(body, zip, relationships, cellIndex, tableIndexByEl),
   };
 }
 
@@ -1707,37 +1708,42 @@ export function probePhotoCells(parsed: ParsedDocx): PhotoCellProbe[] {
  * 供左侧预览实时渲染贴入的证件照缩略图。
  */
 export function probeCellImages(parsed: ParsedDocx): CellImageRef[] {
-  const refs: CellImageRef[] = [];
-  for (const table of parsed.tables) {
-    for (const cells of table.rows) {
-      for (const cell of cells) {
-        if (cell.continuation) continue;
-        for (const blip of descendantElements(cell.tc, 'blip')) {
-          const id = rAttr(blip, 'embed');
-          if (!id) continue;
-          const partPath = parsed.relationships[id];
-          if (!partPath || !parsed.zip.file(partPath)) continue;
-          const drawing = closestElement(blip.parentNode, 'drawing') ?? closestElement(blip.parentNode, 'pict');
-          let cx = 0;
-          let cy = 0;
-          if (drawing) {
-            const extent = descendantElements(drawing, 'extent')[0];
-            cx = Number.parseInt(extent?.getAttribute('cx') ?? '', 10) || 0;
-            cy = Number.parseInt(extent?.getAttribute('cy') ?? '', 10) || 0;
-          }
-          refs.push({
-            tableIndex: table.index,
-            row: cell.row,
-            col: cell.col,
-            partPath,
-            cx,
-            cy,
-          });
-        }
-      }
+  return parsed.images.flatMap(({ location, partPath, cx, cy }) =>
+    location ? [{ ...location, partPath, cx, cy }] : []);
+}
+
+async function readEmbeddedImages(
+  body: Element, zip: JSZip, relationships: Record<string, string>,
+  cells: Map<Element, CellModel>, tables: Map<Element, number>,
+): Promise<ParsedDocx['images']> {
+  const images: ParsedDocx['images'] = [];
+  const sizes = new Map<string, number>();
+  for (const node of [...descendantElements(body, 'blip'), ...descendantElements(body, 'imagedata')]) {
+    const id = rAttr(node, localNameOf(node) === 'blip' ? 'embed' : 'id');
+    const partPath = id && relationships[id];
+    if (!partPath || !partPath.startsWith('word/media/')) continue;
+    const part = zip.file(partPath);
+    if (!part) continue;
+    // 同一张图可以多次插入、分别缩放。只解压一次，保留每个放置位置的尺寸。
+    let byteLength = sizes.get(partPath);
+    if (byteLength === undefined) {
+      byteLength = (await part.async('uint8array')).byteLength;
+      sizes.set(partPath, byteLength);
     }
+    const tc = closestElement(node, 'tc');
+    const cell = tc && cells.get(tc);
+    const tbl = tc && closestElement(tc, 'tbl');
+    const tableIndex = tbl && tables.get(tbl);
+    const drawing = closestElement(node, 'drawing');
+    const extent = drawing && descendantElements(drawing, 'extent')[0];
+    images.push({
+      partPath, byteLength,
+      cx: Number(extent?.getAttribute('cx')) || 0,
+      cy: Number(extent?.getAttribute('cy')) || 0,
+      location: tableIndex && cell ? { tableIndex, row: cell.row, col: cell.col } : undefined,
+    });
   }
-  return refs;
+  return images;
 }
 
 /* ------------------------------------------------------------------ */

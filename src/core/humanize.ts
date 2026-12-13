@@ -64,6 +64,8 @@ export const HUMANIZED_CODES: readonly string[] = [
   'CROSS_OK',
   'PHOTO_MISSING',
   'PHOTO_ASPECT_DISTORTED',
+  'PHOTO_TOO_LARGE',
+  'PHOTO_SIZE_ABNORMAL',
   'PLACEHOLDER_RESIDUAL',
   'CHECKBOX_UNSELECTED',
   'TIMELINE_INCONSISTENT',
@@ -92,6 +94,7 @@ export const HUMANIZED_CODES: readonly string[] = [
   'CROSS_FILE_ID_COLLISION',
   'TEXT_PLAGIARISM_RISK',
   'PHOTO_PLACEHOLDER_CLEARED',
+  'ENCRYPTED_DOCX',
   'LEGACY_DOC_FORMAT',
   'FAKE_DOCX_FORMAT',
   'INVALID_OOXML_ARCHIVE',
@@ -324,7 +327,7 @@ export function humanizeDiagnostic(diagnostic: Diagnostic, pack: RulePack): Huma
     case 'ID_INVALID':
       return build(
         '身份证号校验不通过',
-        `按 GB 11643-1999 计算，${diagnostic.message}`, 
+        `按 GB 11643-1999 计算，${diagnostic.message}`,
         ID_HOW_TO_FIX,
       );
 
@@ -368,6 +371,12 @@ export function humanizeDiagnostic(diagnostic: Diagnostic, pack: RulePack): Huma
         '右上角照片格是空的，还留着「粘贴一寸免冠近照」这类提示语，交上去会被当成没贴照片',
         '在 Word 里把光标放进照片格 → 插入 → 图片 → 选一张一寸免冠近照，把提示文字删掉',
       );
+
+    case 'PHOTO_TOO_LARGE':
+      return build(diagnostic.title, diagnostic.message, '在 Word 或 WPS 的「图片格式」中压缩图片，建议单张不超过 1 MB');
+
+    case 'PHOTO_SIZE_ABNORMAL':
+      return build(diagnostic.title, diagnostic.message, `在「图片格式」中锁定纵横比后调整大小，${diagnostic.expected}`);
 
     case 'PHOTO_ASPECT_DISTORTED':
       return build(
@@ -547,6 +556,9 @@ export function humanizeDiagnostic(diagnostic: Diagnostic, pack: RulePack): Huma
       return build('照片格里的占位文字已清空', diagnostic.message, '不用改');
 
     /* ---------------- 格式防呆 ---------------- */
+    case 'ENCRYPTED_DOCX':
+      return build(diagnostic.title, diagnostic.message, '另存为未加密的 .docx 后再交');
+
     case 'LEGACY_DOC_FORMAT':
     case 'FAKE_DOCX_FORMAT':
       return build(
