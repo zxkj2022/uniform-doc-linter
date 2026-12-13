@@ -35,7 +35,7 @@ export interface BatchItem {
   error: string | null;
   /** Set when the magic-byte guard rejected the file before unzipping. */
   formatIssue: BinaryFormatInspection | null;
-  fixed: { bytes: Uint8Array; fileName: string; applied: AppliedFix[] } | null;
+  fixed: { bytes: Uint8Array; fileName: string; applied: AppliedFix[]; conflict?: boolean } | null;
   /** PDF 终稿：只读复核，不参与无损写回与 ZIP 导出。 */
   readOnly?: boolean;
   /** PDF 复核结果（含真实页数与每页文本）。 */
@@ -476,8 +476,23 @@ export function buildRejectMessage(
     }
   }
 
-  lines.push('', '—— 由 UniForm · 格度 本地离线引擎生成，文件未上传任何服务器');
+  lines.push('', '—— 由 UniForm · 格度 本地离线引擎生成，文件未上传任何学生信息');
   return lines.join('\n');
+}
+
+/** 归档后只保留复核仍未解决的问题，并可合并花名册缺交成员。 */
+export function buildPostFixRejectMessage(
+  items: BatchItem[],
+  crossAudit: CrossFileAuditResult,
+  missing: { name: string; studentId: string }[] = [],
+): string {
+  const message = buildRejectMessage(items, crossAudit);
+  if (missing.length === 0) return message;
+  const members = missing.map((entry) => `@${entry.name || entry.studentId || '未识别姓名'}`).join(' ');
+  if (message.startsWith('本次提交的材料全部通过')) {
+    return `【代修后待处理】已提交文件均通过；以下同学仍需补交：${members}`;
+  }
+  return `${message}\n\n【花名册缺交】以下同学仍需补交：${members}`;
 }
 
 export interface BatchFixOutcome {
@@ -490,7 +505,11 @@ export interface BatchFixOutcome {
 }
 
 /** Fix every file that has auto-fixable findings and pack the results. */
-export async function batchFixToZip(items: BatchItem[]): Promise<BatchFixOutcome> {
+export async function batchFixToZip(
+  items: BatchItem[],
+  summaryCsv?: string | ((archivedItems: BatchItem[], sourceItems: BatchItem[]) => string | Promise<string>),
+  archiveAllParsed = false,
+): Promise<BatchFixOutcome> {
   const zip = new JSZip();
   const used = new Map<string, number>();
   const fixedItems: BatchItem[] = [];
@@ -509,25 +528,31 @@ export async function batchFixToZip(items: BatchItem[]): Promise<BatchFixOutcome
       skipped.push({ fileName: item.fileName, reason: item.error ?? '无法解析' });
       continue;
     }
-    if (item.result.autoFixableCount === 0) continue;
+    if (item.result.autoFixableCount === 0 && !archiveAllParsed) continue;
 
-    const outcome = await fixDocument(item.parsed, item.result);
-    let name = outcome.fileName;
-    const seen = used.get(name);
-    if (seen) {
-      used.set(name, seen + 1);
-      name = name.replace(/\.docx$/i, `(${seen + 1}).docx`);
-    } else {
-      used.set(name, 1);
+    const outcome = item.result.autoFixableCount > 0
+      ? await fixDocument(item.parsed, item.result)
+      : { bytes: item.bytes, fileName: item.result.suggestedFileName || item.fileName, applied: [] };
+    const originalName = outcome.fileName;
+    let name = originalName;
+    let suffix = used.get(originalName) ?? 1;
+    while (zip.file(name)) {
+      suffix += 1;
+      name = originalName.replace(/\.docx$/i, `_重复${suffix}.docx`);
     }
+    used.set(originalName, suffix);
 
     zip.file(name, outcome.bytes);
     fixedItems.push({
       ...item,
-      fixed: { bytes: outcome.bytes, fileName: name, applied: outcome.applied },
+      fixed: { bytes: outcome.bytes, fileName: name, applied: outcome.applied, conflict: name !== originalName },
     });
   }
 
+  const csv = typeof summaryCsv === 'function'
+    ? await summaryCsv(fixedItems, items)
+    : summaryCsv;
+  if (csv !== undefined) zip.file('全班审核与上报汇总表.csv', csv);
   const zipBytes = await zip.generateAsync({
     type: 'uint8array',
     compression: 'DEFLATE',

@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent } from 'react';
 import {
   Archive,
   Check,
   Copy,
   FileSpreadsheet,
+  ImagePlus,
   Loader2,
   RotateCcw,
   ShieldAlert,
@@ -13,6 +14,7 @@ import {
 import {
   auditBatchCrossFiles,
   batchFixToZip,
+  buildPostFixRejectMessage,
   buildRejectMessage,
   computeStats,
   crossRiskMemberIds,
@@ -23,6 +25,9 @@ import {
   type RawFile,
 } from '../core/batch';
 import { SENSITIVE_ID_LABEL } from '../core/crossFileAudit';
+import { buildClassSummaryCsv, type ClassSummaryRow } from '../core/classSummary';
+import { parseRosterFromOcrText } from '../core/rosterOcr';
+import { inspectBytesDeep } from '../core/pipeline';
 import { detectBatchMajorityPreset, type BatchMajorityResult } from '../core/autoDetectPreset';
 import { DEMO_SAMPLES } from '../core/demoGenerator';
 import {
@@ -119,6 +124,10 @@ export function BatchWorkspace({
   const [working, setWorking] = useState(false);
   const [rosterText, setRosterText] = useState('');
   const [rosterStatus, setRosterStatus] = useState<string | null>(null);
+  const [ocrBusy, setOcrBusy] = useState(false);
+  const [archiveGenerated, setArchiveGenerated] = useState(false);
+  const [postFixRejectMessage, setPostFixRejectMessage] = useState<string | null>(null);
+  const rosterFileRef = useRef<HTMLInputElement>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const { toast } = useToast();
 
@@ -219,14 +228,18 @@ export function BatchWorkspace({
   const riskCount = displayCrossAudit.collisions.length + displayCrossAudit.plagiarism.length;
   const rosterIssueCount = displayRosterDiff.missing.length + displayRosterDiff.duplicates.length;
 
+  const compactRejectMessage = postFixRejectMessage ?? rejectMessage;
+
   const handleCopy = async (): Promise<void> => {
-    const ok = await copyText(rejectMessage);
+    const message = archiveGenerated ? compactRejectMessage : rejectMessage;
+    const ok = await copyText(message);
+    const count = archiveGenerated ? items.filter((item) => item.result && item.result.errorCount > 0).length : stats.rejected;
     setStatus(
       ok
-        ? `已复制退回修改清单 · ${stats.rejected} 人 · ${rejectMessage.length} 字`
+        ? `已复制${archiveGenerated ? '代修后催改' : '退回修改'}清单 · ${count} 人 · ${message.length} 字`
         : '复制失败，请检查浏览器剪贴板权限',
     );
-    toast(ok ? `已复制群清单 · ${stats.rejected} 人待改` : '复制失败，请检查剪贴板权限', ok ? 'success' : 'warning');
+    toast(ok ? `已复制群清单 · ${count} 人待改` : '复制失败，请检查剪贴板权限', ok ? 'success' : 'warning');
   };
 
   const handleCopyReminder = async (): Promise<void> => {
@@ -254,10 +267,92 @@ export function BatchWorkspace({
     setRosterStatus('已填入演示全班名单');
   };
 
+  const buildSummaryRows = async (archived: BatchItem[], sources: BatchItem[]): Promise<ClassSummaryRow[]> => {
+    const archivedById = new Map(archived.map((item) => [item.id, item]));
+    const checkedById = new Map<string, Awaited<ReturnType<typeof inspectBytesDeep>>>();
+    await Promise.all(archived.map(async (item) => {
+      if (!item.fixed) return;
+      try {
+        checkedById.set(item.id, await inspectBytesDeep(item.fixed.bytes, item.fixed.fileName, pack, { baseline: calibration.baseline }));
+      } catch {
+        // Export re-inspection below remains the source of truth for the reminder list.
+      }
+    }));
+    return sources.map((item, index) => {
+      const fixed = archivedById.get(item.id)?.fixed;
+      const checked = checkedById.get(item.id)?.result;
+      const result = checked ?? item.result;
+      const fields = result?.fields ?? {};
+      const remaining = result?.diagnostics.filter((diagnostic) => diagnostic.severity === 'error') ?? [];
+      const manualRemaining = remaining.filter((diagnostic) => !diagnostic.autoFixable);
+      const status = !result ? '无法解析'
+        : manualRemaining.length > 0 ? '需本人补填'
+          : result.autoFixableCount > 0 ? (fixed ? '代修后仍有待处理项' : '待一键代修')
+            : fixed ? '代修后已归档' : '通过';
+      return {
+        序号: index + 1,
+        原文件名: item.fileName,
+        归档文件名: fixed?.fileName ?? result?.suggestedFileName ?? item.fileName,
+        姓名: fields.name?.value ?? '',
+        学号: fields.studentId?.value ?? '',
+        性别: fields.gender?.value ?? '',
+        民族: fields.ethnic?.value ?? '',
+        政治面貌: fields.political?.value ?? '',
+        出生年月: fields.birthYearMonth?.value ?? '',
+        入学时间: fields.enrollmentDate?.value ?? '',
+        身份证号: fields.idCard?.value ?? '',
+        联系电话: fields.phone?.value ?? '',
+        所属学院: fields.college?.value ?? '',
+        班级: fields.className?.value ?? '',
+        代修前评分: item.result?.score ?? 0,
+        代修后评分: checked?.score ?? item.result?.score ?? 0,
+        自动代修项数: fixed?.applied.length ?? item.result?.autoFixableCount ?? 0,
+        核验状态: fixed?.conflict ? `${status}（重名冲突）` : status,
+        剩余需处理项: remaining.map((diagnostic) => diagnostic.title).join('；') || '无',
+      };
+    });
+  };
+
+  const handleClassSummaryCsv = async (): Promise<void> => {
+    const csv = buildClassSummaryCsv(await buildSummaryRows([], items));
+    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `全班审核与上报汇总表-${stamp}.csv`);
+    setStatus('已导出全班上报汇总表 CSV');
+  };
+
+  const handleRosterOcr = async (image: Blob): Promise<void> => {
+    setOcrBusy(true);
+    const controller = new AbortController();
+    try {
+      const { recognizeLocalScreenshot } = await import('../lib/localOcr');
+      const result = await recognizeLocalScreenshot(image, (_stage, detail) => setRosterStatus(detail), controller.signal);
+      const rows = parseRosterFromOcrText(result.text);
+      const next = rows.map(({ studentId, name }) => [studentId, name].filter(Boolean).join(' ')).join('\\n');
+      setRosterText((current) => [current.trim(), next].filter(Boolean).join('\\n'));
+      setRosterStatus(`本地识别 ${rows.length} 行名单，请核对后自动比对缺交`);
+    } catch (error) {
+      setRosterStatus(error instanceof Error ? error.message : '截图识别失败');
+    } finally {
+      setOcrBusy(false);
+    }
+  };
+
+  const handleRosterPaste = async (event: ClipboardEvent<HTMLTextAreaElement>): Promise<void> => {
+    const image = [...event.clipboardData.items].find((item) => item.type.startsWith('image/'));
+    if (!image) return;
+    event.preventDefault();
+    const blob = image.getAsFile();
+    if (blob) await handleRosterOcr(blob);
+  };
+
   const handleBatchFix = async (): Promise<void> => {
     setWorking(true);
     try {
-      const { zipBytes, fixedItems, skipped, skippedPdfCount } = await batchFixToZip(items);
+      const { zipBytes, fixedItems, skipped, skippedPdfCount } = await batchFixToZip(
+        items,
+        async (archived, sources) => buildClassSummaryCsv(await buildSummaryRows(archived, sources)),
+        true,
+      );
       const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
       const zipName = `UniForm-班级材料-规范版-${stamp}.zip`;
       downloadBlob(new Blob([zipBytes as unknown as BlobPart], { type: 'application/zip' }), zipName);
@@ -278,8 +373,26 @@ export function BatchWorkspace({
               .map((entry) => entry.fileName)
               .join('、')}）`
           : '';
-      setStatus(`已修复 ${fixedItems.length} 份并导出 ${zipName}${pdfNote}${skipNote}`);
-      toast(`已导出全班规范版 ZIP · ${fixedItems.length} 份`, 'success');
+      const postFixItems = await Promise.all(items.map(async (item) => {
+        const fixed = fixedItems.find((entry) => entry.id === item.id);
+        const output = fixed?.fixed;
+        if (!output) return item;
+        try {
+          const checked = await inspectBytesDeep(output.bytes, output.fileName, pack, { baseline: calibration.baseline });
+          return { ...item, fileName: output.fileName, bytes: output.bytes, parsed: checked.parsed, result: checked.result, fixed: output };
+        } catch {
+          return { ...item, fileName: output.fileName, bytes: output.bytes, fixed: output, parsed: null, result: null, error: '代修后复核失败' };
+        }
+      }));
+      setPostFixRejectMessage(buildPostFixRejectMessage(
+        postFixItems,
+        auditBatchCrossFiles(postFixItems),
+        rosterDiff.missing,
+      ));
+      setArchiveGenerated(true);
+      const remainingCount = postFixItems.filter((item) => !item.result || item.result.errorCount > 0).length + rosterDiff.missing.length;
+      setStatus(`已无损代修并归档 ${fixedItems.length} 份，仅剩 ${remainingCount} 人需本人补填或补交${pdfNote}${skipNote}`);
+      toast(`已导出全班规范归档 ZIP · ${fixedItems.length} 份`, 'success');
     } catch (error) {
       setStatus(error instanceof Error ? error.message : '批量修复失败');
       toast('批量修复失败', 'warning');
@@ -380,7 +493,7 @@ export function BatchWorkspace({
         <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-2.5">
           <Button
             onClick={() => void handleBatchFix()}
-            disabled={busy || working || fixableCount === 0}
+            disabled={busy || working || items.length === 0}
             icon={
               working ? (
                 <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.5} aria-hidden />
@@ -389,8 +502,8 @@ export function BatchWorkspace({
               )
             }
           >
-            一键批量修复并导出全班 ZIP
-            <span className="tabular font-mono text-2xs text-muted">（{fixableCount} 份可修）</span>
+            一键无损代修并打包（.zip）
+            <span className="tabular font-mono text-2xs text-muted">（{fixableCount} 份含可修项）</span>
           </Button>
           {needManualCount > 0 && (
             <span className="text-2xs leading-relaxed text-warning">
@@ -403,6 +516,14 @@ export function BatchWorkspace({
             icon={<RotateCcw className="h-4 w-4" strokeWidth={1.5} aria-hidden />}
           >
             重新选择材料
+          </Button>
+          <Button
+            variant="secondary"
+            onClick={() => void handleClassSummaryCsv()}
+            disabled={busy || items.length === 0}
+            icon={<FileSpreadsheet className="h-4 w-4" strokeWidth={1.5} aria-hidden />}
+          >
+            导出全班上报汇总表（.csv）
           </Button>
           <Button
             variant="primary"
@@ -509,9 +630,17 @@ export function BatchWorkspace({
             <label htmlFor="roster-paste" className="mt-3 block text-2xs text-muted">
               把班级名单整段粘进来（每行「学号 姓名」「姓名 学号」「学号,姓名」或纯姓名都行，表头和序号会自动跳过）
             </label>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <Button size="sm" variant="secondary" onClick={() => rosterFileRef.current?.click()} disabled={ocrBusy} icon={<ImagePlus className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden />}>
+                {ocrBusy ? '本地 OCR 识别中…' : '截图导入名单（本地 OCR）'}
+              </Button>
+              <input ref={rosterFileRef} type="file" accept="image/*" className="hidden" onChange={(event) => { const image = event.target.files?.[0]; if (image) void handleRosterOcr(image); event.target.value = ''; }} />
+              <span className="text-2xs text-muted">粘贴截图到名单框也可识别；未触发时不加载 OCR</span>
+            </div>
             <textarea
               id="roster-paste"
               value={rosterText}
+              onPaste={(event) => void handleRosterPaste(event)}
               onChange={(event) => setRosterText(event.target.value)}
               spellCheck={false}
               placeholder={'2024010101 林清扬\n2024010102 陆知行'}
@@ -614,7 +743,7 @@ export function BatchWorkspace({
         {batchTab === 'reject' && (
           <div className="px-4 py-3">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-2xs text-muted">可直接复制发到班级群，逐人列出需修改项</span>
+              <span className="text-2xs text-muted">{archiveGenerated ? '代修后只列未解决必改项与无法解析文件；缺交名单见花名册对账' : '可直接复制发到班级群，逐人列出需修改项'}</span>
               <Button
                 size="sm"
                 variant="primary"
@@ -623,11 +752,11 @@ export function BatchWorkspace({
                 disabled={busy || items.length === 0}
                 icon={<Copy className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden />}
               >
-                一键复制清单
+                {archiveGenerated ? '一键复制催改清单（代修后未解决）' : '一键复制清单'}
               </Button>
             </div>
             <pre className="thin-scroll mt-2 max-h-[320px] overflow-auto whitespace-pre-wrap break-words font-sans text-xs leading-relaxed text-ink">
-              {displayRejectMessage}
+              {masked ? displayRejectMessage : archiveGenerated ? compactRejectMessage : rejectMessage}
             </pre>
           </div>
         )}
