@@ -1,4 +1,3 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, SlidersHorizontal } from 'lucide-react';
 import { SCENARIO_PRESETS } from '../rules/presets';
 import { BrandLogo } from './BrandLogo';
@@ -29,49 +28,19 @@ export interface TopBarProps {
   sceneAuto: boolean;
 }
 
-/**
- * 顶栏瘦身 50%：只保留 3 组极简元素。
- *  - 左：品牌 Logo + 名称（点击回首页概览）；
- *  - 中：3 个核心工作台 Tab + 150ms–200ms 平滑滑动底部指示条；
- *  - 右：合并后的单入口「场景 / 规则包」紧凑按钮。
- */
 export function TopBar({ nav, onNavChange, onOpenRules, sceneLabel, sceneAuto }: TopBarProps) {
-  const tabRefs = useRef(new Map<string, HTMLButtonElement>());
-  const listRef = useRef<HTMLDivElement>(null);
-  const [indicator, setIndicator] = useState<{ left: number; width: number; visible: boolean }>({
-    left: 0,
-    width: 0,
-    visible: false,
-  });
-
-  const measure = useCallback((): void => {
-    const node = tabRefs.current.get(nav);
-    if (!node) {
-      setIndicator((prev) => ({ ...prev, visible: false }));
-      return;
-    }
-    setIndicator({ left: node.offsetLeft, width: node.offsetWidth, visible: true });
-  }, [nav]);
-
-  useLayoutEffect(measure, [measure]);
-
-  useEffect(() => {
-    window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
-  }, [measure]);
-
   return (
     <header className="sticky top-0 z-30 border-b border-line bg-surface/95 backdrop-blur">
       {/*
         移动端：品牌 + 场景入口占第一行，3 个核心 Tab 独占第二行（绝不相互挤压）；
         桌面端：三组元素收敛在同一行。
       */}
-      <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 sm:px-6">
+      <div className="mx-auto grid max-w-[1440px] grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 px-4 py-2 sm:px-6 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:py-3">
         <button
           type="button"
           onClick={() => onNavChange('home')}
           aria-label="格度 UniForm，返回首页"
-          className="flex shrink-0 items-center gap-2 rounded px-1 py-1 text-left transition-transform duration-150 active:scale-[0.98]"
+          className="flex items-center justify-self-start gap-2 overflow-visible rounded-[7px] border-0 bg-transparent py-1 text-left shadow-none focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
           title="回到首页概览"
         >
           <BrandLogo size={28} />
@@ -79,48 +48,27 @@ export function TopBar({ nav, onNavChange, onOpenRules, sceneLabel, sceneAuto }:
           <span className="whitespace-nowrap font-mono text-2xs text-muted">UniForm</span>
         </button>
 
-        {/* 3 个核心工作台 Tab + 平滑滑动底部指示条 */}
         <nav
           aria-label="主导航"
-          className="order-3 w-full overflow-hidden sm:order-none sm:min-w-0 sm:w-auto sm:flex-1"
+          className="order-last col-span-2 flex gap-1 overflow-visible rounded-[10px] bg-slate-100/90 p-1 md:order-none md:col-span-1"
         >
-          <div ref={listRef} className="relative flex items-center gap-1">
-            {NAV_ITEMS.map((item) => {
-              const active = item.key === nav;
-              return (
-                <button
-                  key={item.key}
-                  ref={(node) => {
-                    if (node) tabRefs.current.set(item.key, node);
-                    else tabRefs.current.delete(item.key);
-                  }}
-                  type="button"
-                  aria-current={active ? 'page' : undefined}
-                  onClick={() => onNavChange(item.key)}
-                  className={`relative whitespace-nowrap px-2.5 py-1.5 text-xs font-medium transition-colors duration-150 sm:px-3 ${
-                    active ? 'text-ink' : 'text-muted hover:text-ink'
-                  }`}
-                >
-                  <span className="hidden sm:inline">{item.label}</span>
-                  <span className="sm:hidden">{item.shortLabel}</span>
-                </button>
-              );
-            })}
-            <span
-              aria-hidden
-              className="pointer-events-none absolute bottom-0 h-[2px] rounded-full bg-accent transition-transform duration-150 ease-out"
-              style={{
-                width: indicator.width,
-                transform: `translateX(${indicator.left}px)`,
-                opacity: indicator.visible ? 1 : 0,
-              }}
-            />
-          </div>
+          {NAV_ITEMS.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              aria-current={item.key === nav ? 'page' : undefined}
+              onClick={() => onNavChange(item.key)}
+              className="h-8 flex-1 overflow-visible whitespace-nowrap rounded-[7px] border-0 px-3 text-[13px] text-muted hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 aria-[current=page]:bg-white aria-[current=page]:font-medium aria-[current=page]:text-ink aria-[current=page]:shadow-[0_1px_3px_rgba(15,23,42,0.10)] md:flex-none lg:px-4"
+            >
+              <span className="hidden sm:inline">{item.label}</span>
+              <span className="sm:hidden">{item.shortLabel}</span>
+            </button>
+          ))}
         </nav>
 
         {/* 合并后的单入口：场景 / 规则包 */}
         {!onOpenRules ? (
-          <span className="ml-auto truncate text-xs font-medium text-muted sm:ml-0" title={sceneLabel}>
+          <span className="max-w-full justify-self-end truncate text-xs font-medium text-muted" title={sceneLabel}>
             <span className="sm:hidden">制式练习</span>
             <span className="hidden sm:inline">{sceneLabel}</span>
           </span>
@@ -128,7 +76,7 @@ export function TopBar({ nav, onNavChange, onOpenRules, sceneLabel, sceneAuto }:
           type="button"
           onClick={onOpenRules}
           title="切换表格场景或查看本表检查标准"
-          className="ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1.5 text-xs font-medium text-ink transition-transform transition-colors duration-150 hover:border-accent/40 hover:bg-accent/[0.04] active:scale-[0.98] sm:ml-0"
+          className="inline-flex max-w-full items-center justify-self-end gap-1.5 rounded-[10px] border border-slate-200 bg-surface px-2.5 py-1.5 text-xs font-medium text-ink transition-transform duration-150 hover:border-accent/40 hover:bg-accent/[0.04] active:scale-[0.98]"
         >
           <SlidersHorizontal className="h-3.5 w-3.5 text-subtle" strokeWidth={1.75} aria-hidden />
           <span className="max-w-[132px] truncate sm:max-w-[168px]">{sceneLabel}</span>

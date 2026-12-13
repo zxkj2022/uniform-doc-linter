@@ -1,5 +1,5 @@
 /**
- * v1.5.2 端到端实测验收脚本（1440px + 390px）.
+ * 端到端实测验收脚本（含 1440×900、1280×800 和 390×844 首页验收）。
  *
  * 用法：`node scripts/v152-acceptance.mjs http://127.0.0.1:4173/`
  */
@@ -19,7 +19,7 @@ function check(name, ok, detail = '') {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ` — ${detail}` : ''}`);
 }
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ executablePath: process.env.CHROME });
 
 /** 构造一张冷门 / 非标高校表格（复学申请表）用于验证流 2 回退。 */
 async function buildColdDocx() {
@@ -764,8 +764,102 @@ async function waitStage2Diagnosis(page) {
   }, null, { timeout: 20000 });
 }
 
+async function checkLandingLayout(page, width) {
+  const layout = await page.evaluate(() => {
+    const hero = document.querySelector('[aria-label="首屏"]');
+    const rect = (el) => el.getBoundingClientRect();
+    const fits = (el) => el.scrollWidth <= el.clientWidth && rect(el).left >= 0 && rect(el).right <= innerWidth;
+    const lines = Array.from(hero.querySelectorAll('h1 > span'));
+    const gradient = getComputedStyle(lines[1].querySelector('span'));
+    const eyebrow = hero.querySelector('p');
+    const [upload, demo] = hero.querySelectorAll('button');
+    const slider = hero.querySelector('[role="slider"]');
+    const [after, before, divider] = slider.firstElementChild.children;
+    const center = (rect(slider).left + rect(slider).right) / 2;
+    const scores = Array.from(hero.querySelectorAll('figure p'));
+    const cards = Array.from(document.querySelectorAll('[aria-label="三端协同"] button'));
+    const aligned = (a, b) => ['x', 'y', 'width', 'height'].every((key) => Math.abs(rect(a)[key] - rect(b)[key]) < 0.5);
+    const textFits = (el, left, right) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const bounds = range.getBoundingClientRect();
+      return bounds.left >= left && bounds.right <= right && bounds.width > 0;
+    };
+    const rows = Array.from(before.querySelectorAll('li'));
+    const otherRows = after.querySelectorAll('li');
+    return {
+      title: lines.map((el) => el.textContent.trim()).join('|'),
+      twoLines: lines.length === 2 && lines.every((line) => fits(line) &&
+        Math.abs(rect(line).height - parseFloat(getComputedStyle(line).lineHeight)) < 1),
+      gradient: gradient.backgroundClip === 'text' && gradient.backgroundImage.includes('linear-gradient') &&
+        gradient.backgroundColor === 'rgba(0, 0, 0, 0)' && gradient.textDecorationLine === 'none',
+      pill: parseFloat(getComputedStyle(eyebrow).borderRadius) >= rect(eyebrow).height / 2,
+      buttons: rect(upload).height === rect(demo).height && getComputedStyle(demo).borderWidth === '1px' &&
+        getComputedStyle(demo).backgroundColor === 'rgb(255, 255, 255)',
+      scores: slider.getAttribute('aria-valuenow') === '50' && Math.abs(rect(divider).left + rect(divider).width / 2 - center) < 0.5 &&
+        scores.length === 2 && scores[0].textContent.trim() === '60 分 · 3 处必须改 + 1 处建议改' &&
+        scores[1].textContent.trim() === '100 分 · 0 错误，可直接交' &&
+        textFits(scores[0], rect(slider).left, center - 1) && textFits(scores[1], center + 1, rect(slider).right),
+      table: rows.length === 4 && otherRows.length === 4 && rows.every((row, i) => {
+        const other = otherRows[i];
+        const oldValue = row.firstElementChild.lastElementChild;
+        const newValue = other.lastElementChild.firstElementChild;
+        return aligned(row, other) && aligned(row.firstElementChild, other.firstElementChild) &&
+          aligned(row.lastElementChild, other.lastElementChild) && getComputedStyle(oldValue).fontSize === getComputedStyle(newValue).fontSize &&
+          textFits(oldValue, rect(row).left, center - 1) && textFits(newValue, center + 1, rect(other).right) &&
+          rect(oldValue).height <= rect(row).height && rect(newValue).height <= rect(other).height;
+      }),
+      cards: cards.length === 3 && cards.every((card, i) => fits(card) &&
+        Math.abs(rect(card).width - rect(cards[0]).width) < 0.5 && rect(card).height === rect(cards[0]).height &&
+        (innerWidth < 768 ? rect(card).left === rect(cards[0]).left && (!i || rect(card).top > rect(cards[i - 1]).bottom)
+          : rect(card).top === rect(cards[0]).top && rect(card).bottom <= innerHeight)),
+    };
+  });
+  check(`${width} Hero 标题恰好两行且文字渐变无底块`, layout.title === '大学四年的 Word 表格|一次填对，零返工' && layout.twoLines && layout.gradient, layout.title);
+  check(`${width} Hero 微胶囊与等高主次按钮`, layout.pill && layout.buttons);
+  check(`${width} 默认 50% 中线左右分数与说明完整`, layout.scores);
+  check(`${width} 四行表格等宽等高、字号一致且值避开中线`, layout.table);
+  check(`${width} 三端入口等宽对齐，移动端单列堆叠`, layout.cards);
+}
+
+async function checkSegmentedNav(page, width) {
+  const nav = page.getByRole('navigation', { name: '主导航' });
+  const student = nav.getByRole('button', { name: /^(学生自查|自查)$/ });
+  const brand = page.getByRole('button', { name: '格度 UniForm，返回首页' });
+  const keyboardRing = (node) => node.matches(':focus-visible') &&
+    getComputedStyle(node).boxShadow.includes('rgba(37, 99, 235, 0.4) 0px 0px 0px 2px');
+  await student.click();
+  const active = await student.evaluate((node) => {
+    const style = getComputedStyle(node);
+    const group = getComputedStyle(node.parentElement);
+    for (let parent = node; parent && parent !== document.body; parent = parent.parentElement) {
+      if (getComputedStyle(parent).overflow !== 'visible') return false;
+    }
+    return node.getAttribute('aria-current') === 'page' && style.backgroundColor === 'rgb(255, 255, 255)' &&
+      style.borderWidth === '0px' && style.borderRadius === '7px' && style.boxShadow !== 'none' &&
+      !node.matches(':focus-visible') && group.borderRadius === '10px' && group.padding === '4px';
+  });
+  check(`${width} 自查激活态无底边、祖先无裁切`, active);
+  await page.keyboard.press('Shift+Tab');
+  const brandRing = await brand.evaluate(keyboardRing);
+  await page.keyboard.press('Tab');
+  check(`${width} 品牌和激活 Tab 键盘聚焦显示柔和蓝环`, brandRing && await student.evaluate(keyboardRing));
+  await page.locator('header').screenshot({ path: `${OUT}/stage2-${width}-nav.png` });
+  await brand.click();
+  check(`${width} 鼠标点击品牌无边框或焦点环`, await brand.evaluate((node) => {
+    const style = getComputedStyle(node);
+    return !node.matches(':focus-visible') && style.borderWidth === '0px' &&
+      (style.outlineStyle === 'none' || style.outlineColor === 'rgba(0, 0, 0, 0)') && !style.boxShadow.includes('37, 99, 235');
+  }));
+  await page.getByRole('slider', { name: '修复前后对比滑块' }).waitFor();
+}
+
 async function checkStage2Home(page, width, label) {
   await page.waitForFunction(() => document.querySelector('[aria-label="首屏"] [role="slider"]'));
+  await checkLandingLayout(page, width);
+  await page.screenshot({ path: `${OUT}/stage2-${label}-home.png` });
+  if (width === 390) await page.locator('[aria-label="三端协同"]').screenshot({ path: `${OUT}/stage2-390-roles.png` });
+  await checkSegmentedNav(page, width);
   const layout = await page.evaluate(() => {
     const brand = document.querySelector('header button[title="回到首页概览"]');
     const spans = Array.from(brand?.querySelectorAll('span') ?? []);
@@ -783,7 +877,7 @@ async function checkStage2Home(page, width, label) {
 
   const logos = await page.evaluate(() => {
     const header = document.querySelector('header button[title="回到首页概览"] > svg');
-    const hero = Array.from(document.querySelectorAll('[aria-label="首屏"] .technical-card svg')).find((svg) => svg.querySelector('linearGradient'));
+    const hero = document.querySelector('[aria-label="首屏"] figure svg');
     const allIds = Array.from(document.querySelectorAll('svg[id], svg [id]')).map((node) => node.id);
     const inspect = (svg) => {
       if (!svg) return null;
@@ -809,10 +903,13 @@ async function checkStage2Home(page, width, label) {
   check(`stage2 ${label} 两个 Logo 均无铺满画布的背景 rect`, Boolean(logos.header && logos.hero) && logos.header.backgrounds === 0 && logos.hero.backgrounds === 0);
 
   const grid = await page.evaluate(() => {
-    const grids = Array.from(document.querySelectorAll('.engineering-grid'));
+    const hero = document.querySelector('[aria-label="首屏"]');
+    const dots = getComputedStyle(hero, '::before');
     return {
-      heroOnly: grids.length === 1 && grids[0].matches('[aria-label="首屏"]') && getComputedStyle(grids[0]).backgroundImage.includes('radial-gradient'),
-      elsewhere: Array.from(document.querySelectorAll('body *')).filter((node) => getComputedStyle(node).backgroundImage.includes('radial-gradient') && !node.closest('.engineering-grid')).length,
+      heroOnly: dots.backgroundImage.includes('radial-gradient') && dots.backgroundImage.includes('rgba(15, 23, 42, 0.07)') &&
+        dots.backgroundSize === '20px 20px' && dots.maskImage.includes('radial-gradient'),
+      elsewhere: Array.from(document.querySelectorAll('body *')).filter((node) => node !== hero &&
+        [null, '::before'].some((pseudo) => getComputedStyle(node, pseudo).backgroundImage.includes('radial-gradient'))).length,
       body: getComputedStyle(document.body).backgroundImage,
     };
   });
@@ -828,13 +925,10 @@ async function checkStage2Home(page, width, label) {
   await page.keyboard.press('ArrowLeft');
   const left = Number(await slider.getAttribute('aria-valuenow'));
   check(`stage2 ${label} Slider 支持 Home / End / 双向键`, home === 0 && right > home && end === 100 && left < end, `${home} → ${right} → ${end} → ${left}`);
-  await page.keyboard.press('Home');
-  for (let index = 0; index < 17; index += 1) await page.keyboard.press('ArrowRight');
-  await page.screenshot({ path: `${OUT}/stage2-${label}-home.png`, fullPage: width === 390 });
 }
 
 // 每档首页使用独立 context，桌面完整流程不会继承旧验收的规则或草稿。
-for (const [width, height] of [[1440, 900], [390, 844], [1024, 900], [1920, 1080]]) {
+for (const [width, height] of [[1440, 900], [1280, 800], [390, 844], [1024, 900], [1920, 1080]]) {
   const { context, page } = await openStage2Page(width, height);
   await page.goto(BASE, { waitUntil: 'networkidle' });
   await checkStage2Home(page, width, String(width));
@@ -847,14 +941,15 @@ for (const [width, height] of [[1440, 900], [390, 844], [1024, 900], [1920, 1080
     const style = getComputedStyle(document.documentElement);
     return Object.fromEntries(['--bg', '--ink', '--accent', '--signal'].map((name) => [name, style.getPropertyValue(name).trim().toUpperCase()]));
   });
-  check('stage2 root 冷白 / 墨色 / 蓝 / 青色 tokens', tokens['--bg'] === '#F7F9FC' && tokens['--ink'] === '#0F172A' && tokens['--accent'] === '#2563EB' && tokens['--signal'] === '#06B6D4', JSON.stringify(tokens));
+  check('stage2 root 冷白 / 墨色 / 蓝 / 青色 tokens', tokens['--bg'] === '#F4F7FB' && tokens['--ink'] === '#0F172A' && tokens['--accent'] === '#2563EB' && tokens['--signal'] === '#06B6D4', JSON.stringify(tokens));
   const faviconHref = await page.locator('link[rel~="icon"]').first().getAttribute('href');
   const favicon = faviconHref ? await context.request.get(new URL(faviconHref, BASE).href) : null;
   check('stage2 favicon 为可访问的 /favicon.svg', Boolean(favicon && favicon.ok()) && new URL(faviconHref, BASE).pathname === '/favicon.svg' && /<svg\b/.test(await favicon.text()), faviconHref ?? '缺少 favicon');
-  await checkStage2Dark(page.locator('[aria-label="首屏"] .technical-card').first(), 'stage2 Hero 暗壳');
-  const heroPaper = await page.locator('[aria-label="首屏"] [role="slider"] .bg-surface').first().evaluate((node) => getComputedStyle(node).backgroundColor);
-  check('stage2 Hero 暗壳内 Word 表格保持白底', heroPaper === 'rgb(255, 255, 255)', heroPaper);
-  await checkStage2Focus(page, page.locator('header button[title="回到首页概览"]'), 'stage2 顶栏品牌键盘焦点清晰');
+  const figure = page.locator('[aria-label="首屏"] figure');
+  const panel = await inspectStage2Surface(figure);
+  const titleBar = await inspectStage2Surface(figure.locator(':scope > div').first());
+  check('Hero 对比卡白色外壳与石墨色标题栏', panel.background === 'rgb(255, 255, 255)' && titleBar.background === 'rgb(15, 23, 42)');
+  check('Hero 标题栏文字对比度 ≥ 4.5', titleBar.darkTextCount > 0 && titleBar.failures.length === 0, `最低 ${titleBar.minimum.toFixed(2)}`);
   await page.getByRole('button', { name: /先用翻车样表试一把/ }).click();
   await waitStage2Diagnosis(page);
 
