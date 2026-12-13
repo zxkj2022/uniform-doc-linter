@@ -200,7 +200,7 @@ export function NoticeImport({ onText, noticeText }: { onText: (text: string) =>
       }}
     >
       <input
-        ref={fileInput} id="notice-file" type="file" accept=".docx,.pdf,.txt" hidden aria-label="通知原件"
+        ref={fileInput} id="notice-file" type="file" accept=".docx,.doc,.pdf,.txt" hidden aria-label="通知原件"
         onChange={(event) => { void selectFile(event.target.files?.[0]); event.target.value = ''; }}
       />
       <input

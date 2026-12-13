@@ -1,4 +1,4 @@
-import { deepText, openDocxPackage } from './docxEngine';
+import { BinaryFormatError, deepText, inspectBinaryFormat, openDocxPackage } from './docxEngine';
 import { openPdfDocument } from './pdfInspector';
 
 const MANUAL_IMPORT = '可直接拖入 DOCX / PDF 原件，或用微信、系统的“提取文字”后粘贴。';
@@ -30,20 +30,21 @@ async function pdfText(buffer: ArrayBuffer): Promise<string> {
 
 /** 只在本地读取文本层，空文档或扫描件也不会触发识图。 */
 export async function extractNoticeText(file: File): Promise<string> {
-  const format = file.name.match(/\.(docx|pdf|txt)$/i)?.[1].toLowerCase();
+  const format = file.name.match(/\.(docx?|pdf|txt)$/i)?.[1].toLowerCase();
   if (!format) throw new Error('请选择 DOCX、PDF 或 TXT 通知原件。');
 
   let text: string;
   try {
     const buffer = await file.arrayBuffer();
-    if (format === 'docx') {
-      text = deepText((await openDocxPackage(buffer)).body);
-    } else if (format === 'pdf') {
-      text = await pdfText(buffer);
+    if (format === 'docx' || format === 'doc') {
+      text = deepText((await openDocxPackage(buffer, file.name)).body);
     } else {
-      text = decodeText(buffer);
+      const inspection = inspectBinaryFormat(buffer, file.name);
+      if (inspection.magic === 'ole2') throw new BinaryFormatError(inspection);
+      text = format === 'pdf' ? await pdfText(buffer) : decodeText(buffer);
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof BinaryFormatError) throw error;
     throw new Error(`无法读取 ${format.toUpperCase()}，请确认原件完整、未加密。${MANUAL_IMPORT}`);
   }
   text = text.replace(/\r\n?/g, '\n').trim();

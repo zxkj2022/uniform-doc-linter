@@ -324,7 +324,7 @@ export function humanizeDiagnostic(diagnostic: Diagnostic, pack: RulePack): Huma
     case 'ID_INVALID':
       return build(
         '身份证号校验不通过',
-        '按国家标准算下来，最后一位校验码和前面 17 位对不上',
+        `按 GB 11643-1999 计算，${diagnostic.message}`, 
         ID_HOW_TO_FIX,
       );
 

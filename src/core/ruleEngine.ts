@@ -736,6 +736,7 @@ function checkCrossField(
 
     if (rule.kind === 'idGender') {
       const actual = target.value.trim();
+      if (actual !== '男' && actual !== '女') continue;
       if (actual === idCheck.gender) {
         out.add({
           code: 'CROSS_OK',
@@ -762,7 +763,7 @@ function checkCrossField(
         location: { tableIndex: target.tableIndex, row: target.row, col: target.col },
         originalValue: actual,
         expected: idCheck.gender,
-        message: `身份证第 17 位为“${source.value.trim()[16]}”，推算性别应为“${idCheck.gender}”，与表内“${actual}”矛盾`,
+        message: `身份证第 17 位为“${source.value.replace(/\s/g, '')[16]}”，推算性别应为“${idCheck.gender}”，与表内“${actual}”矛盾`,
         autoFixable: false,
       });
       continue;
@@ -1032,10 +1033,10 @@ export const PHOTO_ASPECT_MIN = 0.55;
 export const PHOTO_ASPECT_MAX = 0.92;
 
 /** 未勾选方框与已选符号。 */
-const UNCHECKED_BOX = /□/g;
-const CHECKED_MARK = /[☑■√✓✔]/;
-/** 一个勾选选项 = 一个方框 + 紧随其后的标签文字。 */
-const CHECKBOX_OPTION = /([□☑■√✓✔])(\s*[^\s□☑■√✓✔\n]*)/g;
+const UNCHECKED_BOX = /[□☐]/g;
+const CHECKED_MARK = /[☑☒■√✓✔\u2705]/;
+/** 一个勾选选项 = 一个方框 + 可选标签。 */
+const CHECKBOX_OPTION = /([□☐☑☒■√✓✔\u2705])(\s*[^\s□☐☑☒■√✓✔\u2705]*)/g;
 
 /** 模板里没删干净的占位废话。 */
 export const PLACEHOLDER_RULES: readonly { re: RegExp; reason: string }[] = [
@@ -1185,30 +1186,34 @@ function checkPlaceholderResidual(
   }
 }
 
-function checkCheckboxes(parsed: ParsedDocx, pack: RulePack, out: DiagnosticCollector): void {
-  for (const { cell, tableIndex } of collectScannableCells(parsed, pack)) {
-    const value = cell.text;
-    if (!value) continue;
+function checkCheckboxes(parsed: ParsedDocx, out: DiagnosticCollector): void {
+  const check = (value: string, coordinate: string, location?: Diagnostic['location']): void => {
     const boxes = value.match(UNCHECKED_BOX)?.length ?? 0;
-    if (boxes < 2) continue;
-    if (CHECKED_MARK.test(value)) continue;
+    if (boxes < 2 || CHECKED_MARK.test(value)) return;
 
-    const options = parseCheckboxOptions(value);
-    if (options.length < 2) continue;
-
+    const options = parseCheckboxOptions(value).map((label, i) => label || `选项 ${i + 1}`);
     out.add({
       code: 'CHECKBOX_UNSELECTED',
       layer: 'field',
       severity: 'warning',
       title: '勾选框未勾选',
-      coordinate: coordinateLabel(tableIndex, cell.row, cell.col),
-      location: { tableIndex, row: cell.row, col: cell.col },
+      coordinate,
+      location,
       originalValue: value,
       expected: `在 ${options.join(' / ')} 中勾选一项`,
-      message: `该格有 ${options.length} 个方框，但一个都没勾`,
+      message: `${location ? '该格' : '该段'}有 ${boxes} 个方框，但一个都没勾`,
       autoFixable: false,
     });
+  };
+
+  for (const { index: tableIndex, rows } of parsed.tables) {
+    for (const cells of rows) {
+      for (const { text, row, col, continuation } of cells) {
+        if (!continuation) check(text, coordinateLabel(tableIndex, row, col), { tableIndex, row, col });
+      }
+    }
   }
+  parsed.paragraphs.forEach((text, index) => check(text, `正文第 ${index + 1} 段`));
 }
 
 /** 用关键字找一处「标签 → 值」单元格，规则包没声明该字段时也能用。 */
@@ -2025,7 +2030,7 @@ export function validateDocument(parsed: ParsedDocx, pack: RulePack): Validation
   // v1.4 · 4 类校园隐形雷区
   checkPhotoCells(pack, parsed, out);
   checkPlaceholderResidual(parsed, pack, out);
-  checkCheckboxes(parsed, pack, out);
+  checkCheckboxes(parsed, out);
   checkTimeline(pack, parsed, out);
 
   // v1.5.1 · 净表黑科技 + 复杂结构

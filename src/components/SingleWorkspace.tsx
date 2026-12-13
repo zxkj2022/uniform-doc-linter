@@ -15,7 +15,12 @@ import {
 } from 'lucide-react';
 import { downloadBlob } from '../core/batch';
 import { numberIssues } from '../core/diagnostics';
-import { applyCellEditsLosslessDetailed, applyDocxOperations, toDocxBlob } from '../core/docxEngine';
+import {
+  applyCellEditsLosslessDetailed,
+  applyDocxOperations,
+  toDocxBlob,
+  type UnicodeCheckboxEdit,
+} from '../core/docxEngine';
 import {
   formatDraftTime,
   getDraftStore,
@@ -227,14 +232,16 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
     }
   };
 
-  /** 原地无损写回：只改目标单元格的 <w:t>，写完立即重新体检。 */
-  const applyEdits = async (edits: CellEditPatch[]): Promise<void> => {
+  /** 单元格改字与预览勾选共用历史、暂存和重新体检。 */
+  const applyEdits = async (edits: (CellEditPatch | UnicodeCheckboxEdit)[]): Promise<void> => {
     if (edits.length === 0) return;
+    const toggle = 'kind' in edits[0];
     setEditing(true);
     try {
       const outcome = await applyCellEditsLosslessDetailed(toArrayBuffer(source.bytes), edits);
+      if (toggle && sourceRef.current.bytes !== source.bytes) return;
       if (outcome.diffs.length === 0) {
-        setStatus('这一格已经是目标内容，无需改写');
+        setStatus(toggle ? '方框已变化，请在当前预览中重新点选' : '这一格已经是目标内容，无需改写');
         return;
       }
       setScoreBefore(result?.score ?? null);
@@ -245,7 +252,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
           ...source,
           bytes: new Uint8Array(outcome.buffer),
         },
-        '原地补填',
+        toggle ? '勾选点选' : '原地补填',
       );
       setStatus(`已原地写回 ${outcome.diffs.length} 处 · 包结构校验通过`);
     } catch (editError) {
@@ -356,7 +363,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
   /* 快捷键：Ctrl/Cmd+Z 撤销、Ctrl/Cmd+Y 重做；聚焦输入框时不劫持原生撤销。 */
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (isTextEntry(event.target)) return;
+      if (isTextEntry(event.target) || editing || fixing || busy) return;
 
       const meta = event.metaKey || event.ctrlKey;
       if (!meta) return;
@@ -373,7 +380,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [stepHistory]);
+  }, [stepHistory, editing, fixing, busy]);
 
   /* 连审流键盘快审：← / → 切上一份 / 下一份。 */
   useEffect(() => {
@@ -526,7 +533,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
                   : null,
               )
             }
-            disabled={fixing || busy || !result || fixableCount === 0}
+            disabled={fixing || busy || editing || !result || fixableCount === 0}
             icon={
               fixing ? (
                 <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} aria-hidden />
@@ -548,7 +555,7 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
           <Button
             variant={fixCompleted ? 'primary' : 'secondary'}
             onClick={() => void handleDownload()}
-            disabled={fixing || busy || !result}
+            disabled={fixing || busy || editing || !result}
             icon={<Download className="h-4 w-4" strokeWidth={1.75} aria-hidden />}
           >
             下载规范 .docx
@@ -757,6 +764,8 @@ export function SingleWorkspace({ source, pack, onSourceChange, review, onAutoDe
               flashNonce={flashNonce}
               onSelect={handleSelect}
               onCommitCellEdit={(patch) => applyEdits([patch])}
+              onToggleCheckbox={(edit) => applyEdits([edit])}
+              checkboxDisabled={busy || editing || fixing}
               preview={previewMap}
               confirm={confirm}
             />

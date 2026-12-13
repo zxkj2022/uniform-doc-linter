@@ -305,6 +305,8 @@ export interface ParsedDocx {
   page: PageGeometry;
   /** `word/_rels/document.xml.rels`：`rId` → 已解析的 ZIP 内路径。 */
   relationships: Record<string, string>;
+  /** 正文实际引用的图片，按部件去重统计解压后的字节数。 */
+  images: { partPath: string; byteLength: number; cx: number; cy: number; location?: Diagnostic['location'] }[];
 }
 
 /**
@@ -460,6 +462,7 @@ export interface SourceFile {
 export type BinaryFormatCode =
   | 'OK'
   | 'LEGACY_DOC_FORMAT'
+  | 'ENCRYPTED_DOCX'
   | 'FAKE_DOCX_FORMAT'
   | 'INVALID_OOXML_ARCHIVE'
   | 'PDF_FORMAT';

@@ -65,7 +65,20 @@ export const STYLES_PART = 'word/styles.xml';
 /** OLE2 / Compound File Binary Format — what Word 97–2003 `.doc` really is. */
 const OLE2_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 /** Local file header of every ZIP archive — what a real `.docx` starts with. */
-const ZIP_MAGIC = [0x50, 0x4b];
+const ZIP_MAGIC = [0x50, 0x4b, 0x03, 0x04];
+
+// CFB 目录项以 UTF-16LE 保存流名，部分导出工具也会留下 ASCII 标记。
+function hasEncryptedPackage(bytes: Uint8Array): boolean {
+  const marker = 'EncryptedPackage';
+  for (let start = bytes.indexOf(0x45, 8); start !== -1; start = bytes.indexOf(0x45, start + 1)) {
+    const stride = bytes[start + 1] === 0 ? 2 : 1;
+    let i = 0;
+    while (i < marker.length && bytes[start + i * stride] === marker.charCodeAt(i) &&
+      (stride === 1 || bytes[start + i * stride + 1] === 0)) i++;
+    if (i === marker.length) return true;
+  }
+  return false;
+}
 /** `%PDF-` — the only reliable marker of a real PDF document. */
 const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46];
 
@@ -118,7 +131,8 @@ export function inspectBinaryFormat(
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
   const extension = extensionOf(fileName);
 
-  if (extension === '.pdf' && startsWith(bytes, PDF_MAGIC)) {
+  const header = bytes.subarray(0, 8);
+  if (extension === '.pdf' && startsWith(header, PDF_MAGIC)) {
     return guardResult(
       'PDF_FORMAT',
       extension,
@@ -129,25 +143,32 @@ export function inspectBinaryFormat(
     );
   }
 
-  if (startsWith(bytes, OLE2_MAGIC)) {
+  if (startsWith(header, OLE2_MAGIC)) {
+    if (hasEncryptedPackage(bytes)) {
+      return guardResult(
+        'ENCRYPTED_DOCX', extension, 'ole2', '这是加密文档',
+        '该文档已加密，请用 Word 或 WPS 打开，取消密码保护后另存为 .docx 再上传。',
+        ['在 Word 或 WPS 中输入密码打开原件', '在「文件」中取消打开密码或文档加密', '另存为未加密的 .docx 文件后重新上传'],
+      );
+    }
     return extension === '.docx'
       ? guardResult(
           'FAKE_DOCX_FORMAT',
           extension,
           'ole2',
           '这是手动改后缀的伪 .docx',
-          '文件后缀写着 .docx，但底层仍是 Word 97–2003 的旧版二进制格式（OLE2），无法解析。',
+          '文件头为 OLE2，可能是旧版 .doc 直接改了后缀。请用 Word 或 WPS 打开，另存为 .docx 后重新上传。',
         )
       : guardResult(
           'LEGACY_DOC_FORMAT',
           extension,
           'ole2',
           '这是旧版 .doc 文件',
-          '文件是 Word 97–2003 的旧版二进制格式（OLE2），本引擎只能读取 .docx。',
+          '这是旧版 .doc 文件，请用 Word 或 WPS 打开，另存为 .docx 后重新上传。请勿直接修改后缀名。',
         );
   }
 
-  if (startsWith(bytes, ZIP_MAGIC)) {
+  if (startsWith(header, ZIP_MAGIC)) {
     return guardResult('OK', extension, 'zip', '合法的 .docx 包', '文件头为 ZIP（OOXML）结构。');
   }
 
@@ -155,8 +176,8 @@ export function inspectBinaryFormat(
     'INVALID_OOXML_ARCHIVE',
     extension,
     'unknown',
-    '这不是合法的 .docx 文件',
-    '文件头既不是 ZIP（OOXML）也不是旧版 OLE2，可能已损坏或根本不是 Word 文档。',
+    '假 .docx / 格式损坏',
+    '文件不是有效的 .docx，可能已损坏或仅修改了后缀名。请用 Word 或 WPS 重新另存为 .docx 后上传。',
   );
 }
 
@@ -208,9 +229,8 @@ const SYM_CHECKBOX: Record<string, SymCheckboxSpec> = {
 };
 
 /** Unicode 轨：未选 / 已选字符。 */
-const UNICODE_UNCHECKED = '□';
-const UNICODE_CHECKED = new Set(['☑', '■', '√', '✓', '✔']);
-const UNICODE_BOXES = new Set([UNICODE_UNCHECKED, ...UNICODE_CHECKED]);
+const UNICODE_CHECKED = new Set(['☑', '☒', '■', '√', '✓', '✔', '\u2705']);
+const UNICODE_BOXES = new Set(['□', '☐', ...UNICODE_CHECKED]);
 
 function normalizeCharCode(raw: string | null): string {
   return (raw ?? '').trim().toUpperCase().replace(/^0X/, '');
@@ -417,35 +437,34 @@ interface RawCheckbox {
   font: string;
   char: string;
   checked: boolean;
+  /** 域的缓存结果也可能是 <w:t>，只占显示位置，不可当普通文本改写。 */
+  readOnly?: boolean;
 }
 
 type CheckboxToken =
   | { type: 'box'; box: RawCheckbox }
   | { type: 'text'; value: string };
 
-/** 扫描时跳过的子树：删除线修订、属性节点、图形与域指令。 */
-const CHECKBOX_SKIP = new Set([
-  'del',
-  'rPr',
-  'pPr',
-  'tcPr',
-  'trPr',
-  'tblPr',
-  'sectPr',
-  'instrText',
-  'drawing',
-  'pict',
-]);
-
 function scanCheckboxTokens(root: Element): CheckboxToken[] {
   const tokens: CheckboxToken[] = [];
+  let fieldDepth = 0;
   const walk = (node: Node): void => {
     const children = node.childNodes;
     for (let i = 0; i < children.length; i += 1) {
       const child = children.item(i);
       if (!isElement(child)) continue;
       const name = localNameOf(child);
-      if (CHECKBOX_SKIP.has(name)) continue;
+      if (NON_TEXT_TAGS.has(name)) continue;
+
+      if (name === 'fldChar' || name === 'fldSimple') {
+        const type = wAttr(child, 'fldCharType');
+        if (type === 'begin') fieldDepth += 1;
+        if (type === 'end') fieldDepth = Math.max(0, fieldDepth - 1);
+        // 与 collectText 一致：简单域不展示内部的缓存文本。
+        const data = descendantElements(child, 'ffData')[0];
+        if (data) walk(data);
+        continue;
+      }
 
       if (name === 'sym') {
         const state = symCheckboxState(child);
@@ -467,10 +486,12 @@ function scanCheckboxTokens(root: Element): CheckboxToken[] {
 
       if (name === 't') {
         const text = child.textContent ?? '';
-        tokens.push({ type: 'text', value: text });
+        let start = 0;
         for (let offset = 0; offset < text.length; offset += 1) {
           const char = text[offset];
           if (!UNICODE_BOXES.has(char)) continue;
+          if (start < offset) tokens.push({ type: 'text', value: text.slice(start, offset) });
+          start = offset + 1;
           tokens.push({
             type: 'box',
             box: {
@@ -480,9 +501,11 @@ function scanCheckboxTokens(root: Element): CheckboxToken[] {
               font: '',
               char,
               checked: UNICODE_CHECKED.has(char),
+              readOnly: fieldDepth > 0 || !!closestElement(child, 'sdt') || child.namespaceURI !== root.namespaceURI,
             },
           });
         }
+        if (start < text.length) tokens.push({ type: 'text', value: text.slice(start) });
         continue;
       }
 
@@ -528,7 +551,7 @@ function scanCheckboxTokens(root: Element): CheckboxToken[] {
   return tokens;
 }
 
-const BOX_LABEL = /^\s*([^\s□☑■√✓✔\n]*)/;
+const BOX_LABEL = /^\s*(\S*)/;
 
 function rawCheckboxes(root: Element): { boxes: RawCheckbox[]; labels: string[] } {
   const tokens = scanCheckboxTokens(root);
@@ -561,6 +584,36 @@ function rawCheckboxes(root: Element): { boxes: RawCheckbox[]; labels: string[] 
   }
   flush();
   return { boxes, labels };
+}
+
+export type CheckboxTarget = { paragraphIndex: number } | { tableIndex: number; row: number; col: number };
+
+/** index 是三轨合并后的序号，char 用于防止预览过期时误改。 */
+export type UnicodeCheckboxEdit = CheckboxTarget & {
+  kind: 'toggleUnicodeCheckbox';
+  index: number;
+  char: string;
+};
+
+function canToggleUnicode(box: RawCheckbox): boolean {
+  return box.track === 'unicode' && !box.readOnly && /[□☐☑☒■]/.test(box.char);
+}
+
+/** 按显示顺序对齐三轨。预览可能已裁去空格或脱敏，不能用显示位置写回 XML。 */
+export function previewUnicodeCheckboxes(root: Element, text: string) {
+  if (!/[□☐☑☒■]/.test(text)) return [];
+  const { boxes } = rawCheckboxes(root);
+  const items: { position: number; index: number; char: string; checked: boolean }[] = [];
+  let index = 0;
+  for (let position = 0; position < text.length; position += 1) {
+    const char = text[position];
+    if (!UNICODE_BOXES.has(char)) continue;
+    const box = boxes[index];
+    if (!box || char !== (box.track === 'unicode' ? box.char : glyphOf(box.checked))) return [];
+    if (canToggleUnicode(box)) items.push({ position, index, char, checked: box.checked });
+    index += 1;
+  }
+  return index === boxes.length ? items : [];
 }
 
 /** 一个单元格里的全部勾选框（跨三轨，按文档顺序）。 */
@@ -618,6 +671,34 @@ function setOnOff(el: Element, value: boolean): void {
   setWAttr(el, 'val', text);
 }
 
+function writeUnicodeBox(box: RawCheckbox, checked: boolean): void {
+  const text = box.node.textContent ?? '';
+  // 仅替换原 <w:t> 内的一个字符，不重建 run，也不移除已有的 xml:space。
+  box.node.textContent = text.slice(0, box.offset) + glyphOf(checked) + text.slice(box.offset + 1);
+  if (needsSpacePreserve(text)) box.node.setAttributeNS(XML_NS, 'xml:space', 'preserve');
+}
+
+/** 预览点选只允许普通文本方框，绝不退回整格或整段覆盖。 */
+function toggleUnicodeCheckbox(parsed: ParsedDocx, edit: UnicodeCheckboxEdit): EditDiffEntry | null {
+  const root = 'paragraphIndex' in edit
+    ? parsed.paragraphNodes[edit.paragraphIndex]
+    : findCellByCoordinate(parsed, edit.tableIndex, edit.row, edit.col)?.tc;
+  if (!root) return null;
+  const box = rawCheckboxes(root).boxes[edit.index];
+  if (!box || !canToggleUnicode(box) || box.char !== edit.char) return null;
+
+  writeUnicodeBox(box, !box.checked);
+  return {
+    field: `勾选框 ${edit.index + 1}`,
+    coordinate: 'paragraphIndex' in edit
+      ? `正文第 ${edit.paragraphIndex + 1} 段`
+      : coordinateLabel(edit.tableIndex, edit.row, edit.col),
+    before: box.char,
+    after: glyphOf(!box.checked),
+    source: '勾选点选',
+  };
+}
+
 /**
  * 定点无损改写：只翻转第 `index` 个勾选框节点，原轨道、原字体与排版全部保留。
  * 返回 `false` 表示该序号不存在。
@@ -632,9 +713,8 @@ export function applyCheckboxSelectionLossless(
   if (!box) return false;
 
   if (box.track === 'unicode') {
-    const text = box.node.textContent ?? '';
-    const next = `${text.slice(0, box.offset)}${glyphOf(checked)}${text.slice(box.offset + 1)}`;
-    writeTextNode(box.node, next);
+    if (box.readOnly) return false;
+    writeUnicodeBox(box, checked);
     return true;
   }
 
@@ -1149,26 +1229,8 @@ export async function parseDocx(
   input: ArrayBuffer | Uint8Array | Blob,
   fileName: string,
 ): Promise<ParsedDocx> {
-  // Magic bytes first: never hand an OLE2 `.doc` to the ZIP reader.
-  if (!(input instanceof Blob)) {
-    const inspection = inspectBinaryFormat(input, fileName);
-    if (!inspection.ok) throw new BinaryFormatError(inspection);
-  }
-
-  let zip: JSZip;
-  try {
-    zip = await JSZip.loadAsync(input);
-  } catch {
-    throw new Error('无法读取该文件：不是有效的 .docx（ZIP）包');
-  }
-
-  const part = zip.file(DOCUMENT_PART);
-  if (!part) throw new Error('文件缺少 word/document.xml，不是合法的 Word 文档');
-
-  const xml = await part.async('string');
-  const document = parseXml(xml);
-  const body = descendantElements(document.documentElement, 'body')[0];
-  if (!body) throw new Error('文档缺少 <w:body> 主体结构');
+  const bytes = input instanceof Blob ? await input.arrayBuffer() : input;
+  const { zip, document, body } = await openDocxPackage(bytes, fileName);
 
   const cellIndex = new Map<Element, CellModel>();
   const page = readPageGeometry(document);
@@ -1696,7 +1758,7 @@ function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
 }
 
 /**
- * Write a set of coordinate-addressed cell edits back into a `.docx` buffer.
+ * Write cell edits and inline Unicode checkbox toggles back into a `.docx` buffer.
  *
  * Only the targeted `<w:t>` nodes change: `<w:rPr>`, borders, column widths,
  * merge properties and every untouched OPC part stay byte-identical. The
@@ -1705,12 +1767,17 @@ function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
  */
 export async function applyCellEditsLosslessDetailed(
   buffer: ArrayBuffer,
-  edits: CellEditPatch[],
+  edits: (CellEditPatch | UnicodeCheckboxEdit)[],
 ): Promise<LosslessEditOutcome> {
   const parsed = await parseDocx(buffer, 'lossless-edit.docx');
   const diffs: EditDiffEntry[] = [];
 
   for (const edit of edits) {
+    if ('kind' in edit) {
+      const diff = toggleUnicodeCheckbox(parsed, edit);
+      if (diff) diffs.push(diff);
+      continue;
+    }
     const cell = findCellByCoordinate(parsed, edit.tableIndex, edit.row, edit.col);
     if (!cell) continue;
 
@@ -1761,7 +1828,7 @@ export async function applyCellEditsLosslessDetailed(
  */
 export async function applyCellEditsLossless(
   buffer: ArrayBuffer,
-  edits: CellEditPatch[],
+  edits: (CellEditPatch | UnicodeCheckboxEdit)[],
 ): Promise<ArrayBuffer> {
   const outcome = await applyCellEditsLosslessDetailed(buffer, edits);
   return outcome.buffer;
@@ -1952,14 +2019,23 @@ export interface DocxPackage {
   body: Element;
 }
 
-export async function openDocxPackage(input: ArrayBuffer | Uint8Array): Promise<DocxPackage> {
-  const zip = await JSZip.loadAsync(input);
-  const part = zip.file(DOCUMENT_PART);
-  if (!part) throw new Error('文件缺少 word/document.xml，不是合法的 Word 文档');
-  const document = parseXml(await part.async('string'));
-  const body = descendantElements(document.documentElement, 'body')[0];
-  if (!body) throw new Error('文档缺少 <w:body> 主体结构');
-  return { zip, document, body };
+export async function openDocxPackage(input: ArrayBuffer | Uint8Array, fileName = 'document.docx'): Promise<DocxPackage> {
+  const format = inspectBinaryFormat(input, fileName);
+  if (!format.ok) throw new BinaryFormatError(format);
+  try {
+    const zip = await JSZip.loadAsync(input);
+    const part = zip.file(DOCUMENT_PART);
+    if (!part) throw new Error('缺少 word/document.xml');
+    const document = parseXml(await part.async('string'));
+    const body = descendantElements(document.documentElement, 'body')[0];
+    if (!body) throw new Error('缺少文档主体');
+    return { zip, document, body };
+  } catch {
+    throw new BinaryFormatError(guardResult(
+      'INVALID_OOXML_ARCHIVE', format.extension, 'zip', '假 .docx / 格式损坏',
+      '文件虽有 ZIP 文件头，但无法读取有效的 Word 文档。请用 Word 或 WPS 重新另存为 .docx 后上传。',
+    ));
+  }
 }
 
 export async function writeDocxPackage(pkg: DocxPackage): Promise<Uint8Array> {

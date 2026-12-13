@@ -4,7 +4,7 @@
  */
 import JSZip from 'jszip';
 import { BinaryFormatError, inspectBinaryFormat } from './docxEngine';
-import { fixDocument, inspectBytes } from './pipeline';
+import { fixDocument, inspectBytesDeep } from './pipeline';
 import { inspectPdf, isPdfDocument } from './pdfInspector';
 import type { PdfInspection } from './pdfInspector';
 import {
@@ -178,28 +178,15 @@ export async function inspectBatch(files: RawFile[], pack: RulePack): Promise<Ba
       continue;
     }
 
-    // Never skip a legacy `.doc` or a renamed fake `.docx` — surface it as a
-    // 0-score rejection so it reaches the class chat.
-    const format = inspectBinaryFormat(file.bytes, file.name);
-    if (!format.ok) {
-      items.push({
-        ...base,
-        formatIssue: format,
-        result: formatFailureResult(file.name, format, pack),
-      });
-      continue;
-    }
-
     try {
-      const { parsed, result } = await inspectBytes(file.bytes, file.name, pack);
+      const { parsed, result } = await inspectBytesDeep(file.bytes, file.name, pack);
       items.push({ ...base, parsed, result });
     } catch (error) {
       if (error instanceof BinaryFormatError) {
-        items.push({
-          ...base,
-          formatIssue: error.inspection,
-          result: formatFailureResult(file.name, error.inspection, pack),
-        });
+        const formatIssue = error.inspection.code === 'FAKE_DOCX_FORMAT'
+          ? { ...error.inspection, title: '假 .docx / 格式损坏' }
+          : error.inspection;
+        items.push({ ...base, formatIssue, result: formatFailureResult(file.name, formatIssue, pack) });
         continue;
       }
       items.push({ ...base, error: (error as Error).message });
@@ -226,7 +213,7 @@ function formatFailureResult(
     coordinate: '',
     originalValue: fileName,
     expected: 'Word 文档 (*.docx)',
-    message: `${inspection.message}请用 Word / WPS「另存为 .docx」后重新提交。`,
+    message: inspection.message,
     autoFixable: false,
   };
   return {
@@ -247,6 +234,8 @@ function formatFailureResult(
 
 /** Extract every `.docx` / `.doc` / `.pdf` entry from an uploaded archive. */
 export async function expandZip(bytes: Uint8Array): Promise<RawFile[]> {
+  const format = inspectBinaryFormat(bytes, 'batch.zip');
+  if (!format.ok) throw new Error('压缩包格式损坏，请重新打包为 ZIP 后上传。');
   const zip = await JSZip.loadAsync(bytes);
   const out: RawFile[] = [];
   const names = Object.keys(zip.files).sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'));
@@ -346,10 +335,12 @@ export function describeIssue(diagnostic: Diagnostic): string {
   switch (diagnostic.code) {
     case 'LEGACY_DOC_FORMAT':
       return '文件为旧版 .doc 格式，请用 Word/WPS「另存为 .docx」后重新提交';
+    case 'ENCRYPTED_DOCX':
+      return diagnostic.message;
     case 'FAKE_DOCX_FORMAT':
-      return '文件为仅修改了后缀的伪 .docx（底层仍是旧版 .doc），请用 Word/WPS「另存为 .docx」后重新提交';
+      return '假 .docx / 格式损坏：文件为仅修改了后缀的伪 .docx，请用 Word/WPS「另存为 .docx」后重新提交';
     case 'INVALID_OOXML_ARCHIVE':
-      return '文件不是合法的 .docx（缺少 ZIP 文件头，可能已损坏），请重新导出为 .docx 后提交';
+      return '假 .docx / 格式损坏：文件不是合法的 .docx，请重新导出为 .docx 后提交';
     case 'PDF_FORMAT':
       return '文件是 PDF 终稿，本工具只能只读复核；如需无损修复请提交源 .docx';
     case 'PDF_PAGE_OVERFLOW':

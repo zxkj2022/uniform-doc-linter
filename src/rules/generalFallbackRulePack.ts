@@ -12,7 +12,7 @@
  *  - 文件命名只要求「是个 .docx」，不强制任何命名模板后缀。
  */
 import type { RulePack } from '../types';
-import { ETHNIC_GROUPS, PROVINCE_CODES } from './scholarshipRulePack';
+import { ETHNIC_GROUPS, PROVINCE_CODES, scholarshipRulePack } from './scholarshipRulePack';
 
 /** 通用公文常用字体白名单：命中白名单即视为规范，不做「必须用某一种」的强求。 */
 const GENERAL_FONT_WHITELIST = [
@@ -103,6 +103,14 @@ export const GENERAL_FALLBACK_RULE_PACK: RulePack = {
       kind: 'idCard',
     },
     {
+      key: 'gender',
+      label: '性别',
+      aliases: ['性别', '学生性别'],
+      required: false,
+      // 通用表也可能用勾选项，只对明确的男、女进行交叉核验。
+      kind: 'text',
+    },
+    {
       key: 'birthYearMonth',
       label: '出生年月',
       aliases: ['出生年月', '出生日期', '出生时间'],
@@ -111,8 +119,7 @@ export const GENERAL_FALLBACK_RULE_PACK: RulePack = {
       autoFix: true,
     },
   ],
-  // 不做身份证 ↔ 性别 / 出生年月交叉核验：冷门表的「性别」写法千奇百怪，交叉核验误报率过高。
-  crossChecks: [],
+  crossChecks: scholarshipRulePack.crossChecks.map((rule) => ({ ...rule })),
   scoring: {
     base: 100,
     errorPenalty: 10,

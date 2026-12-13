@@ -8,14 +8,6 @@ interface FormatGuardCardProps {
   onReselect: () => void;
 }
 
-const CODE_TAG: Record<BinaryFormatInspection['code'], string> = {
-  OK: 'OK',
-  LEGACY_DOC_FORMAT: 'LEGACY_DOC_FORMAT',
-  FAKE_DOCX_FORMAT: 'FAKE_DOCX_FORMAT',
-  INVALID_OOXML_ARCHIVE: 'INVALID_OOXML_ARCHIVE',
-  PDF_FORMAT: 'PDF_FORMAT',
-};
-
 /**
  * A structured guide instead of a cold error: the student sees exactly which
  * format the file really is and the concrete steps to convert it.
@@ -27,14 +19,14 @@ export function FormatGuardCard({ fileName, inspection, onReselect }: FormatGuar
         aria-label="文件格式引导"
         className="card-surface overflow-hidden"
       >
-        <header className="flex items-start gap-3 border-b border-line px-4 py-3 sm:px-6">
+        <header className="flex flex-wrap items-start gap-3 border-b border-line px-4 py-3 sm:px-6">
           <FileWarning className="mt-0.5 h-5 w-5 shrink-0 text-warning" strokeWidth={1.5} aria-hidden />
           <div className="min-w-0">
             <h2 className="text-sm font-semibold text-ink">{inspection.title}</h2>
             <p className="mt-0.5 truncate font-mono text-2xs text-muted">{fileName}</p>
           </div>
           <span className="ml-auto shrink-0 rounded-sm border border-line bg-surface px-1.5 py-0.5 font-mono text-2xs text-muted">
-            {CODE_TAG[inspection.code]}
+            {inspection.code}
           </span>
         </header>
 
@@ -47,7 +39,7 @@ export function FormatGuardCard({ fileName, inspection, onReselect }: FormatGuar
             <dt className="text-muted">实际文件头</dt>
             <dd className="font-mono text-ink">
               {inspection.magic === 'ole2'
-                ? 'OLE2（旧版 Word 二进制）'
+                ? inspection.code === 'ENCRYPTED_DOCX' ? 'OLE2（EncryptedPackage）' : 'OLE2（旧版 Word 二进制）'
                 : inspection.magic === 'zip'
                   ? 'ZIP（OOXML）'
                   : inspection.magic === 'pdf'
