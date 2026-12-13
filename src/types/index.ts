@@ -278,6 +278,7 @@ export interface CheckboxItem {
 
 /** 一张已经嵌在单元格里的图片（证件照等），供预览实时渲染。 */
 export interface CellImageRef {
+  sizeBytes: number;
   tableIndex: number;
   row: number;
   col: number;
@@ -461,6 +462,7 @@ export type BinaryFormatCode =
   | 'OK'
   | 'LEGACY_DOC_FORMAT'
   | 'FAKE_DOCX_FORMAT'
+  | 'ENCRYPTED_DOCX_FORMAT'
   | 'INVALID_OOXML_ARCHIVE'
   | 'PDF_FORMAT';
 

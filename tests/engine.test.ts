@@ -675,6 +675,13 @@ describe('格式防呆 · 魔数级识别', () => {
     expect(inspection.steps.join(' ')).toContain('Word 文档 (*.docx)');
   });
 
+  it('加密 OLE2 包通过 EncryptedPackage 标识归类为密码加密文档', () => {
+    const encrypted = new Uint8Array([...OLE2_BYTES, ...new TextEncoder().encode('EncryptedPackage')]);
+    const result = inspectBinaryFormat(encrypted, '加密材料.docx');
+    expect(result.code).toBe('ENCRYPTED_DOCX_FORMAT');
+    expect(result.message).toContain('设置了打开密码');
+  });
+
   it('OLE2 魔数 + .docx 后缀判定为 FAKE_DOCX_FORMAT（仅改后缀的伪 .docx）', () => {
     const inspection = inspectBinaryFormat(OLE2_BYTES, '张三-国家奖学金申请表.docx');
     expect(inspection.code).toBe('FAKE_DOCX_FORMAT');
@@ -688,6 +695,11 @@ describe('格式防呆 · 魔数级识别', () => {
     expect(inspection.code).toBe('INVALID_OOXML_ARCHIVE');
     expect(inspection.ok).toBe(false);
     expect(inspection.magic).toBe('unknown');
+  });
+
+  it('文本类伪装 .docx 后缀识别为格式伪造', () => {
+    const rtf = new TextEncoder().encode('{\\\\rtf1\\\\ansi payload');
+    expect(inspectBinaryFormat(rtf, '材料.docx').code).toBe('FAKE_DOCX_FORMAT');
   });
 
   it('真正的 .docx（ZIP 魔数）通过预检', () => {

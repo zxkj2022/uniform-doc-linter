@@ -65,7 +65,16 @@ export const STYLES_PART = 'word/styles.xml';
 /** OLE2 / Compound File Binary Format — what Word 97–2003 `.doc` really is. */
 const OLE2_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 /** Local file header of every ZIP archive — what a real `.docx` starts with. */
-const ZIP_MAGIC = [0x50, 0x4b];
+const ZIP_MAGIC = [0x50, 0x4b, 0x03, 0x04];
+const ENCRYPTED_PACKAGE_MARKER = new TextEncoder().encode('EncryptedPackage');
+
+function containsBytes(bytes: Uint8Array, marker: Uint8Array): boolean {
+  outer: for (let i = 0; i <= bytes.length - marker.length; i += 1) {
+    for (let j = 0; j < marker.length; j += 1) if (bytes[i + j] !== marker[j]) continue outer;
+    return true;
+  }
+  return false;
+}
 /** `%PDF-` — the only reliable marker of a real PDF document. */
 const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46];
 
@@ -130,20 +139,22 @@ export function inspectBinaryFormat(
   }
 
   if (startsWith(bytes, OLE2_MAGIC)) {
+    const encrypted = containsBytes(bytes, ENCRYPTED_PACKAGE_MARKER);
+    if (encrypted) {
+      return guardResult(
+        'ENCRYPTED_DOCX_FORMAT', extension, 'ole2', '这是密码加密文档',
+        '检测到文档设置了打开密码。请先在 WPS / Word 中取消密码保护后重新拖入。',
+        ['在 WPS / Word 中打开文档并取消打开密码', '重新保存为 .docx 后上传'],
+      );
+    }
     return extension === '.docx'
       ? guardResult(
-          'FAKE_DOCX_FORMAT',
-          extension,
-          'ole2',
-          '这是手动改后缀的伪 .docx',
+          'FAKE_DOCX_FORMAT', extension, 'ole2', '这是手动改后缀的伪 .docx',
           '文件后缀写着 .docx，但底层仍是 Word 97–2003 的旧版二进制格式（OLE2），无法解析。',
         )
       : guardResult(
-          'LEGACY_DOC_FORMAT',
-          extension,
-          'ole2',
-          '这是旧版 .doc 文件',
-          '文件是 Word 97–2003 的旧版二进制格式（OLE2），本引擎只能读取 .docx。',
+          'LEGACY_DOC_FORMAT', extension, 'ole2', '这是旧版 .doc 文件',
+          '检测到旧版二进制 .doc 格式，浏览器无法直接无损编辑其底层结构。请在 WPS / Word 中点击「另存为 .docx」后重新拖入，3 秒即可完成无损体检。',
         );
   }
 
@@ -151,12 +162,13 @@ export function inspectBinaryFormat(
     return guardResult('OK', extension, 'zip', '合法的 .docx 包', '文件头为 ZIP（OOXML）结构。');
   }
 
+  const looksLikeForeignDocx = extension === '.docx' && (startsWith(bytes, [0x7b, 0x5c, 0x72, 0x74, 0x66]) || startsWith(bytes, [0x3c, 0x3f, 0x78, 0x6d, 0x6c]) || startsWith(bytes, [0x3c, 0x68, 0x74, 0x6d, 0x6c]) || startsWith(bytes, [0x3c, 0x21, 0x44, 0x4f, 0x43]));
   return guardResult(
-    'INVALID_OOXML_ARCHIVE',
-    extension,
-    'unknown',
-    '这不是合法的 .docx 文件',
-    '文件头既不是 ZIP（OOXML）也不是旧版 OLE2，可能已损坏或根本不是 Word 文档。',
+    looksLikeForeignDocx ? 'FAKE_DOCX_FORMAT' : 'INVALID_OOXML_ARCHIVE', extension, 'unknown',
+    looksLikeForeignDocx ? '这是伪 .docx / 格式损坏' : '这不是合法的 .docx 文件',
+    looksLikeForeignDocx
+      ? '文件后缀为 .docx，但文件头识别为其他文本或文档格式；请重新导出为 .docx 后提交。'
+      : '文件头既不是 ZIP（OOXML）也不是旧版 OLE2，可能已损坏或根本不是 Word 文档。',
   );
 }
 
@@ -1150,7 +1162,10 @@ export async function parseDocx(
   fileName: string,
 ): Promise<ParsedDocx> {
   // Magic bytes first: never hand an OLE2 `.doc` to the ZIP reader.
-  if (!(input instanceof Blob)) {
+  if (input instanceof Blob) {
+    const inspection = inspectBinaryFormat(new Uint8Array(await input.slice(0, 8).arrayBuffer()), fileName);
+    if (!inspection.ok) throw new BinaryFormatError(inspection);
+  } else {
     const inspection = inspectBinaryFormat(input, fileName);
     if (!inspection.ok) throw new BinaryFormatError(inspection);
   }
@@ -1663,7 +1678,9 @@ export function probeCellImages(parsed: ParsedDocx): CellImageRef[] {
             cx = Number.parseInt(extent?.getAttribute('cx') ?? '', 10) || 0;
             cy = Number.parseInt(extent?.getAttribute('cy') ?? '', 10) || 0;
           }
+          const sizeBytes = (parsed.zip.file(partPath) as unknown as { _data: { uncompressedSize: number } })._data.uncompressedSize;
           refs.push({
+            sizeBytes,
             tableIndex: table.index,
             row: cell.row,
             col: cell.col,

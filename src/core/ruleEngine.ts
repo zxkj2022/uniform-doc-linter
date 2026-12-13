@@ -14,6 +14,7 @@ import {
   extractFields,
   findDetailTables,
   findLabelCells,
+  probeCellImages,
   normalizeBlindTerms,
   probeComments,
   probePhotoCells,
@@ -1032,10 +1033,10 @@ export const PHOTO_ASPECT_MIN = 0.55;
 export const PHOTO_ASPECT_MAX = 0.92;
 
 /** 未勾选方框与已选符号。 */
-const UNCHECKED_BOX = /□/g;
-const CHECKED_MARK = /[☑■√✓✔]/;
+const UNCHECKED_BOX = /[□☐]/g;
+const CHECKED_MARK = /[☑■√✓✔☒]/;
 /** 一个勾选选项 = 一个方框 + 紧随其后的标签文字。 */
-const CHECKBOX_OPTION = /([□☑■√✓✔])(\s*[^\s□☑■√✓✔\n]*)/g;
+const CHECKBOX_OPTION = /([□☐☑■√✓✔])(\s*[^\s□☑■√✓✔\n]*)/g;
 
 /** 模板里没删干净的占位废话。 */
 export const PLACEHOLDER_RULES: readonly { re: RegExp; reason: string }[] = [
@@ -1114,6 +1115,21 @@ function checkPhotoCells(pack: RulePack, parsed: ParsedDocx, out: DiagnosticColl
     if (field.tc) valueCells.add(field.tc);
   }
 
+  const embeddedImages = probeCellImages(parsed);
+  for (const image of embeddedImages) {
+    const tooLarge = image.sizeBytes > 1.5 * 1024 * 1024;
+    const wide = image.cx > image.cy * 1.15;
+    const oversize = image.cx > 4.5 * 360000 || image.cy > 6 * 360000;
+    if (!tooLarge && !wide && !oversize) continue;
+    out.add({ code: tooLarge ? 'PHOTO_FILE_TOO_LARGE' : 'PHOTO_DISPLAY_SIZE', layer: 'layout', severity: 'warning',
+      title: tooLarge ? '证件照文件过大' : '证件照尺寸异常',
+      coordinate: coordinateLabel(image.tableIndex, image.row, image.col),
+      location: { tableIndex: image.tableIndex, row: image.row, col: image.col },
+      originalValue: `${(image.sizeBytes / 1024 / 1024).toFixed(2)} MB · ${image.cx}×${image.cy} EMU`,
+      expected: '标准一寸（约 2.5×3.5 cm）',
+      message: tooLarge ? '证件照原图过大，易导致表格臃肿或提交超限，建议压缩后再插入' : '照片比例或尺寸异常，容易把表格撑跨页，建议调整为标准一寸（约 2.5×3.5 cm）',
+      autoFixable: false });
+  }
   for (const probe of probePhotoCells(parsed)) {
     if (labelCells.has(probe.tc) || valueCells.has(probe.tc)) continue;
     const location = { tableIndex: probe.tableIndex, row: probe.row, col: probe.col };
@@ -1194,13 +1210,12 @@ function checkCheckboxes(parsed: ParsedDocx, pack: RulePack, out: DiagnosticColl
     if (CHECKED_MARK.test(value)) continue;
 
     const options = parseCheckboxOptions(value);
-    if (options.length < 2) continue;
 
     out.add({
       code: 'CHECKBOX_UNSELECTED',
       layer: 'field',
       severity: 'warning',
-      title: '勾选框未勾选',
+      title: '疑似存在漏勾选选项框',
       coordinate: coordinateLabel(tableIndex, cell.row, cell.col),
       location: { tableIndex, row: cell.row, col: cell.col },
       originalValue: value,

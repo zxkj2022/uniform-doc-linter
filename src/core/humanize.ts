@@ -94,6 +94,7 @@ export const HUMANIZED_CODES: readonly string[] = [
   'PHOTO_PLACEHOLDER_CLEARED',
   'LEGACY_DOC_FORMAT',
   'FAKE_DOCX_FORMAT',
+  'ENCRYPTED_DOCX_FORMAT',
   'INVALID_OOXML_ARCHIVE',
 ];
 
@@ -547,6 +548,9 @@ export function humanizeDiagnostic(diagnostic: Diagnostic, pack: RulePack): Huma
       return build('照片格里的占位文字已清空', diagnostic.message, '不用改');
 
     /* ---------------- 格式防呆 ---------------- */
+    case 'ENCRYPTED_DOCX_FORMAT':
+      return build('检测到文档设置了打开密码', diagnostic.message, '先在 WPS / Word 中取消密码保护后重新拖入');
+
     case 'LEGACY_DOC_FORMAT':
     case 'FAKE_DOCX_FORMAT':
       return build(

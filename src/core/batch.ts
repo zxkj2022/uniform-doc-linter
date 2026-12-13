@@ -346,8 +346,10 @@ export function describeIssue(diagnostic: Diagnostic): string {
   switch (diagnostic.code) {
     case 'LEGACY_DOC_FORMAT':
       return '文件为旧版 .doc 格式，请用 Word/WPS「另存为 .docx」后重新提交';
+    case 'ENCRYPTED_DOCX_FORMAT':
+      return '文件设置了打开密码，请在 WPS / Word 中取消密码保护后重新提交';
     case 'FAKE_DOCX_FORMAT':
-      return '文件为仅修改了后缀的伪 .docx（底层仍是旧版 .doc），请用 Word/WPS「另存为 .docx」后重新提交';
+      return '文件为仅修改了后缀的伪 .docx，请重新导出为 .docx 后提交';
     case 'INVALID_OOXML_ARCHIVE':
       return '文件不是合法的 .docx（缺少 ZIP 文件头，可能已损坏），请重新导出为 .docx 后提交';
     case 'PDF_FORMAT':
