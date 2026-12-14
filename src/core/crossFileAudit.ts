@@ -4,7 +4,7 @@
  * 纯前端：只在浏览器本地比对已经提取出的字段，绝不上传任何学生信息。
  *  - `CROSS_FILE_ID_COLLISION`：不同姓名同学出现完全相同的身份证号 / 手机号 / 学号；
  *  - `TEXT_PLAGIARISM_RISK`：申请理由 / 自我鉴定先做公共套话降噪，再比对
- *    3-gram Jaccard（≥ 70%）或最长连续重合子串（≥ 35 字）。
+ *    3-gram Jaccard（≥ 72%）。单独的连续片段预警不计入班级高雷同对。
  */
 
 export interface CrossFileMember {
@@ -17,6 +17,7 @@ export interface CrossFileMember {
   studentId: string;
   /** 申请理由 / 自我鉴定 / 个人总结等长文本。 */
   reasonText: string;
+  longTexts?: { label: string; text: string }[];
 }
 
 export type SensitiveIdKind = 'idCard' | 'phone' | 'studentId';
@@ -33,9 +34,17 @@ export interface IdCollision {
   members: { id: string; fileName: string; name: string }[];
 }
 
+export interface ComparedText {
+  id: string;
+  fileName: string;
+  name: string;
+  label: string;
+  text: string;
+}
+
 export interface PlagiarismPair {
-  a: { id: string; fileName: string; name: string };
-  b: { id: string; fileName: string; name: string };
+  a: ComparedText;
+  b: ComparedText;
   similarity: number;
   /** 最长连续重合片段，方便班委点开核对。 */
   matchedSnippet: string;
@@ -46,11 +55,10 @@ export interface CrossFileAuditResult {
   plagiarism: PlagiarismPair[];
 }
 
-/** 雷同预警阈值：去噪后 Jaccard 相似度 ≥ 70%。 */
-export const PLAGIARISM_THRESHOLD = 0.7;
+export const PLAGIARISM_THRESHOLD = 0.72;
 /** 去噪后的有效文本低于这个长度不参与雷同比对，避免短句误报。 */
 export const PLAGIARISM_MIN_LENGTH = 60;
-/** 最长连续重合子串达到这个长度即视为抄袭（即使 Jaccard 未达标）。 */
+/** 单独的连续片段预警长度。 */
 export const PLAGIARISM_MIN_SUBSTRING = 35;
 
 /**
@@ -60,6 +68,11 @@ export const PLAGIARISM_MIN_SUBSTRING = 35;
  * 切分 3-gram 之前先把它们连同标点一起剔除，避免「9 份样表误报 17 对雷同」。
  */
 const RAW_BOILERPLATE_PHRASES = [
+  '尊敬的各位领导老师',
+  '尊敬的学院领导',
+  '尊敬的校领导',
+  '尊敬的老师',
+  '请结合自身实际情况填写',
   '本人自入校以来',
   '本人自入学以来',
   '思想积极要求进步',
@@ -128,13 +141,46 @@ export function trigramSet(text: string): Set<string> {
  *
  * 只在渲染 / 比对层做字符串处理，不触碰任何文档数据。
  */
+const boilerplate = new RegExp(COMMON_BOILERPLATE_PHRASES.join('|'), 'g');
+
 export function denoiseForSimilarity(text: string): string {
-  let out = normalizeForSimilarity(text);
-  for (const phrase of COMMON_BOILERPLATE_PHRASES) {
-    if (!out.includes(phrase)) continue;
-    out = out.split(phrase).join('');
+  return normalizeForSimilarity(text).replace(boilerplate, '');
+}
+
+/** 只在查看原文时还原坐标。标点保留，删除的套话会切断标记区间。 */
+export function sharedTextRanges(text: string, other: string): { start: number; end: number }[] {
+  const positions: number[] = [];
+  const normalized = normalizeForSimilarity(text);
+  for (const hit of text.matchAll(/[0-9a-z\u4e00-\u9fff]/gi)) positions.push(hit.index);
+  const target = denoiseForSimilarity(other);
+  const ranges: { start: number; end: number }[] = [];
+  let start = 0;
+  for (const match of normalized.matchAll(boilerplate)) {
+    mark(start, match.index);
+    start = match.index + match[0].length;
   }
-  return out;
+  mark(start, normalized.length);
+  return ranges;
+
+  function mark(from: number, limit: number) {
+    for (let i = from; i + 3 <= limit;) {
+      const length = commonPrefixLength(normalized, i, limit, target, 3);
+      if (!length) { i++; continue; }
+      ranges.push({ start: positions[i], end: positions[i + length - 1] + 1 });
+      i += length;
+    }
+  }
+}
+
+function commonPrefixLength(text: string, start: number, limit: number, other: string, min: number) {
+  if (!other.includes(text.slice(start, start + min))) return 0;
+  let hi = Math.min(limit - start, other.length);
+  while (min < hi) {
+    const mid = Math.ceil((min + hi) / 2);
+    if (other.includes(text.slice(start, start + mid))) min = mid;
+    else hi = mid - 1;
+  }
+  return min;
 }
 
 /** Jaccard 相似度（0 ~ 1）。 */
@@ -153,43 +199,16 @@ export function denoisedJaccardSimilarity(a: string, b: string): number {
   return jaccardSimilarity(denoiseForSimilarity(a), denoiseForSimilarity(b));
 }
 
-/**
- * 最长连续重合子串（动态规划，滚动两行）。
- *
- * 返回 `{ length, snippet }`，`snippet` 直接作为 `matchedSnippet` 展示给班委核对。
- */
-export function longestCommonSubstring(
-  a: string,
-  b: string,
-): { length: number; snippet: string } {
+/** 只查找比当前最佳匹配更长的连续子串。 */
+export function longestCommonSubstring(a: string, b: string): { length: number; snippet: string } {
   const left = normalizeForSimilarity(a);
   const right = normalizeForSimilarity(b);
-  if (left.length === 0 || right.length === 0) return { length: 0, snippet: '' };
-
-  let previous = new Uint16Array(right.length + 1);
-  let current = new Uint16Array(right.length + 1);
-  let best = 0;
-  let bestEnd = 0;
-
-  for (let i = 1; i <= left.length; i += 1) {
-    for (let j = 1; j <= right.length; j += 1) {
-      if (left[i - 1] === right[j - 1]) {
-        current[j] = previous[j - 1] + 1;
-        if (current[j] > best) {
-          best = current[j];
-          bestEnd = i;
-        }
-      } else {
-        current[j] = 0;
-      }
-    }
-    const swap = previous;
-    previous = current;
-    current = swap;
-    current.fill(0);
+  let snippet = '';
+  for (let i = 0; i + snippet.length < left.length && snippet.length < right.length; i++) {
+    const length = commonPrefixLength(left, i, left.length, right, snippet.length + 1);
+    if (length) snippet = left.slice(i, i + length);
   }
-
-  return { length: best, snippet: best > 0 ? left.slice(bestEnd - best, bestEnd) : '' };
+  return { length: snippet.length, snippet };
 }
 
 function detectCollisions(members: CrossFileMember[], kind: SensitiveIdKind): IdCollision[] {
@@ -221,38 +240,47 @@ function detectCollisions(members: CrossFileMember[], kind: SensitiveIdKind): Id
   return out;
 }
 
-function detectPlagiarism(members: CrossFileMember[]): PlagiarismPair[] {
-  // 只保留「去噪后有效文本仍 ≥ 60 字」的文档：纯套话堆砌的短文不参与比对。
-  const candidates = members
-    .map((member) => ({ member, effective: denoiseForSimilarity(member.reasonText) }))
-    .filter((entry) => entry.effective.length >= PLAGIARISM_MIN_LENGTH);
+function detectPlagiarism(members: CrossFileMember[], includePartial: boolean): PlagiarismPair[] {
+  const candidates = members.flatMap(({ id, name, fileName, reasonText, longTexts }, index) =>
+    (longTexts ?? [{ label: '申请理由', text: reasonText }]).map(({ label, text }) => ({
+      index, author: normalizeName(name), source: { id, name, fileName, label, text },
+      effective: denoiseForSimilarity(text), size: 0,
+    })),
+  ).filter(c => c.effective.length >= PLAGIARISM_MIN_LENGTH);
 
-  const out: PlagiarismPair[] = [];
-  for (let i = 0; i < candidates.length; i += 1) {
-    for (let j = i + 1; j < candidates.length; j += 1) {
-      const a = candidates[i];
-      const b = candidates[j];
-      if (normalizeName(a.member.name) === normalizeName(b.member.name)) continue;
-
-      const similarity = jaccardSimilarity(a.effective, b.effective);
-      const longest = longestCommonSubstring(a.effective, b.effective);
-      const hit =
-        similarity >= PLAGIARISM_THRESHOLD || longest.length >= PLAGIARISM_MIN_SUBSTRING;
-      if (!hit) continue;
-
-      out.push({
-        a: { id: a.member.id, fileName: a.member.fileName, name: a.member.name },
-        b: { id: b.member.id, fileName: b.member.fileName, name: b.member.name },
-        similarity,
-        matchedSnippet: longest.snippet,
-      });
+  // 倒排每个 3-gram，只为真正共有的词组累加交集。每对文件只报相似度最高的栏位。
+  const postings = new Map<string, number[]>();
+  const best = new Map<number, PlagiarismPair>();
+  const intersection = new Uint32Array(candidates.length);
+  candidates.forEach((b, j) => {
+    const grams = trigramSet(b.effective);
+    b.size = grams.size;
+    intersection.fill(0, 0, j);
+    for (const gram of grams) {
+      const seen = postings.get(gram);
+      if (!seen) postings.set(gram, [j]);
+      else {
+        for (const i of seen) intersection[i]++;
+        seen.push(j);
+      }
     }
-  }
-  return out.sort((x, y) => y.similarity - x.similarity);
+    for (let i = 0; i < j; i++) {
+      const a = candidates[i];
+      if (!intersection[i] || a.index === b.index || (a.author && a.author === b.author)) continue;
+      const similarity = intersection[i] / (a.size + b.size - intersection[i]);
+      const key = a.index * members.length + b.index;
+      if (similarity <= (best.get(key)?.similarity ?? 0)) continue;
+      if (similarity < PLAGIARISM_THRESHOLD && !includePartial) continue;
+      const { snippet } = longestCommonSubstring(a.effective, b.effective);
+      if (similarity < PLAGIARISM_THRESHOLD && snippet.length < PLAGIARISM_MIN_SUBSTRING) continue;
+      best.set(key, { a: a.source, b: b.source, similarity, matchedSnippet: snippet });
+    }
+  });
+  return [...best.values()].sort((x, y) => y.similarity - x.similarity);
 }
 
 /** 批量审阅 ≥ 2 份文档时调用。 */
-export function auditCrossFiles(members: CrossFileMember[]): CrossFileAuditResult {
+export function auditCrossFiles(members: CrossFileMember[], { includePartial = true } = {}): CrossFileAuditResult {
   if (members.length < 2) return { collisions: [], plagiarism: [] };
   return {
     collisions: [
@@ -260,7 +288,7 @@ export function auditCrossFiles(members: CrossFileMember[]): CrossFileAuditResul
       ...detectCollisions(members, 'phone'),
       ...detectCollisions(members, 'studentId'),
     ],
-    plagiarism: detectPlagiarism(members),
+    plagiarism: detectPlagiarism(members, includePartial),
   };
 }
 

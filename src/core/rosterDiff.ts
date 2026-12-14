@@ -93,6 +93,7 @@ export function parseRosterText(text: string): RosterEntry[] {
 /* ------------------------------------------------------------------ */
 
 export interface SubmissionRef {
+  id?: string;
   fileName: string;
   studentId: string;
   name: string;
@@ -106,6 +107,7 @@ export interface DuplicateGroup {
   studentId: string;
   name: string;
   fileNames: string[];
+  ids: string[];
 }
 
 export interface RosterDiff {
@@ -130,6 +132,7 @@ function submissionOf(item: BatchItem): SubmissionRef {
     result?.fields.name?.value.trim() || extractNameFromFileName(item.fileName) || '';
   const issues = result ? collectRejectIssues(result) : [];
   return {
+    id: item.id,
     fileName: item.fileName,
     studentId,
     name,
@@ -146,34 +149,43 @@ function matches(entry: RosterEntry, submission: SubmissionRef): boolean {
 
 /** 同一学号（或同一姓名）对应 ≥ 2 份文件即视为疑似重复提交。 */
 export function findDuplicates(submissions: SubmissionRef[]): DuplicateGroup[] {
-  const groups = new Map<string, DuplicateGroup>();
-
-  for (const submission of submissions) {
-    const key = submission.studentId
-      ? `id:${submission.studentId}`
-      : submission.name
-        ? `name:${submission.name}`
-        : '';
-    if (!key) continue;
-    const existing = groups.get(key);
-    if (existing) {
-      existing.fileNames.push(submission.fileName);
-      continue;
-    }
-    groups.set(key, {
-      studentId: submission.studentId,
-      name: submission.name,
-      fileNames: [submission.fileName],
-    });
+  // 同时索引学号、姓名。补交件可能只填了其中一项，后来的完整版本可以连接两个分组。
+  const aliases = new Map<string, number>();
+  const parent = submissions.map((_, i) => i);
+  function root(i: number): number {
+    while (parent[i] !== i) i = parent[i] = parent[parent[i]];
+    return i;
   }
-
-  return [...groups.values()].filter((group) => group.fileNames.length >= 2);
+  submissions.forEach(({ studentId, name, fileName }, i) => {
+    // 填写参考中常有具体示例姓名和掩码学号，二者都不能作为提交人凭据。
+    if (/示例|样表|填写参考|填写范例|填写规范/.test(fileName) && /[X×*]{3,}/i.test(studentId)) return;
+    for (const [kind, raw] of [['id', studentId], ['name', name]]) {
+      const value = raw.normalize('NFKC').replace(/\s/g, '').toUpperCase();
+      if (!value || HEADER_WORDS.has(value) || /^(?:无|未填|待填|[-—_×*X]+)$/.test(value)) continue;
+      if (/请填|填写|不得|示例|[X×*]{3,}/.test(value)) continue;
+      const key = `${kind}:${value}`;
+      const match = aliases.get(key);
+      if (match === undefined) aliases.set(key, i);
+      else parent[root(i)] = root(match);
+    }
+  });
+  const groups = new Map<number, DuplicateGroup>();
+  submissions.forEach(({ id, studentId, name, fileName }, i) => {
+    const key = root(i);
+    const group = groups.get(key) ?? { studentId, name, fileNames: [], ids: [] };
+    group.studentId ||= studentId;
+    group.name ||= name;
+    group.fileNames.push(fileName);
+    group.ids.push(id ?? fileName);
+    groups.set(key, group);
+  });
+  return [...groups.values()].filter(group => group.fileNames.length > 1);
 }
 
 /** 名单与批量结果对账，输出 4 组统计。 */
 export function buildRosterDiff(items: BatchItem[], roster: RosterEntry[]): RosterDiff {
   const submissions = items.map(submissionOf);
-  const used = new Set<string>();
+  const used = new Set<SubmissionRef>();
 
   const submittedPassed: RosterDiff['submittedPassed'] = [];
   const submittedNeedsFix: RosterDiff['submittedNeedsFix'] = [];
@@ -181,13 +193,13 @@ export function buildRosterDiff(items: BatchItem[], roster: RosterEntry[]): Rost
 
   for (const entry of roster) {
     const hit = submissions.find(
-      (submission) => !used.has(submission.fileName) && matches(entry, submission),
+      (submission) => !used.has(submission) && matches(entry, submission),
     );
     if (!hit) {
       missing.push(entry);
       continue;
     }
-    used.add(hit.fileName);
+    used.add(hit);
     if (hit.passed) submittedPassed.push({ entry, submission: hit });
     else submittedNeedsFix.push({ entry, submission: hit });
   }
@@ -198,7 +210,7 @@ export function buildRosterDiff(items: BatchItem[], roster: RosterEntry[]): Rost
     submittedNeedsFix,
     missing,
     duplicates: findDuplicates(submissions),
-    unexpected: submissions.filter((submission) => !used.has(submission.fileName)),
+    unexpected: submissions.filter((submission) => !used.has(submission)),
   };
 }
 

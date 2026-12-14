@@ -3,6 +3,7 @@
  * the paste-ready reject list, and batch fix + ZIP export.
  */
 import JSZip from 'jszip';
+import { classFields, detectCaliberOutliers } from './classPerspective';
 import { BinaryFormatError, inspectBinaryFormat } from './docxEngine';
 import { fixDocument, inspectBytesDeep } from './pipeline';
 import { inspectPdf, isPdfDocument } from './pdfInspector';
@@ -13,7 +14,6 @@ import {
   collisionMemberIds,
   plagiarismMemberIds,
   type CrossFileAuditResult,
-  type CrossFileMember,
 } from './crossFileAudit';
 import type {
   AppliedFix,
@@ -151,6 +151,7 @@ export async function inspectBatch(files: RawFile[], pack: RulePack, baseline?: 
   const items: BatchItem[] = [];
   for (let i = 0; i < files.length; i += 1) {
     const file = files[i];
+    if (isBatchJunk(file.name)) continue;
     const base: BatchItem = {
       id: createId(file.name, i),
       fileName: file.name,
@@ -233,8 +234,30 @@ function formatFailureResult(
   };
 }
 
+export function isBatchJunk(path: string): boolean {
+  return path.split(/[\\/]/).some(part => /^(?:~\$|\._|(?:__MACOSX|\.DS_Store|Thumbs\.db)$)/i.test(part));
+}
+
+/** 拖入、文件选择与内置样表共用入口。先看路径，锁文件不读内容。 */
+export async function collectBatchFiles(input: (File | RawFile)[]) {
+  const files: RawFile[] = [];
+  const skipped: string[] = [];
+  for (const file of input) {
+    const path = 'webkitRelativePath' in file && file.webkitRelativePath || file.name;
+    if (isBatchJunk(path)) {
+      skipped.push(path);
+      continue;
+    }
+    if (!/\.(?:docx?|pdf|zip)$/i.test(file.name)) continue;
+    const bytes = 'arrayBuffer' in file ? new Uint8Array(await file.arrayBuffer()) : file.bytes;
+    if (/\.zip$/i.test(file.name)) files.push(...await expandZip(bytes, skipped));
+    else files.push({ name: file.name, bytes });
+  }
+  return { files, skipped };
+}
+
 /** Extract every `.docx` / `.doc` / `.pdf` entry from an uploaded archive. */
-export async function expandZip(bytes: Uint8Array): Promise<RawFile[]> {
+export async function expandZip(bytes: Uint8Array, skipped: string[] = []): Promise<RawFile[]> {
   const message = '压缩包格式损坏，请重新打包为 ZIP 后上传。';
   if (!inspectBinaryFormat(bytes, 'batch.zip').ok) throw new Error(message);
   try {
@@ -243,10 +266,13 @@ export async function expandZip(bytes: Uint8Array): Promise<RawFile[]> {
     const names = Object.keys(zip.files).sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'));
     for (const name of names) {
       const entry = zip.files[name];
-      // 保留旧版 Word 和 PDF 终稿，以便逐份核验并列入退回清单。
-      if (entry.dir || !/\.(docx?|pdf)$/i.test(name)) continue;
-      const fileName = name.split('/').pop() ?? name;
-      if (name.includes('__MACOSX') || fileName.startsWith('~$')) continue;
+      if (entry.dir) continue;
+      if (isBatchJunk(name)) {
+        skipped.push(name);
+        continue;
+      }
+      if (!/\.(docx?|pdf)$/i.test(name)) continue;
+      const fileName = name.split(/[\\/]/).pop() ?? name;
       out.push({ name: fileName, bytes: await entry.async('uint8array') });
     }
     return out;
@@ -263,7 +289,7 @@ const FILE_NAME_STOP_WORDS = new Set([
 ]);
 
 /** Segment tails that mark a form name rather than a person. */
-const FORM_WORD_TAIL = /[表书料明件册录]$/;
+const FORM_WORD_TAIL = /(?:[表书料件册录]|证明|说明|大学|学院|学校|模板|填写参考|填写规范)$/;
 
 /**
  * Best-effort student name from a file name — the only evidence available when
@@ -286,6 +312,8 @@ export function extractNameFromFileName(fileName: string): string {
     if (FILE_NAME_STOP_WORDS.has(segment)) continue;
     if (!/^[\u4e00-\u9fa5]{2,4}$/.test(segment)) continue;
     if (FORM_WORD_TAIL.test(segment)) continue;
+    // 「省市简称_省市全称…」是材料来源，不是提交人。
+    if (segments.some(part => part.startsWith(`${segment}省`) || part.startsWith(`${segment}市`))) continue;
     return segment;
   }
   return '';
@@ -387,10 +415,10 @@ export function describeIssue(diagnostic: Diagnostic): string {
   }
 }
 
-/** Plain-text reject list, ready to paste into a QQ / WeChat group. */
-/** 跨文件风控成员（由批审大盘从每份文档的提取结果组装）。 */
-export function crossFileMembersOf(items: BatchItem[]): CrossFileMember[] {  return items
-    .filter((item) => item.result)
+/** 只有成功读取的材料参与横向统计，保留每个栏位的原文与文件标识。 */
+export function crossFileMembersOf(items: BatchItem[]) {
+  return items
+    .filter(item => item.result && !item.error && !item.formatIssue && !isBatchJunk(item.fileName))
     .map((item) => {
       const fields = item.result!.fields;
       return {
@@ -400,26 +428,20 @@ export function crossFileMembersOf(items: BatchItem[]): CrossFileMember[] {  ret
         idCard: fields.idCard?.value.trim() ?? '',
         phone: fields.phone?.value.trim() ?? '',
         studentId: fields.studentId?.value.trim() ?? '',
-        reasonText: [
-          fields.reason?.value,
-          fields.deeds?.value,
-          fields.selfEvaluation?.value,
-          fields.summary?.value,
-          fields.aidReason?.value,
-          fields.applyReason?.value,
-          fields.autobiography?.value,
-          fields.researchContent?.value,
-          fields.abstract?.value,
-        ]
-          .filter((value): value is string => typeof value === 'string' && value.trim() !== '')
-          .join('\n'),
+        reasonText: fields.reason?.value ?? '',
+        ...classFields(item),
       };
     });
 }
 
 /** 批量审阅 ≥ 2 份文档时的跨文件撞号 + 雷同风控。 */
 export function auditBatchCrossFiles(items: BatchItem[]): CrossFileAuditResult {
-  return auditCrossFiles(crossFileMembersOf(items));
+  return auditCrossFiles(crossFileMembersOf(items), { includePartial: false });
+}
+
+export function classPerspective(items: BatchItem[]) {
+  const members = crossFileMembersOf(items);
+  return { ...auditCrossFiles(members, { includePartial: false }), calibers: detectCaliberOutliers(members) };
 }
 
 /** 命中撞号 / 雷同的成员 id 集合，供大盘标红。 */

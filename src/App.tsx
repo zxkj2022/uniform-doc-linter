@@ -66,7 +66,6 @@ function RouteSkeleton() {
 const DOCX_PATTERN = /\.docx$/i;
 const DOC_PATTERN = /\.doc$/i;
 const PDF_PATTERN = /\.pdf$/i;
-const ZIP_PATTERN = /\.zip$/i;
 
 type SharedNotice = Pick<import('./core/ruleShare').SharedRule, 'label' | 'presetId' | 'checklist'>;
 
@@ -133,6 +132,7 @@ function AppShell() {
   const [singleSource, setSingleSource] = useState<SourceFile | null>(null);
   const [batchFiles, setBatchFiles] = useState<RawFile[]>([]);
   const [batchRoster, setBatchRoster] = useState('');
+  const [batchSkipped, setBatchSkipped] = useState<string[]>([]);
   /** 批审「逐份键盘快审流」上下文。 */
   const [review, setReview] = useState<{
     members: ReviewMember[];
@@ -419,8 +419,11 @@ function AppShell() {
     try {
       if (withRoster) {
         const { generateClassDemo } = await import('./core/demoGenerator');
-        const { files, roster } = await generateClassDemo();
-        setBatchRoster(roster);
+        const { collectBatchFiles } = await import('./core/batch');
+        const demo = await generateClassDemo('perspective');
+        const { files, skipped } = await collectBatchFiles(demo.files);
+        setBatchRoster(demo.roster);
+        setBatchSkipped(skipped);
         setBatchFiles(files);
       } else {
         setBatchFiles(await buildDemoRawFiles());
@@ -457,22 +460,10 @@ function AppShell() {
           return;
         }
 
-        const collected: RawFile[] = [];
-        for (const file of files) {
-          if (
-            DOCX_PATTERN.test(file.name) ||
-            DOC_PATTERN.test(file.name) ||
-            PDF_PATTERN.test(file.name)
-          ) {
-            collected.push({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) });
-            continue;
-          }
-          if (ZIP_PATTERN.test(file.name)) {
-            const { expandZip } = await import('./core/batch');
-            collected.push(...(await expandZip(new Uint8Array(await file.arrayBuffer()))));
-          }
-        }
-        if (collected.length === 0) {
+        const { collectBatchFiles } = await import('./core/batch');
+        const { files: collected, skipped } = await collectBatchFiles(files);
+        setBatchSkipped(skipped);
+        if (!collected.length && !skipped.length) {
           setError('未找到材料，请拖入 .docx / .doc / .pdf 文件或包含材料的 .zip 压缩包');
           return;
         }
@@ -743,10 +734,11 @@ function AppShell() {
               onLoadDemoFiles={buildDemoRawFiles}
             />
           ) : nav === 'monitor' ? (
-            batchFiles.length > 0 ? (
+            batchFiles.length > 0 || batchSkipped.length > 0 ? (
               <BatchWorkspace
                 calibration={calibration}
                 files={batchFiles}
+                skipped={batchSkipped}
                 initialRoster={batchRoster}
                 pack={pack}
                 onFilesChange={setBatchFiles}
@@ -760,6 +752,7 @@ function AppShell() {
                 onReset={() => {
                   setBatchFiles([]);
                   setBatchRoster('');
+                  setBatchSkipped([]);
                   setReview(null);
                   setError(null);
                 }}
