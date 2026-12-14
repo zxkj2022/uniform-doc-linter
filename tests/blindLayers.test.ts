@@ -166,22 +166,6 @@ describe('盲审分层审计与授权', () => {
     }
   });
 
-  it('只提供姓名时，附属层依然检测并按层清理其他明确标注的身份', async () => {
-    const input = await fixture();
-    const parsed = await parseDocx(input, '盲审.docx');
-    const issues = await auditBlindLayers(parsed, ['陆若宁']);
-    const header = issues.filter(d => layer(d) === 'header');
-    expect(header[0].evidence).toMatchObject({ count: 2 });
-    expect(issues.filter(d => layer(d) === 'textbox')).toHaveLength(3);
-    const { buffer } = await applyDocxOperations(input, operations(header));
-    const zip = await JSZip.loadAsync(buffer);
-    await unchangedParts(parsed.zip, zip, [HEADER]);
-    const text = (await root(zip, HEADER)).textContent!;
-    expect(text).toContain('学号：***');
-    expect(text).toContain('HBOX 姓名：沈远舟');
-    expect(text).not.toMatch(/陆若宁|2026110789/);
-  });
-
   it('无词时利用明确标签和表格值，只遮挡独立命中，跳过占位、无关编号、同名前缀及跨制表符拼接', async () => {
     const keep = '张三 · 20261211 · 20261107890 · 陆若宁静 · 姓名：请填写 · 学号：00000000';
     const input = await fixture(`${para(keep)}<w:p>${run('陆')}<w:r><w:tab/></w:r>${run('若宁')}</w:p>`);

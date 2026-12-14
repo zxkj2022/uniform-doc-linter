@@ -2968,8 +2968,8 @@ function manualReview(layer: 'link' | 'body', title: string, coordinate: string)
 
 async function collectBlindLeaks(zip: JSZip, document: Document, terms: string[], review?: BlindDiagnostic[]) {
   const leaks: (BlindLeak & { where: Exclude<BlindLeakWhere, 'core'> })[] = [];
-  // 自填关键词补充身份识别，不能让其他姓名或学号从附属层漏检。
-  const hints = identityHints(document.documentElement);
+  // 整包扫描同时核对正文明确标注的身份。定点修复有指定词时严格限于这些词。
+  const hints = review && terms.length ? undefined : identityHints(document.documentElement);
   for await (const { part, root, property } of blindParts(zip, document)) {
     if (property) {
       for (const hit of blindPropertyHits(root, property, terms)) {
@@ -3042,7 +3042,7 @@ export async function auditBlindLayers(parsed: ParsedDocx, terms: readonly strin
     const key = `${part}:${where}`;
     let group = groups.get(key);
     if (!group) {
-      group = { kind: 'cleanBlindLayer', part, layer: where, terms: [], includeIdentities: true, details: new Set(), count: 0 };
+      group = { kind: 'cleanBlindLayer', part, layer: where, terms: [], details: new Set(), count: 0 };
       groups.set(key, group);
     }
     if (hit.term && !group.terms.includes(hit.term)) group.terms.push(hit.term);
@@ -3066,8 +3066,7 @@ export async function auditBlindLayers(parsed: ParsedDocx, terms: readonly strin
 
 async function cleanBlindParts(pkg: DocxPackage, terms: readonly string[], scope?: BlindLayerOp): Promise<number> {
   const clean = normalizeBlindTerms(terms);
-  // 直接指定词的定点操作仍只改这些词。诊断生成的操作按原扫描范围清理。
-  const hints = scope && ((!scope.includeIdentities && clean.length) || scope.layer === 'app' || scope.layer === 'custom')
+  const hints = scope && (clean.length || scope.layer === 'app' || scope.layer === 'custom')
     ? undefined : identityHints(pkg.body);
   let total = 0;
   for await (const { part, doc, root, property } of blindParts(pkg.zip, pkg.document, scope)) {
