@@ -1130,6 +1130,7 @@ const SIGNATURE_ROW = /签字|盖章|签名|印章/;
 
 /** 规则包没声明的日期栏位，用关键字兜底定位。 */
 const ENROLLMENT_ALIASES = ['入学时间', '入学年月', '入校时间'];
+const GRADUATION_ALIASES = ['毕业时间', '毕业年月', '预计毕业时间', '预计毕业年月'];
 const LEAGUE_ALIASES = ['入团时间', '入团年月'];
 const BIRTH_ALIASES = ['出生年月', '出生日期'];
 
@@ -1306,9 +1307,105 @@ function monthIndex(value: { year: number; month: number }): number {
   return value.year * 12 + value.month;
 }
 
-function checkTimeline(pack: RulePack, parsed: ParsedDocx, out: DiagnosticCollector): void {
+/** 只取完整标签旁的值，避免把「高中毕业时间」或填表示例当成本次学业的日期。 */
+function studyField(parsed: ParsedDocx, aliases: string[]) {
+  const labelOf = (cell: CellModel) => cell.text.replace(/\s/g, '').replace(/[：:]$/, '');
+  const isStudyLabel = (cell: CellModel) => {
+    const text = labelOf(cell);
+    return ENROLLMENT_ALIASES.includes(text) || GRADUATION_ALIASES.includes(text);
+  };
+  for (const { index: tableIndex, rows, matrix } of parsed.tables) {
+    for (const row of rows) {
+      for (const [index, label] of row.entries()) {
+        if (label.continuation || !aliases.includes(labelOf(label))) continue;
+        // 两个日期栏并排作表头时只读正下方，否则只读紧邻的值，不跳过空格。
+        const right = row[index + 1];
+        const left = row[index - 1];
+        const stacked = !right || isStudyLabel(right) || (left && isStudyLabel(left));
+        const cell = stacked ? matrix[label.row - 1 + label.rowSpan]?.[label.col - 1] : right;
+        if (!cell || cell.continuation || (stacked && cell.col !== label.col)) continue;
+        return { value: cell.text.trim(), location: { tableIndex, row: cell.row, col: cell.col } };
+      }
+    }
+  }
+  const slot = scanOuterHeaderSlots(parsed).find((item) => item.filled && aliases.includes(item.label));
+  if (!slot) return null;
+  const { tableIndex, row, col } = slot;
+  return { value: slot.value, location: slot.kind === 'inlineCell' ? { tableIndex, row, col } : undefined };
+}
+
+function studyDate(value: string, target: DateTargetFormat) {
+  const text = value.replace(/\s/g, '');
+  const year = text.match(/^(19\d{2}|20\d{2}|2100)年?$/);
+  if (year) return { year: Number(year[1]), month: null };
+  const date = parseYearMonth(text, target);
+  if (!date.ok) return null;
+  if (date.irregular === 'hasDay') {
+    const day = Number(text.match(/(\d{1,2})日?$/)?.[1]);
+    if (!isRealDate(date.year, date.month, day)) return null;
+  }
+  return date;
+}
+
+function checkStudySpan(
+  parsed: ParsedDocx,
+  pack: RulePack,
+  fields: Record<string, FieldExtraction>,
+  out: DiagnosticCollector,
+): void {
+  const enrollment = studyField(parsed, ENROLLMENT_ALIASES);
+  if (!enrollment) return;
+  const start = studyDate(enrollment.value, pack.dates.targetFormat);
+  if (!start) return;
+  const graduation = studyField(parsed, GRADUATION_ALIASES);
+  if (!graduation) return;
+  const end = studyDate(graduation.value, pack.dates.targetFormat);
+  if (!end) return;
+
+  const { location } = graduation;
+  const evidence = {
+    severity: 'warning',
+    coordinate: location ? coordinateLabel(location.tableIndex, location.row, location.col) : '表外抬头',
+    location,
+    originalValue: `入学 ${enrollment.value} → 毕业 ${graduation.value}`,
+    autoFixable: false,
+  } as const;
+  const yearDiff = end.year - start.year;
+  // 明确填了学制和两端月份时，优先保留原有的精确跨度提醒，只报一次。
+  const years = Number(fields.studyLength?.value.trim().match(/^(\d+(?:\.\d+)?)\s*(?:年制?)?$/)?.[1]);
+  if (pack.features?.graduateDeep && years > 0 && start.month !== null && end.month !== null) {
+    const span = yearDiff * 12 + end.month - start.month;
+    if (Math.abs(span - years * 12) > 12) {
+      out.add({
+        ...evidence,
+        code: 'STUDY_SPAN_MISMATCH',
+        layer: 'field',
+        title: '学制与在读跨度',
+        expected: `学制 ${years} 年`,
+        message: `入学到毕业跨度 ${Math.round(span / 12 * 10) / 10} 年，与学制 ${years} 年不符`,
+      });
+      return;
+    }
+  }
+  if (yearDiff >= 2 && yearDiff <= 6) return;
+  out.add({
+    ...evidence,
+    code: 'STUDY_SPAN_OUT_OF_RANGE',
+    layer: 'cross',
+    title: '请核对入学与毕业年份',
+    expected: '毕业年份通常比入学年份晚 2–6 年（含）',
+    message: `入学年份为 ${start.year} 年，毕业年份为 ${end.year} 年。两者通常相隔 2–6 年，如有特殊安排请以学校规定为准。`,
+  });
+}
+
+function checkTimeline(
+  pack: RulePack,
+  parsed: ParsedDocx,
+  fields: Record<string, FieldExtraction>,
+  out: DiagnosticCollector,
+): void {
   const target = pack.dates.targetFormat;
-  const fields = extractFields(parsed, pack.fields);
+  checkStudySpan(parsed, pack, fields, out);
 
   const birthExtraction = fields.birthYearMonth ?? probeLabeledCell(parsed, BIRTH_ALIASES);
   let birth = yearMonthOf(birthExtraction, target);
@@ -1766,7 +1863,6 @@ const PROVINCE_ONLY =
   /^(北京|天津|上海|重庆|河北|山西|辽宁|吉林|黑龙江|江苏|浙江|安徽|福建|江西|山东|河南|湖北|湖南|广东|海南|四川|贵州|云南|陕西|甘肃|青海|台湾)市?$|^(内蒙古|广西壮族|西藏|宁夏回族|新疆维吾尔)自治区?$|^(香港|澳门)特别行政区$/;
 
 function checkGraduateDeep(
-  pack: RulePack,
   fields: Record<string, FieldExtraction>,
   out: DiagnosticCollector,
 ): void {
@@ -1786,35 +1882,6 @@ function checkGraduateDeep(
       message: `生源地只写到省级「${hometown.value}」，档案转递需要精确到地级市`,
       autoFixable: false,
     });
-  }
-
-  const studyLength = fields.studyLength;
-  const enrollment = fields.enrollmentDate;
-  const graduation = fields.graduationDate;
-  if (studyLength && enrollment && graduation) {
-    const years = Number.parseFloat(studyLength.value.replace(/[^\d.]/g, ''));
-    const start = parseYearMonth(enrollment.value, pack.dates.targetFormat);
-    const end = parseYearMonth(graduation.value, pack.dates.targetFormat);
-    if (Number.isFinite(years) && years > 0 && start.ok && end.ok) {
-      const span = (end.year - start.year) * 12 + (end.month - start.month);
-      const expected = years * 12;
-      if (Math.abs(span - expected) > 12) {
-        out.add({
-          code: 'STUDY_SPAN_MISMATCH',
-          layer: 'field',
-          severity: 'warning',
-          title: '学制与在读跨度',
-          coordinate: graduation.coordinate,
-          location: graduation.tc
-            ? { tableIndex: graduation.tableIndex, row: graduation.row, col: graduation.col }
-            : undefined,
-          originalValue: `入学 ${enrollment.value} → 毕业 ${graduation.value}`,
-          expected: `学制 ${years} 年`,
-          message: `入学到毕业跨度 ${Math.round(span / 12 * 10) / 10} 年，与学制 ${years} 年不符`,
-          autoFixable: false,
-        });
-      }
-    }
   }
 
   const political = fields.political;
@@ -2127,7 +2194,7 @@ export function validateDocument(parsed: ParsedDocx, pack: RulePack, baseline?: 
   checkPhotoCells(pack, parsed, out);
   checkPlaceholderResidual(parsed, pack, out);
   checkCheckboxes(parsed, out);
-  checkTimeline(pack, parsed, out);
+  checkTimeline(pack, parsed, fields, out);
 
   // v1.5.1 · 净表黑科技 + 复杂结构
   checkCleanTable(parsed, out);
@@ -2136,7 +2203,7 @@ export function validateDocument(parsed: ParsedDocx, pack: RulePack, baseline?: 
 
   // v1.5.1 · 场景深度校验
   if (pack.features?.internshipRange) checkInternshipRange(parsed, fields, out);
-  if (pack.features?.graduateDeep) checkGraduateDeep(pack, fields, out);
+  if (pack.features?.graduateDeep) checkGraduateDeep(fields, out);
   if (pack.features?.thesis) checkThesisFlow(parsed, pack, fields, out);
   if (pack.features?.academic) checkAcademicApprovals(parsed, out);
 

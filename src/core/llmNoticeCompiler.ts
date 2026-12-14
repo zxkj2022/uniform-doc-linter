@@ -17,6 +17,7 @@ import {
   type NoticeCompileResult,
 } from './noticeCompiler';
 import { DATE_TARGET_FORMATS } from './ruleEngine';
+import { recordOutbound } from './noticeTraffic';
 import { FILE_NAME_SEPARATORS, FILE_NAME_TOKENS } from './fileNaming';
 import type {
   DateTargetFormat,
@@ -282,6 +283,7 @@ export async function compileNoticeWithLlm(
   const endpoint = `${config.baseUrl.replace(/\/+$/, '')}/chat/completions`;
 
   try {
+    recordOutbound(noticeText);
     const response = await fetchImpl(endpoint, {
       method: 'POST',
       headers: {

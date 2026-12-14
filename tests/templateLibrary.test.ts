@@ -8,6 +8,8 @@ import { paragraphText, parseDocx, verifyPackage } from '../src/core/docxEngine'
 import { inspectBytesDeep } from '../src/core/pipeline';
 import { blindDemoTerms, fixPractice, inspectPractice, practicePack, realDemos } from '../src/core/realDemos';
 import { libraryUrl, type LibraryManifest } from '../src/core/templateLibrary';
+import { validateDocument } from '../src/core/ruleEngine';
+import { SCENARIO_PRESETS } from '../src/rules/presets';
 import { scholarshipRulePack } from '../src/rules/scholarshipRulePack';
 import type { ParsedDocx } from '../src/types';
 
@@ -43,6 +45,10 @@ describe('全国高校与省级空表逐份解析', () => {
     const doc = await parseDocx(bytes, item.filename);
     expect(doc.tables.length).toBeGreaterThan(0);
     expect(doc.tables).toHaveLength(item.tables);
+    for (const { pack } of SCENARIO_PRESETS) {
+      const issues = validateDocument(doc, pack).diagnostics.filter((d) => d.code.startsWith('STUDY_SPAN_'));
+      expect(issues, pack.id).toEqual([]);
+    }
     const body = firstElement(doc.document.documentElement, 'body')!;
     const paragraphs = childElements(body, 'p').map((node) => paragraphText(node).replace(/\u00a0/g, ' ').trim()).filter(Boolean);
     expect(doc.paragraphs).toEqual(paragraphs);

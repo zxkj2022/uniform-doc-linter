@@ -1,5 +1,6 @@
 import { BinaryFormatError, deepText, inspectBinaryFormat, openDocxPackage } from './docxEngine';
 import { openPdfDocument } from './pdfInspector';
+import { recordOutbound } from './noticeTraffic';
 
 const MANUAL_IMPORT = '可直接拖入 DOCX / PDF 原件，或用微信、系统的“提取文字”后粘贴。';
 
@@ -91,6 +92,7 @@ export async function recognizeNoticeScreenshot(
   let response: Response;
   let content: unknown;
   try {
+    recordOutbound(image);
     response = await fetch(endpoint, {
       method: 'POST',
       credentials: 'omit',

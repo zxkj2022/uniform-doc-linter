@@ -6,6 +6,7 @@
  * exercised on the same structures Word and WPS produce.
  */
 import JSZip from 'jszip';
+import type { RawFile } from './batch';
 import { DOCX_MIME } from './docxEngine';
 
 /* ------------------------------------------------------------------ */
@@ -1006,6 +1007,69 @@ export async function generateDemoSample(index: number): Promise<GeneratedSample
 
 export async function generateAllDemoSamples(): Promise<GeneratedSample[]> {
   return Promise.all(DEMO_SAMPLES.map((_, index) => generateDemoSample(index)));
+}
+
+const CLASS_DEMO_SUBMISSIONS = [
+  { studentId: '2024010101', name: '林清扬', deeds: [LONG_DEEDS[0]] },
+  {
+    studentId: '2024010102', name: '陆知行', fileName: '新建 Word 文档.docx',
+    gender: '男', ethnic: '汉', birth: '2005/9/15',
+    idCard: makeIdCard('110108', 2005, 9, 15, 131), phone: '13711223344',
+    reason: REASON_LU_ZHIXING,
+    deeds: ['带领队员分析校园一卡通消费记录，为食堂调整午间窗口开放时间提供了数据依据。'],
+  },
+  {
+    studentId: '2024010103', name: '周予安', ethnic: '满族', birth: '2005.06',
+    idCard: makeIdCard('310104', 2005, 6, 12, 218), phone: '13812345678',
+    reason: [
+      '在公共政策分析课上，我选择社区图书馆的开放时间作为研究题目。连续八周记录读者到馆时间后，我发现许多双职工家庭只能在闭馆前赶到，孩子很难有机会参加阅读活动。',
+      '我和馆员商量试行周三晚间开放，招募了十二名志愿者轮班，并用借阅记录评估试点效果。期末提交的评估报告获得课程最高分，馆方也决定长期保留这个时段。',
+    ],
+    deeds: ['主持社区亲子共读活动十六场，为三所小学整理分年级的课外阅读书单。'],
+  },
+  {
+    studentId: '2024010104', name: '陈思远', fileName: '新建 Word 文档 (2).docx',
+    gender: '男', ethnic: '回', birth: '2004/11/8',
+    idCard: makeIdCard('440106', 2004, 11, 8, 63), phone: '13600112233',
+    reason: [
+      '本学年我在统计学和城市管理两门课上都取得了九十分以上的成绩。为了弄清早高峰校门口公交车排队过长的原因，我和同伴分站点记录乘客上下车人数，绘制了沿线客流变化图。',
+      '我们把课程中学到的抽样方法用于出行调查，走访附近四个小区，结合居民意见向公交公司提出区间车方案。方案试行后，学生平均候车时间缩短了六分钟。',
+    ],
+    deeds: ['负责校学生会出行调研小组，编制新校区公交换乘指南并组织迎新期间的站点引导。'],
+  },
+  {
+    studentId: '2024010105', name: '唐小禾', birth: '2005.08',
+    idCard: makeIdCard('320102', 2005, 5, 20, 152), phone: '13512345678',
+    reason: [
+      '我在街道实习时负责接待前来办理养老待遇认证的居民。几次遇到老人因看不清手机上的提示而反复往返，我便把办理步骤画成大字版流程图，请不同年龄的居民试用后逐页修改。',
+      '围绕老年人使用线上政务服务的困难，我访谈了二十位独居老人，梳理出适合保留人工窗口的事项。调研成果在学院的社会保障案例竞赛中获一等奖。',
+    ],
+    deeds: ['在社区开设手机操作小课堂，培训志愿者上门帮助行动不便的居民办理业务。'],
+  },
+  {
+    studentId: '2024010106', name: '王雨欣', birth: '2005.02',
+    idCard: makeIdCard('650102', 2005, 2, 2, 84), phone: '13900112233',
+    reason: [],
+    deeds: ['发起宿舍旧物交换活动，联合后勤部门为毕业生设置教材回收点，累计回收教材六百余册。'],
+  },
+  { studentId: '2024010107', name: '李明轩', damaged: true },
+];
+
+/** 全班花名册，含缺交的赵一凡，供模拟包与名单 OCR 复用。 */
+export const CLASS_DEMO_ROSTER: string = [...CLASS_DEMO_SUBMISSIONS, { studentId: '2024010108', name: '赵一凡' }]
+  .map(({ studentId, name }) => `${studentId} ${name}`)
+  .join('\n');
+
+export async function generateClassDemo(): Promise<{ files: RawFile[]; roster: string }> {
+  const files = await Promise.all(CLASS_DEMO_SUBMISSIONS.map(async ({ fileName, damaged, ...student }) => {
+    const name = fileName ?? `${student.studentId}-${student.name}-国家奖学金申请表.docx`;
+    // 文件头不含 ZIP 魔数，仍可从规范文件名对账。
+    const bytes = damaged ? new Uint8Array(40) : await buildDemoDocx({
+      fileName: name, title: FORM_TITLE, values: baseValues(student), splitRuns: true,
+    });
+    return { name, bytes };
+  }));
+  return { files, roster: CLASS_DEMO_ROSTER };
 }
 
 /* ------------------------------------------------------------------ */
