@@ -52,6 +52,7 @@ import { TemplateCalibration, type CalibrationProps } from './TemplateCalibratio
 interface BatchWorkspaceProps {
   calibration: CalibrationProps;
   files: RawFile[];
+  skippedFiles?: string[];
   initialRoster?: string;
   pack: RulePack;
   onFilesChange: (files: RawFile[]) => void;

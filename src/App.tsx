@@ -66,7 +66,6 @@ function RouteSkeleton() {
 const DOCX_PATTERN = /\.docx$/i;
 const DOC_PATTERN = /\.doc$/i;
 const PDF_PATTERN = /\.pdf$/i;
-const ZIP_PATTERN = /\.zip$/i;
 
 type SharedNotice = Pick<import('./core/ruleShare').SharedRule, 'label' | 'presetId' | 'checklist'>;
 
@@ -132,6 +131,7 @@ function AppShell() {
 
   const [singleSource, setSingleSource] = useState<SourceFile | null>(null);
   const [batchFiles, setBatchFiles] = useState<RawFile[]>([]);
+  const [skippedFiles, setSkippedFiles] = useState<string[]>([]);
   const [batchRoster, setBatchRoster] = useState('');
   /** 批审「逐份键盘快审流」上下文。 */
   const [review, setReview] = useState<{
@@ -457,25 +457,13 @@ function AppShell() {
           return;
         }
 
-        const collected: RawFile[] = [];
-        for (const file of files) {
-          if (
-            DOCX_PATTERN.test(file.name) ||
-            DOC_PATTERN.test(file.name) ||
-            PDF_PATTERN.test(file.name)
-          ) {
-            collected.push({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) });
-            continue;
-          }
-          if (ZIP_PATTERN.test(file.name)) {
-            const { expandZip } = await import('./core/batch');
-            collected.push(...(await expandZip(new Uint8Array(await file.arrayBuffer()))));
-          }
-        }
-        if (collected.length === 0) {
+        const { collectBatchFiles } = await import('./core/batch');
+        const { files: collected, skipped } = await collectBatchFiles(files);
+        if (!collected.length && !skipped.length) {
           setError('未找到材料，请拖入 .docx / .doc / .pdf 文件或包含材料的 .zip 压缩包');
           return;
         }
+        setSkippedFiles(skipped);
         setBatchFiles(collected);
       } catch (uploadError) {
         setError(uploadError instanceof Error ? uploadError.message : '文件读取失败');
@@ -743,10 +731,11 @@ function AppShell() {
               onLoadDemoFiles={buildDemoRawFiles}
             />
           ) : nav === 'monitor' ? (
-            batchFiles.length > 0 ? (
+            batchFiles.length > 0 || skippedFiles.length > 0 ? (
               <BatchWorkspace
                 calibration={calibration}
                 files={batchFiles}
+                skippedFiles={skippedFiles}
                 initialRoster={batchRoster}
                 pack={pack}
                 onFilesChange={setBatchFiles}
@@ -759,6 +748,7 @@ function AppShell() {
                 onStartReview={handleStartReview}
                 onReset={() => {
                   setBatchFiles([]);
+                  setSkippedFiles([]);
                   setBatchRoster('');
                   setReview(null);
                   setError(null);

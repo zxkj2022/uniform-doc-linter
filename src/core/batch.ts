@@ -14,6 +14,7 @@ import {
   plagiarismMemberIds,
   type CrossFileAuditResult,
   type CrossFileMember,
+  type LongText,
 } from './crossFileAudit';
 import type {
   AppliedFix,
@@ -151,6 +152,7 @@ export async function inspectBatch(files: RawFile[], pack: RulePack, baseline?: 
   const items: BatchItem[] = [];
   for (let i = 0; i < files.length; i += 1) {
     const file = files[i];
+    if (isTemporaryFile(file.name)) continue;
     const base: BatchItem = {
       id: createId(file.name, i),
       fileName: file.name,
@@ -233,8 +235,29 @@ function formatFailureResult(
   };
 }
 
-/** Extract every `.docx` / `.doc` / `.pdf` entry from an uploaded archive. */
-export async function expandZip(bytes: Uint8Array): Promise<RawFile[]> {
+export function isTemporaryFile(path: string): boolean {
+  return path.split(/[\\/]/).some(part => /^(?:~\$|\._|__MACOSX$|\.DS_Store$|Thumbs\.db$)/i.test(part));
+}
+
+/** 先按路径过滤，再读取字节。模拟包、文件选择和拖放使用同一入口。 */
+export async function collectBatchFiles(input: readonly (File | RawFile)[]) {
+  const files: RawFile[] = [];
+  const skipped: string[] = [];
+  for (const file of input) {
+    const path = ('webkitRelativePath' in file && file.webkitRelativePath) || file.name;
+    if (isTemporaryFile(path)) {
+      skipped.push(path);
+      continue;
+    }
+    if (!/\.(docx?|pdf|zip)$/i.test(file.name)) continue;
+    const bytes = 'arrayBuffer' in file ? new Uint8Array(await file.arrayBuffer()) : file.bytes;
+    if (/\.zip$/i.test(file.name)) files.push(...await expandZip(bytes, skipped));
+    else files.push({ name: file.name, bytes });
+  }
+  return { files, skipped };
+}
+
+export async function expandZip(bytes: Uint8Array, skipped: string[] = []): Promise<RawFile[]> {
   const message = '压缩包格式损坏，请重新打包为 ZIP 后上传。';
   if (!inspectBinaryFormat(bytes, 'batch.zip').ok) throw new Error(message);
   try {
@@ -244,9 +267,13 @@ export async function expandZip(bytes: Uint8Array): Promise<RawFile[]> {
     for (const name of names) {
       const entry = zip.files[name];
       // 保留旧版 Word 和 PDF 终稿，以便逐份核验并列入退回清单。
-      if (entry.dir || !/\.(docx?|pdf)$/i.test(name)) continue;
-      const fileName = name.split('/').pop() ?? name;
-      if (name.includes('__MACOSX') || fileName.startsWith('~$')) continue;
+      if (entry.dir) continue;
+      if (isTemporaryFile(name)) {
+        skipped.push(name);
+        continue;
+      }
+      if (!/\.(docx?|pdf)$/i.test(name)) continue;
+      const fileName = name.split(/[\\/]/).pop() ?? name;
       out.push({ name: fileName, bytes: await entry.async('uint8array') });
     }
     return out;
@@ -387,34 +414,66 @@ export function describeIssue(diagnostic: Diagnostic): string {
   }
 }
 
-/** Plain-text reject list, ready to paste into a QQ / WeChat group. */
-/** 跨文件风控成员（由批审大盘从每份文档的提取结果组装）。 */
-export function crossFileMembersOf(items: BatchItem[]): CrossFileMember[] {  return items
-    .filter((item) => item.result)
-    .map((item) => {
-      const fields = item.result!.fields;
-      return {
-        id: item.id,
-        fileName: item.fileName,
-        name: fields.name?.value.trim() || extractNameFromFileName(item.fileName),
-        idCard: fields.idCard?.value.trim() ?? '',
-        phone: fields.phone?.value.trim() ?? '',
-        studentId: fields.studentId?.value.trim() ?? '',
-        reasonText: [
-          fields.reason?.value,
-          fields.deeds?.value,
-          fields.selfEvaluation?.value,
-          fields.summary?.value,
-          fields.aidReason?.value,
-          fields.applyReason?.value,
-          fields.autobiography?.value,
-          fields.researchContent?.value,
-          fields.abstract?.value,
-        ]
-          .filter((value): value is string => typeof value === 'string' && value.trim() !== '')
-          .join('\n'),
-      };
-    });
+const publicLabels = {
+  college: /^(?:所属|所在|二级)?(?:学院|院系)(?:名称|全称)?$/,
+  major: /^(?:所学|所在)?专业(?:名称|全称)?$/,
+  className: /^(?:所在班级|班级(?:名称)?|行政班|专业班级)$/,
+  majorTotal: /^(?:本)?专业(?:总)?人数$/,
+  classTotal: /^(?:本)?班级(?:总)?人数$/,
+  rankTotal: /^(?:专业[或/]班级|专业\(班级\))?总人数$/,
+  courseTotal: /^必修课(?:程)?(?:总门数|门数|总数|共)?$/,
+};
+const longLabel = /^(?:申请理由|申请原因|个人总结|自我鉴定|自我评价)$/;
+const longKeys = new Set(['reason', 'selfEvaluation', 'summary', 'aidReason', 'applyReason']);
+
+/** 同栏去重，禁止把两个短栏拼成一段长文。精确标签优先于规则包的宽松识别。 */
+export function crossFileMembersOf(items: BatchItem[]): CrossFileMember[] {
+  return items.filter(item => item.result && !item.error && !item.formatIssue).map(item => {
+    const { fields } = item.result!;
+    const caliber: NonNullable<CrossFileMember['caliber']> = {};
+    const texts: LongText[] = [];
+    function addText(label: string, value: string) {
+      const text = value.trim();
+      if (text && !texts.some(t => t.text === text)) texts.push({ label, text });
+    }
+    const keys = Object.keys(publicLabels) as (keyof typeof publicLabels)[];
+    for (const table of item.parsed?.tables ?? []) {
+      for (const row of table.rows) {
+        if (/^(?:填表说明|填写说明|示例|样例|备注)/.test(row[0]?.text.trim())) continue;
+        for (const [i, cell] of row.entries()) {
+          if (cell.continuation) continue;
+          const parts = cell.text.trim().split(/[:：\n]/, 1);
+          const label = parts[0].normalize('NFKC').replace(/\s/g, '').replace(/\((?:门|人|[^)]*字[^)]*)\)$/, '');
+          const neighbor = row[i + 1];
+          const value = cell.text.trim().slice(parts[0].length + 1).trim() || (neighbor && !neighbor.continuation ? neighbor.text.trim() : '');
+          if (longLabel.test(label)) addText(label, value);
+          if (!value || value.length > 80 || keys.some(key => publicLabels[key].test(value))) continue;
+          const key = keys.find(key => publicLabels[key].test(label));
+          if (key) caliber[key] ??= value;
+          if (/^(?:专业|班级)?(?:学习)?成绩排名(?:\/总人数)?$/.test(label)) {
+            const total = /[\/／]\s*(\d+)人?$/.exec(value)?.[1];
+            if (total) caliber[label.startsWith('专业') ? 'majorTotal' : label.startsWith('班级') ? 'classTotal' : 'rankTotal'] ??= total;
+          }
+        }
+      }
+    }
+    for (const [key, field] of Object.entries(fields)) {
+      if (longKeys.has(key) || longLabel.test(field.label)) addText(field.label, field.value);
+      const publicKey = keys.find(k => key === k || publicLabels[k].test(field.label));
+      if (!publicKey || !field.value || field.value.length > 80) continue;
+      if (field.tc && Object.values(fields).some(other => other !== field && other.tc === field.tc)) continue;
+      caliber[publicKey] ??= field.value;
+    }
+    // 评优表可能只有主要事迹，不能将它和申请理由拼接或作为第二份理由。
+    if (!texts.length && !fields.reason && fields.deeds) addText(fields.deeds.label, fields.deeds.value);
+    return {
+      id: item.id, fileName: item.fileName,
+      name: fields.name?.value.trim() || extractNameFromFileName(item.fileName),
+      idCard: fields.idCard?.value.trim() ?? '', phone: fields.phone?.value.trim() ?? '',
+      studentId: fields.studentId?.value.trim() ?? '',
+      reasonText: texts[0]?.text ?? '', texts, caliber,
+    };
+  });
 }
 
 /** 批量审阅 ≥ 2 份文档时的跨文件撞号 + 雷同风控。 */

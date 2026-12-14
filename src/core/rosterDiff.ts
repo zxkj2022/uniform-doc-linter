@@ -106,6 +106,7 @@ export interface DuplicateGroup {
   studentId: string;
   name: string;
   fileNames: string[];
+  indices: number[];
 }
 
 export interface RosterDiff {
@@ -146,34 +147,43 @@ function matches(entry: RosterEntry, submission: SubmissionRef): boolean {
 
 /** 同一学号（或同一姓名）对应 ≥ 2 份文件即视为疑似重复提交。 */
 export function findDuplicates(submissions: SubmissionRef[]): DuplicateGroup[] {
-  const groups = new Map<string, DuplicateGroup>();
-
-  for (const submission of submissions) {
-    const key = submission.studentId
-      ? `id:${submission.studentId}`
-      : submission.name
-        ? `name:${submission.name}`
-        : '';
-    if (!key) continue;
-    const existing = groups.get(key);
-    if (existing) {
-      existing.fileNames.push(submission.fileName);
-      continue;
-    }
-    groups.set(key, {
-      studentId: submission.studentId,
-      name: submission.name,
-      fileNames: [submission.fileName],
-    });
+  // 学号和姓名各建一个索引，合并由不同键串起的版本，避免同一份稿件出现两次。
+  const parent = submissions.map((_, i) => i);
+  const first = new Map<string, number>();
+  function root(i: number): number {
+    while (parent[i] !== i) i = parent[i] = parent[parent[i]];
+    return i;
   }
-
-  return [...groups.values()].filter((group) => group.fileNames.length >= 2);
+  submissions.forEach(({ studentId, name }, i) => {
+    const id = studentId.normalize('NFKC').replace(/\s/g, '').toUpperCase();
+    const person = name.replace(/\s/g, '');
+    for (const key of [id && `id:${id}`, person && `name:${person}`]) {
+      if (!key) continue;
+      const previous = first.get(key);
+      if (previous === undefined) first.set(key, i);
+      else parent[root(i)] = root(previous);
+    }
+  });
+  const groups = new Map<number, DuplicateGroup>();
+  submissions.forEach(({ studentId, name, fileName }, i) => {
+    const key = root(i);
+    let group = groups.get(key);
+    if (!group) {
+      group = { studentId, name, fileNames: [], indices: [] };
+      groups.set(key, group);
+    }
+    group.studentId ||= studentId;
+    group.name ||= name;
+    group.fileNames.push(fileName);
+    group.indices.push(i);
+  });
+  return [...groups.values()].filter(group => group.fileNames.length >= 2);
 }
 
 /** 名单与批量结果对账，输出 4 组统计。 */
 export function buildRosterDiff(items: BatchItem[], roster: RosterEntry[]): RosterDiff {
   const submissions = items.map(submissionOf);
-  const used = new Set<string>();
+  const used = new Set<SubmissionRef>();
 
   const submittedPassed: RosterDiff['submittedPassed'] = [];
   const submittedNeedsFix: RosterDiff['submittedNeedsFix'] = [];
@@ -181,13 +191,13 @@ export function buildRosterDiff(items: BatchItem[], roster: RosterEntry[]): Rost
 
   for (const entry of roster) {
     const hit = submissions.find(
-      (submission) => !used.has(submission.fileName) && matches(entry, submission),
+      (submission) => !used.has(submission) && matches(entry, submission),
     );
     if (!hit) {
       missing.push(entry);
       continue;
     }
-    used.add(hit.fileName);
+    used.add(hit);
     if (hit.passed) submittedPassed.push({ entry, submission: hit });
     else submittedNeedsFix.push({ entry, submission: hit });
   }
@@ -198,7 +208,7 @@ export function buildRosterDiff(items: BatchItem[], roster: RosterEntry[]): Rost
     submittedNeedsFix,
     missing,
     duplicates: findDuplicates(submissions),
-    unexpected: submissions.filter((submission) => !used.has(submission.fileName)),
+    unexpected: submissions.filter((submission) => !used.has(submission)),
   };
 }
 
