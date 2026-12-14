@@ -1060,15 +1060,24 @@ export const CLASS_DEMO_ROSTER: string = [...CLASS_DEMO_SUBMISSIONS, { studentId
   .map(({ studentId, name }) => `${studentId} ${name}`)
   .join('\n');
 
-export async function generateClassDemo(): Promise<{ files: RawFile[]; roster: string }> {
+export async function generateClassDemo(scenario: 'standard' | 'perspective' = 'standard'): Promise<{ files: RawFile[]; roster: string }> {
   const files = await Promise.all(CLASS_DEMO_SUBMISSIONS.map(async ({ fileName, damaged, ...student }) => {
     const name = fileName ?? `${student.studentId}-${student.name}-国家奖学金申请表.docx`;
+    const values = baseValues(student);
+    if (scenario === 'perspective') {
+      values.college = student.name === '陆知行' ? '机电学院' : '机电工程学院';
+      values.className = '机械工程2401班';
+      if (student.name === '周予安') {
+        values.reason = [LONG_REASON[0], LONG_REASON[1].replace('学习委员', '班长'), LONG_REASON[2], '我还参与了校内设备维护志愿服务。'];
+      }
+    }
     // 文件头不含 ZIP 魔数，仍可从规范文件名对账。
     const bytes = damaged ? new Uint8Array(40) : await buildDemoDocx({
-      fileName: name, title: FORM_TITLE, values: baseValues(student), splitRuns: true,
+      fileName: name, title: FORM_TITLE, values, splitRuns: true,
     });
     return { name, bytes };
   }));
+  if (scenario === 'perspective') files.push({ name: '~$陆知行-奖学金申请表.docx', bytes: new Uint8Array() });
   return { files, roster: CLASS_DEMO_ROSTER };
 }
 
