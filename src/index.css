@@ -165,6 +165,23 @@
   }
 }
 
+td[data-paste-shading] {
+  background-image: repeating-linear-gradient(135deg, rgb(71 85 105 / 0.075) 0 1px, transparent 1px 5px);
+}
+
+td[data-paste-shading]::before {
+  content: '';
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #64748b;
+  box-shadow: 0 0 0 1px white;
+  pointer-events: none;
+}
+
 .cell-preview {
   background-color: var(--signal-soft);
 }

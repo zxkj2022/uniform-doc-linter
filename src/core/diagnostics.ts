@@ -18,6 +18,15 @@ export const SEVERITY_LABEL: Record<Severity, string> = {
   pass: '已通过',
 };
 
+export const categories = ['格式排版', '逻辑算术', '隐形暗雷'] as const;
+export type IssueCategory = typeof categories[number];
+
+export function categoryOf(issue: Diagnostic): IssueCategory {
+  if ((issue.evidence?.type === 'layer' && issue.evidence.layer !== 'table') || /^(PASTE_|BLIND_|AUTHOR_METADATA_|TRACK_CHANGES_|COMMENTS_|PLACEHOLDER_|RED_TEMPLATE_)/.test(issue.code)) return '隐形暗雷';
+  if (issue.layer === 'cross' || issue.evidence?.type === 'timeline' || (issue.layer !== 'layout' && issue.evidence?.type === 'formula') || /^(POLITICAL_INVALID|BUDGET_|THESIS_DATE_|INTERNSHIP_RANGE_)/.test(issue.code)) return '逻辑算术';
+  return '格式排版';
+}
+
 const SEVERITY_RANK: Record<Severity, number> = { error: 0, warning: 1, pass: 2 };
 const LAYER_RANK: Record<DiagnosticLayer, number> = { file: 0, layout: 1, field: 2, cross: 3 };
 

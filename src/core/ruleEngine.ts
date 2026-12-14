@@ -16,19 +16,20 @@ import {
   findDetailTables,
   findLabelCells,
   invalidDocxArchive,
-  normalizeBlindTerms,
+  auditBlindLayers,
   probeCoreAuthors,
   probePhotoCells,
   probeRedTemplateHints,
   probeRevisions,
   probeTrailingEmptyParagraphs,
   probeWordStories,
-  scanBlindLeaks,
   scanOuterHeaderSlots,
-  type BlindLeak,
   type RevisionProbe,
 } from './docxEngine';
 import { descendantElements } from './dom';
+import { studentChecks } from './studentChecks';
+import { pageChecks } from './pageChecks';
+import { pasteChecks } from './pasteChecks';
 import {
   describeTemplate,
   FILE_NAME_SEPARATORS,
@@ -460,6 +461,12 @@ function checkYearMonthField(
   });
 }
 
+const ETHNIC_ALIASES: Record<string, string> = {
+  回民: '回族', 维族: '维吾尔族', 蒙族: '蒙古族', 藏民: '藏族', 鲜族: '朝鲜族',
+  汉人: '汉族', 蒙古人: '蒙古族', 满人: '满族', 满洲族: '满族', 哈族: '哈萨克族',
+  壮人: '壮族', 苗民: '苗族', 彝人: '彝族', 维吾尔人: '维吾尔族',
+};
+
 function checkField(
   pack: RulePack,
   field: FieldRule,
@@ -570,15 +577,16 @@ function checkField(
         });
         return;
       }
-      const completed = `${normalized}${suffix}`;
+      const alias = ETHNIC_ALIASES[normalized];
+      const completed = alias ?? `${normalized}${suffix}`;
       if (pack.ethnicGroups.includes(completed)) {
         out.add({
           ...base,
-          code: 'ETHNIC_MISSING_SUFFIX',
+          code: alias ? 'ETHNIC_ALIAS' : 'ETHNIC_MISSING_SUFFIX',
           layer: 'field',
           severity: 'error',
           expected: completed,
-          message: `民族缺少“${suffix}”字，应写全称“${completed}”`,
+          message: alias ? `“${value}”是俗称，民族全称为“${completed}”` : `民族缺少“${suffix}”字，应写全称“${completed}”`,
           autoFixable: true,
           fix: { type: 'cellText', fieldKey: field.key, newValue: completed },
         });
@@ -597,6 +605,17 @@ function checkField(
     }
 
     case 'political': {
+      const status = value.replace(/\s/g, '');
+      if (/^(?:入党积极分子|(?:党员)?发展对象|积极分子|预备)$/.test(status)) {
+        const probation = status === '预备';
+        out.add({
+          ...base, code: 'POLITICAL_INVALID', layer: 'field', severity: 'error', autoFixable: false,
+          expected: probation ? '请核实身份，确为预备党员时填写「中共预备党员」' : '请按实际身份填写「共青团员」或「群众」',
+          message: probation ? '「预备」不是规范全称，不能据此确定你的政治面貌。'
+            : `按学籍和党务规范，「${status}」是入党培养阶段，不属于法定政治面貌。`,
+        });
+        return;
+      }
       const allowed = field.allowedValues ?? [];
       if (allowed.includes(value)) {
         out.add({
@@ -1090,6 +1109,8 @@ export const PLACEHOLDER_RULES: readonly { re: RegExp; reason: string }[] = [
     re: /[（(][^）)]{0,60}(此处|简述|填写|不少于|不得少于|请写|如实填写)[^）)]{0,60}[）)]/g,
     reason: '括号里的模板提示语没删干净',
   },
+  { re: /(?:请)?点击(?:此处|这里)(?:或轻触此处)?输入(?:文字|文本|内容)?[。.]?|此处不少于\s*\d*\s*字?|[（(]\s*可另附页\s*[）)]/g, reason: '仍有模板输入提示' },
+  { re: /202[XxＸｘ]年(?:[xXＸｘ_ ]+月(?:[xXＸｘ_ ]+日)?)?/g, reason: '年份仍是模板示例' },
   { re: /(请填写|此处填写|此处简述|请在此处)[^。\n]{0,40}/g, reason: '模板提示语没删干净' },
   { re: /(?:^|[\s，,。；;])如[：:][^\n。；;]{0,20}/g, reason: '示例文字「如：…」没换成真实内容' },
   { re: /(?:^|[\s，,。；;])例[：:][^\n。；;]{0,20}/g, reason: '示例文字「例：…」没换成真实内容' },
@@ -1230,15 +1251,26 @@ function checkPlaceholderResidual(
     if (!hit) continue;
 
     const cleaned = stripPlaceholderText(value);
+    // 已填写表的「班级 XXX」沿用原有手动补填规则。其他占位语要求同格有学生正文。
+    const table = parsed.tables[tableIndex - 1];
+    const classPending = /^x{3,}$/i.test(value) && table.rows[cell.row - 1].some((item) => item.text.trim() === '班级')
+      && table.rows.flat().some((item) => /^\d{8,18}$/.test(item.text));
+    const content = cleaned.replace(/[（(][^）)]*[）)]/g, '').replace(/[\s，。；：:、_（）()×-]/g, '');
+    if (!classPending) {
+      if (!content || /(?:填报|填写|说明|签字|盖章|签名|不超过|要求|如有|^请|^注|^\[|年月日$|^[Xx]族$|^[Xx年月日]+$)/.test(content)) continue;
+      if (/^(?:姓名|班级|户口|专业|申请理由|备注|主要事迹|日期|个人简历|自我鉴定|个人陈述|.*(?:情况|意见|记录|理由|信息|专业|总人数|来源类型))$/.test(content)) continue;
+      if (/[Xx]{2,}|例如|格式如|按时间|[如例][：:]|只可选择/.test(value.replace(/[（(][^）)]*[）)]/g, '')) || /只可选择/.test(value)) continue;
+      if (/^(?:[年月日]|\d{1,2}[月日]|[XxＸｘ]+[月日])+$/.test(content)) continue;
+    }
     const coordinate = coordinateLabel(tableIndex, cell.row, cell.col);
     const location = { tableIndex, row: cell.row, col: cell.col };
-    const canClean = cleaned !== value && cleaned !== '';
+    const canClean = cleaned !== value && cleaned !== '' && !/202[XxＸｘ]年/.test(value) && !cleaned.includes('\n');
 
     out.add({
       code: 'PLACEHOLDER_RESIDUAL',
       layer: 'field',
       severity: 'warning',
-      title: '模板占位废话',
+      title: '模板提示未删净',
       coordinate,
       location,
       originalValue: value,
@@ -1590,7 +1622,6 @@ function checkOuterHeader(parsed: ParsedDocx, out: DiagnosticCollector): void {
 }
 
 const KEY_COLUMN_SKIP = /备注|说明|意见|签字|盖章|照片|序号/;
-const TIMELINE_COLUMN = /起止时间|起止年月|起止日期|在校时间|工作时间|时间/;
 const AMOUNT_COLUMN = /金额|预算|经费|支出|收入/;
 const TEAM_ID_COLUMN = /学号/;
 
@@ -1616,10 +1647,6 @@ function parseMonthPoints(raw: string): MonthPoint[] {
     if (month >= 1 && month <= 12) points.push({ year, month });
   }
   return points;
-}
-
-function monthIndexOf(point: MonthPoint): number {
-  return point.year * 12 + point.month;
 }
 
 function parseAmount(raw: string): number | null {
@@ -1688,47 +1715,6 @@ function checkDetailTables(
             originalValue: cell.text,
             expected: pack.studentId.patternDescription,
             message: `团队成员学号「${cell.text}」不是 ${pack.studentId.patternDescription}`,
-            autoFixable: false,
-          });
-        }
-      }
-    }
-
-    if (detail.kind === 'resume') {
-      const timeColumn = detail.columns.find((column) => TIMELINE_COLUMN.test(column.label));
-      if (timeColumn) {
-        const records = detail.dataRows
-          .map((row) => {
-            const cell = row.cells.find((item) => item.col === timeColumn.col);
-            const points = cell ? parseMonthPoints(cell.text) : [];
-            if (points.length === 0) return null;
-            return {
-              row: row.row,
-              start: points[0],
-              end: points.length > 1 ? points[points.length - 1] : null,
-            };
-          })
-          .filter((item): item is { row: number; start: MonthPoint; end: MonthPoint | null } => item !== null)
-          .sort((a, b) => monthIndexOf(a.start) - monthIndexOf(b.start));
-
-        for (let i = 1; i < records.length; i += 1) {
-          const previous = records[i - 1];
-          const current = records[i];
-          if (!previous.end) continue;
-          const gap = monthIndexOf(current.start) - monthIndexOf(previous.end);
-          if (gap <= 4) continue;
-          out.add({
-            code: 'TIMELINE_GAP_WARNING',
-            layer: 'field',
-            severity: 'warning',
-            title: '简历时间断档',
-            coordinate: coordinateLabel(detail.tableIndex, current.row, timeColumn.col),
-            location: { tableIndex: detail.tableIndex, row: current.row, col: timeColumn.col },
-            originalValue: `${previous.end.year}.${String(previous.end.month).padStart(2, '0')} → ${
-              current.start.year
-            }.${String(current.start.month).padStart(2, '0')}`,
-            expected: '相邻经历间隔不超过 4 个月',
-            message: `第 ${previous.row} 行与第 ${current.row} 行之间断档 ${gap} 个月`,
             autoFixable: false,
           });
         }
@@ -2030,15 +2016,6 @@ export interface DeepAuditOptions {
   blindTerms?: readonly string[];
 }
 
-const BLIND_WHERE_LABEL: Record<BlindLeak['where'], string> = {
-  body: '正文',
-  table: '表格',
-  header: '页眉',
-  footer: '页脚',
-  comment: '批注',
-  core: '文档作者元数据',
-};
-
 /**
  * 需要读取 ZIP 其他部件的深度审计：残留批注 + 盲审反向隐私合规。
  * 同步的 `validateDocument` 不变，额外诊断通过 `withExtraDiagnostics` 合并。
@@ -2085,6 +2062,7 @@ export async function auditDocumentDeep(
       layer: 'file',
       severity: pack.features?.blindReview ? 'error' : 'warning',
       title: '文档作者信息未清空',
+      evidence: { type: 'layer', layer: 'core', text: 'core.xml · 作者 / 最后修改者' },
       coordinate: '',
       originalValue: authors.map((node) => node.localName === 'creator' ? '作者（creator）' : '最后修改者（lastModifiedBy）').join('、'),
       expected: '文档属性中的作者和最后修改者为空',
@@ -2095,23 +2073,7 @@ export async function auditDocumentDeep(
   }
 
   if (pack.features?.blindReview) {
-    const terms = normalizeBlindTerms(options.blindTerms ?? []);
-    if (terms.length > 0) {
-      const leaks = await scanBlindLeaks(parsed.zip, terms);
-      for (const leak of leaks) {
-        out.add({
-          code: 'BLIND_REVIEW_LEAK',
-          layer: 'field',
-          severity: 'error',
-          title: `盲审泄露 · ${leak.term}`,
-          coordinate: leak.coordinate,
-          originalValue: leak.snippet,
-          expected: '盲审材料中不得出现姓名 / 学号 / 导师 / 学院信息',
-          message: `${BLIND_WHERE_LABEL[leak.where]}（${leak.part}）出现敏感词「${leak.term}」`,
-          autoFixable: false,
-        });
-      }
-    }
+    for (const issue of await auditBlindLayers(parsed, options.blindTerms ?? [])) out.add(issue);
   }
 
   return out.all();
@@ -2200,6 +2162,9 @@ export function validateDocument(parsed: ParsedDocx, pack: RulePack, baseline?: 
   checkCleanTable(parsed, out);
   checkOuterHeader(parsed, out);
   checkDetailTables(parsed, pack, out);
+  for (const issue of studentChecks(parsed, pack, (value) => checkIdCard(value, pack).valid)) out.add(issue);
+  for (const issue of pasteChecks(parsed, baseline)) out.add(issue);
+  for (const issue of pageChecks(parsed, baseline)) out.add(issue);
 
   // v1.5.1 · 场景深度校验
   if (pack.features?.internshipRange) checkInternshipRange(parsed, fields, out);

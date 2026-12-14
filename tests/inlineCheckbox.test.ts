@@ -71,6 +71,21 @@ describe('CHECKBOX_UNSELECTED 的统计边界', () => {
     });
   });
 
+  it.each([
+    '<w:sdt><w:sdtPr><w14:checkbox><w14:checked w14:val="on"/></w14:checkbox></w:sdtPr><w:sdtContent><w:p/></w:sdtContent></w:sdt>',
+    '<w:p><w:sdt><w:sdtPr><w14:checkbox><w14:checked w14:val="true"/></w14:checkbox></w:sdtPr><w:sdtContent/></w:sdt></w:p>',
+    '<w:p><w:r><w:fldChar w:fldCharType="begin"><w:ffData><w:checkBox><w:default w:val="on"/></w:checkBox></w:ffData></w:fldChar></w:r></w:p>',
+    '<w:p><w:r><w:ffData><w:checkBox><w:checked/></w:checkBox></w:ffData></w:r></w:p>',
+    '<w:p><w:r><w:sym w:font="Wingdings" w:char="F0FC"/></w:r></w:p>',
+    '<w:p><w:r><w:sym w:font="Segoe UI Symbol" w:char="2611"/></w:r></w:p>',
+  ])('原生控件读取已选状态且不触发漏勾选 #%#', async (box) => {
+    const parsed = await parseDocx(await docx(table(box + paragraph('□乙□丙'))), fileName);
+    const cell = parsed.tables[0].rows[0][0];
+    expect(cell.text).toContain('☑');
+    expect(scanCellCheckboxes(cell.tc)[0].checked).toBe(true);
+    expect(warnings(parsed)).toEqual([]);
+  });
+
   it('连续无标签的两个空框也预警', async () => {
     const parsed = await parseDocx(await docx(paragraph('☐☐') + table(paragraph('□□'))), fileName);
     const issues = warnings(parsed);

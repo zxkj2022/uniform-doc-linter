@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { MoveHorizontal } from 'lucide-react';
+import { Layers, MoveHorizontal } from 'lucide-react';
+import { pageStatus } from '../core/pageChecks';
 import { cellKey } from '../core/diagnostics';
 import {
   coordinateLabel,
@@ -140,6 +141,15 @@ export function TablePreview({
     return map;
   }, [diagnostics, numbers]);
 
+  const hiddenLayers = useMemo(() => {
+    const layers = { header: '页眉', footer: '页脚', textbox: '文本框', app: 'app.xml', core: 'core.xml', custom: 'custom.xml' };
+    return Object.entries(layers).flatMap(([layer, label]) => {
+      const hits = diagnostics.filter(d => d.severity !== 'pass' && d.evidence?.type === 'layer' && d.evidence.layer === layer);
+      const count = hits.reduce((n, { evidence }) => n + (evidence?.type === 'layer' ? evidence.count ?? 1 : 1), 0);
+      return hits.length ? [{ label, hits, count }] : [];
+    });
+  }, [diagnostics]);
+
   const activeDiagnostic = useMemo(
     () => diagnostics.find((item) => item.id === activeId) ?? null,
     [diagnostics, activeId],
@@ -218,6 +228,7 @@ export function TablePreview({
   const renderCell = (tableIndex: number, cell: CellModel) => {
     const key = cellKey(tableIndex, cell.row, cell.col);
     const issue = issuesByCell.get(key);
+    const shaded = issue?.items.some(item => item.diagnostic.code === 'PASTE_SHADING');
     const isLabel = labelCells.has(cell.tc);
     const isActive =
       !!activeDiagnostic?.location &&
@@ -285,7 +296,8 @@ export function TablePreview({
         }}
         data-prefilled={profileKeys?.includes(key) || undefined}
         style={profileKeys?.includes(key) ? { backgroundColor: '#e9f9fc' } : undefined}
-        title={profileKeys?.includes(key) ? '档案预填，请核对' : editable ? '双击或按 Enter 可原地改字' : undefined}
+        data-paste-shading={shaded || undefined}
+        title={shaded ? '含网页/AI 复制底纹，打印发灰' : profileKeys?.includes(key) ? '档案预填，请核对' : editable ? '双击或按 Enter 可原地改字' : undefined}
         className={[
           'relative border border-slate-300 px-2 py-1.5 align-middle text-[13px] leading-[1.45] whitespace-pre-wrap break-words',
           issue ? 'pr-5' : '',
@@ -342,7 +354,7 @@ export function TablePreview({
         )}
         {issue && (
           <span
-            className={`absolute right-0 top-0 rounded-bl px-1 font-mono text-[10px] font-medium leading-4 text-white ${
+            className={`absolute right-0 ${shaded ? 'bottom-0 rounded-tl' : 'top-0 rounded-bl'} px-1 font-mono text-[10px] font-medium leading-4 text-white ${
               issue.severity === 'error' ? 'bg-error' : 'bg-warning'
             }`}
           >
@@ -382,6 +394,22 @@ export function TablePreview({
         </span>
       </div>
 
+      {hiddenLayers.length > 0 && (
+        <div role="group" aria-label="文档透视" className="thin-scroll flex shrink-0 items-center gap-1.5 overflow-x-auto whitespace-nowrap border-b border-line bg-surface/80 px-4 py-1.5 text-2xs text-muted">
+          <Layers aria-hidden className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} />
+          <span className="mr-1">文档透视</span>
+          {hiddenLayers.map(({ label, count, hits }) => {
+            const current = hits.findIndex(hit => hit.id === activeId);
+            return (
+              <button key={label} type="button" aria-pressed={current >= 0}
+                onClick={() => onSelect(hits[(current + 1) % hits.length])}
+                className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2 py-1 font-medium text-ink transition-colors hover:border-accent/50 aria-pressed:border-accent/40 aria-pressed:bg-accent/[0.06] aria-pressed:text-accent">
+                {label}<span className="font-mono tabular-nums text-amber-700">{count}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
       <div className="thin-scroll flex-1 overflow-auto px-3 py-4 sm:px-6">
         <div className="card-surface mx-auto w-full max-w-[900px] p-4 sm:p-6">
           {parsed.blocks.map((block, index) => {
@@ -406,6 +434,7 @@ export function TablePreview({
             const table = parsed.tables.find((item) => item.index === block.tableIndex);
             if (!table) return null;
             const total = table.colWidths.reduce((sum, width) => sum + width, 0);
+            const page = pageStatus(table);
 
             return (
               <div key={`t-${table.index}`} className="mb-4">
@@ -439,8 +468,11 @@ export function TablePreview({
                     className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-canvas to-transparent sm:hidden"
                   />
                 </div>
-                <p className="mt-1 font-mono text-2xs text-muted">
+                <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-2xs tabular-nums text-muted">
                   Table {table.index} · {table.rows.length} 行 × {table.columnCount} 列
+                  <span className={`rounded-full border px-2 py-0.5 ${page.abnormal ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-line bg-canvas'}`}>
+                    {page.label}
+                  </span>
                 </p>
               </div>
             );
