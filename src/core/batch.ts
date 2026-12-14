@@ -455,9 +455,40 @@ export function crossRiskMemberIds(result: CrossFileAuditResult): {
   };
 }
 
+interface MemberIdentity {
+  name: string;
+  studentId: string;
+}
+
+export function batchMember(item: BatchItem): MemberIdentity {
+  const fields = item.result?.fields;
+  const name = fields?.name?.value.trim() || extractNameFromFileName(item.fileName);
+  let studentId = fields?.studentId?.value.trim() || '';
+  if (!studentId && !item.parsed && !item.readOnly) {
+    // 仅作班委核对用，不把文件名猜测值写进学生原表。排除手机号和身份证号。
+    studentId = item.fileName.match(/(?<!\d)(?!1[3-9]\d{9}(?!\d))\d{8,16}(?!\d)/)?.[0] ?? '';
+  }
+  return { name, studentId };
+}
+
+export function reminderMentioner(members: MemberIdentity[]) {
+  const idsByName = new Map<string, Set<string>>();
+  for (const { name, studentId } of members) {
+    const ids = idsByName.get(name) ?? new Set<string>();
+    ids.add(studentId);
+    idsByName.set(name, ids);
+  }
+  return ({ name, studentId }: MemberIdentity) => {
+    const duplicate = (idsByName.get(name)?.size ?? 0) > 1;
+    const suffix = name && duplicate && studentId ? `（学号尾号 ${studentId.slice(-4)}）` : '';
+    return `@${name || studentId || '未识别姓名'}${suffix}`;
+  };
+}
+
 export function buildRejectMessage(
   items: BatchItem[],
   crossAudit?: CrossFileAuditResult,
+  missing: MemberIdentity[] = [],
 ): string {
   const failed = items.filter((item) => item.result && rejectIssues(item.result).length > 0);
   if (failed.length === 0 && (!crossAudit || (crossAudit.collisions.length === 0 && crossAudit.plagiarism.length === 0))) {
@@ -470,15 +501,10 @@ export function buildRejectMessage(
     '',
   ];
 
+  const mention = reminderMentioner([...items.map(batchMember), ...missing]);
   for (const item of failed) {
-    const result = item.result!;
-    // A file that could not be opened has no fields — fall back to the name.
-    const name =
-      result.fields.name?.value.trim() ||
-      extractNameFromFileName(item.fileName) ||
-      '未识别姓名';
-    const issues = rejectIssues(result).map((d, index) => `${index + 1}. ${describeIssue(d)}`);
-    lines.push(`@${name}：${issues.join('；')}`);
+    const issues = rejectIssues(item.result!).map((d, index) => `${index + 1}. ${describeIssue(d)}`);
+    lines.push(`${mention(batchMember(item))}：${issues.join('；')}`);
   }
 
   if (crossAudit && (crossAudit.collisions.length > 0 || crossAudit.plagiarism.length > 0)) {

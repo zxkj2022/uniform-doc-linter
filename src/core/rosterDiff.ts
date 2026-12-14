@@ -6,7 +6,7 @@
  *
  * 匹配优先级：学号精确匹配 → 学号缺失时按姓名匹配。全程不联网、不落盘。
  */
-import { collectRejectIssues, extractNameFromFileName } from './batch';
+import { batchMember, collectRejectIssues, reminderMentioner } from './batch';
 import type { BatchItem } from './batch';
 
 /* ------------------------------------------------------------------ */
@@ -127,9 +127,7 @@ export interface RosterDiff {
 
 function submissionOf(item: BatchItem): SubmissionRef {
   const result = item.result;
-  const studentId = result?.fields.studentId?.value.trim() ?? '';
-  const name =
-    result?.fields.name?.value.trim() || extractNameFromFileName(item.fileName) || '';
+  const { studentId, name } = batchMember(item);
   const issues = result ? collectRejectIssues(result) : [];
   return {
     id: item.id,
@@ -229,12 +227,14 @@ export interface ReminderOptions {
 export function buildMissingReminder(
   missing: RosterEntry[],
   options: ReminderOptions,
+  submitted: BatchItem[] = [],
 ): string {
   if (missing.length === 0) {
     return `【未交提醒】《${options.formName}》全班已全部提交，无需催交。`;
   }
   const deadline = options.deadline?.trim() || '截止前';
-  const mentions = missing.map((entry) => `@${entry.name || entry.studentId}`).join(' ');
+  const mention = reminderMentioner([...submitted.map(batchMember), ...missing]);
+  const mentions = missing.map(mention).join(' ');
   return `【未交提醒】以下 ${missing.length} 位同学尚未提交《${options.formName}》，请于${deadline}提交：${mentions}`;
 }
 

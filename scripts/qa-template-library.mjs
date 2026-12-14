@@ -44,9 +44,29 @@ try {
   await page.getByRole('button', { name: new RegExp(`标准空表与避坑指南.*${Object.keys(index.scenario_counts).length} 大场景 · ${index.total_files} 份全国真实高校/省级标准空表`) }).waitFor();
   await entry.click();
   await button(/一键下载标准/).waitFor();
+  assert.match(await modal.innerText(), /常见退回意见：/);
+  assert.doesNotMatch(await modal.innerText(), /常见退回意见：\s*常见退回意见：/);
   await button('高校 / 省级标准空表').click();
   await list.waitFor();
   assert.equal(await list.locator('li').count(), 90);
+  const categories = modal.getByRole('navigation', { name: '按场景筛选' });
+  const rect = await search.boundingBox();
+  const grid = await categories.boundingBox();
+  assert(Math.abs(rect.x + rect.width - grid.x - grid.width) <= 1);
+  const actions = list.getByRole('group', { name: '空表操作' }).first();
+  const singleLine = async () => {
+    assert.equal(await actions.getByRole('button').count(), 3);
+    const centers = await actions.getByRole('button').evaluateAll(nodes => nodes.map(node => {
+      const { y, height } = node.getBoundingClientRect();
+      return y + height / 2;
+    }));
+    assert(Math.max(...centers) - Math.min(...centers) < 1);
+  };
+  await singleLine();
+  await actions.getByRole('button', { name: '更多操作' }).click();
+  await button('预览结构').waitFor();
+  await page.keyboard.press('Escape');
+  await singleLine();
   await noOverflow();
   for (const [category, count] of Object.entries(index.scenario_counts)) {
     await modal.getByRole('navigation', { name: '按场景筛选' }).getByRole('button', { name: new RegExp(category.slice(3)) }).click();
@@ -67,7 +87,9 @@ try {
   assert.equal(requests.length, 1);
   await button(/^全部场景/).click();
   await search.fill('中国美术学院');
-  await button('载入结构预览').click();
+  await button('更多操作').click();
+  await button('设为校准空表').waitFor();
+  await button('预览结构').click();
   await modal.getByText(/China Academy of Art/).first().waitFor();
   assert.equal(await modal.locator('table').count(), 1);
   assert.equal(await modal.locator('table tr').count(), 10);
@@ -77,7 +99,9 @@ try {
   await search.fill('西北农林科技大学 开题报告');
   assert.equal(requests.length, 2);
   assert(!requests.some((path) => path.includes('西北农林科技大学')));
-  await button('载入结构预览').click();
+  await button('更多操作').click();
+  await button('设为校准空表').waitFor();
+  await button('预览结构').click();
   await modal.getByText('只读结构预览').waitFor();
   assert.equal(requests.length, 3);
   assert.match(requests[2], /西北农林科技大学_本科生毕业论文开题报告/);
@@ -90,10 +114,13 @@ try {
   await search.fill('');
   await modal.getByRole('combobox').selectOption('08_盲审脱敏与送审');
   assert.equal(await list.locator('li').count(), 3);
+  await singleLine();
   await noOverflow();
   assert(await list.evaluate((el) => el.scrollWidth <= el.clientWidth));
   await search.fill('苏州大学');
-  await button('载入结构预览').click();
+  await button('更多操作').click();
+  await button('设为校准空表').waitFor();
+  await button('预览结构').click();
   await modal.getByText('10 个表格').waitFor();
   assert.equal(await modal.locator('table').count(), 10);
   await noOverflow();
@@ -129,7 +156,7 @@ try {
     await checkScore(before);
     await button(/重做上一步/).click();
     await checkScore(after);
-    const file = await download(button(/下载规范 .docx/));
+    const file = await download(button('导出 .docx'));
     if (process.env.DOCX_OUT) {
       const { writeFile } = await import('node:fs/promises');
       await writeFile(join(process.env.DOCX_OUT, file.name), file.bytes);

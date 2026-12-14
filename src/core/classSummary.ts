@@ -1,5 +1,5 @@
 import JSZip from 'jszip';
-import { applyStudentIdOutliers, collectRejectIssues, describeIssue, extractNameFromFileName, type BatchItem } from './batch';
+import { applyStudentIdOutliers, batchMember, collectRejectIssues, describeIssue, reminderMentioner, type BatchItem } from './batch';
 import { fixDocument, inspectBytesDeep } from './pipeline';
 import type { RosterEntry } from './rosterDiff';
 import { profileCells } from './studentProfile';
@@ -57,28 +57,27 @@ export function buildClassSummaryCsv(rows: readonly SummaryRow[]): string {
 
 export function buildPendingReminder(items: BatchItem[], missing: RosterEntry[]) {
   const people = new Map<string, { name: string; studentId: string; issues: Set<string> }>();
-  const names = new Map<string, number>();
   function add(name: string, studentId: string, issues: string[]) {
     const key = studentId ? `id:${studentId}` : `name:${name}`;
     let person = people.get(key);
     if (!person) {
       person = { name, studentId, issues: new Set() };
       people.set(key, person);
-      names.set(name, (names.get(name) ?? 0) + 1);
     }
     issues.forEach(issue => person.issues.add(issue));
   }
   for (const item of items) {
-    const name = item.result?.fields.name?.value.trim() || extractNameFromFileName(item.fileName) || item.fileName;
-    add(name, item.result?.fields.studentId?.value.trim() ?? '', pending(item));
+    const { name, studentId } = batchMember(item);
+    add(name || item.fileName, studentId, pending(item));
   }
   for (const { name, studentId } of missing) {
     add(name || studentId, studentId, ['缺交，请补交材料']);
   }
-  const lines = [...people.values()].filter(person => person.issues.size).map(({ name, studentId, issues }) => {
-    const suffix = names.get(name)! > 1 && studentId ? `（学号尾号 ${studentId.slice(-4)}）` : '';
-    return `@${name}${suffix}：${[...issues].join('；')}`;
-  });
+  const members = [...people.values()];
+  const mention = reminderMentioner(members);
+  const lines = members.filter(person => person.issues.size).map(person =>
+    `${mention(person)}：${[...person.issues].join('；')}`,
+  );
   return { count: lines.length, message: lines.length ? `【催改清单】请补填或补交材料\n${lines.join('\n')}` : '已全部通过，无需补填或补交。' };
 }
 

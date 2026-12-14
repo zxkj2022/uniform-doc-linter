@@ -8,6 +8,7 @@ import {
   X,
   Copy,
   FileSpreadsheet,
+  Info,
   Loader2,
   RotateCcw,
   ShieldAlert,
@@ -15,6 +16,7 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  batchMember,
   classPerspective,
   buildRejectMessage,
   computeStats,
@@ -46,7 +48,7 @@ import {
 } from '../core/rosterDiff';
 import { useBatch } from '../hooks/useBatch';
 import { usePrivacyMask } from '../hooks/usePrivacyMask';
-import type { ParsedDocx, RulePack, SourceFile } from '../types';
+import type { BinaryFormatCode, ParsedDocx, RulePack, SourceFile } from '../types';
 import { RosterExportPanel } from './RosterExportPanel';
 import { Button, Segmented, SeverityChip } from './ui';
 import { CircularProgress } from './CircularProgress';
@@ -76,6 +78,8 @@ export interface ReviewMember {
   passed: boolean;
 }
 
+const memberColumns = 'md:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_8%_8%_11%_172px]';
+
 type Filter = 'all' | 'failed';
 type BatchTab = 'risk' | 'roster' | 'reject';
 
@@ -91,10 +95,82 @@ async function copyText(text: string): Promise<boolean> {
     area.style.opacity = '0';
     document.body.appendChild(area);
     area.select();
-    const ok = document.execCommand('copy');
-    area.remove();
-    return ok;
+    try {
+      return document.execCommand('copy');
+    } catch {
+      return false;
+    } finally {
+      area.remove();
+    }
   }
+}
+
+const formatLabels: Record<BinaryFormatCode, string> = {
+  OK: '格式正常',
+  LEGACY_DOC_FORMAT: '旧版 Word 文档',
+  ENCRYPTED_DOCX: '文档已加密',
+  FAKE_DOCX_FORMAT: '扩展名与格式不符',
+  INVALID_OOXML_ARCHIVE: '文件格式损坏',
+  PDF_FORMAT: 'PDF 文档',
+};
+
+function CopyListButton({ text, label, disabled }: { text: string; label: string; disabled?: boolean }) {
+  const [copied, setCopied] = useState(false);
+  const { toast } = useToast();
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  const Icon = copied ? Check : Copy;
+  return (
+    <Button size="sm" variant="primary" className="ml-auto min-w-28" disabled={disabled || copied}
+      onClick={async () => {
+        if (await copyText(text)) setCopied(true);
+        else toast('复制失败，请检查浏览器剪贴板权限', 'warning');
+      }}
+      icon={<Icon className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden />}>
+      <span aria-live="polite">{copied ? '已复制' : label}</span>
+    </Button>
+  );
+}
+
+function SkippedFiles({ paths, masked }: { paths: string[]; masked: boolean }) {
+  const [state, setState] = useState<'closed' | 'preview' | 'pinned'>('closed');
+  const root = useRef<HTMLDivElement>(null);
+  const open = state !== 'closed';
+  useEffect(() => {
+    if (!open) return;
+    const dismiss = (e: PointerEvent) => {
+      if (!root.current?.contains(e.target as Node)) setState('closed');
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setState('closed');
+    };
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [open]);
+  const preview = () => setState(s => s === 'closed' ? 'preview' : s);
+  return (
+    <div ref={root} className="relative col-span-full justify-self-end self-start xl:col-span-1"
+      onMouseEnter={preview} onMouseLeave={() => setState(s => s === 'preview' ? 'closed' : s)}
+      onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setState('closed'); }}>
+      <button type="button" aria-expanded={open} aria-controls="skipped-list" aria-describedby={open ? 'skipped-list' : undefined}
+        className="inline-flex items-center gap-1.5 rounded-full bg-canvas px-2.5 py-1.5 text-2xs text-muted hover:text-accent focus-visible:ring-2 focus-visible:ring-accent"
+        onFocus={preview} onClick={() => setState(state === 'pinned' ? 'closed' : 'pinned')}>
+        <Info className="h-3.5 w-3.5" aria-hidden />已静默过滤 {paths.length} 个临时/系统文件
+      </button>
+      <div id="skipped-list" hidden={!open} role="tooltip" className="absolute right-0 z-20 w-64 max-w-[76vw] pt-1.5">
+        <ul tabIndex={0} className="thin-scroll max-h-48 overflow-auto rounded-lg border border-line bg-surface p-3 text-xs leading-relaxed text-ink shadow-lg">
+          {paths.map((path, index) => <li className="break-all" key={index}>{masked ? `临时/系统文件 ${index + 1}` : path}</li>)}
+        </ul>
+      </div>
+    </div>
+  );
 }
 
 export function BatchWorkspace({
@@ -128,7 +204,7 @@ export function BatchWorkspace({
   }, [items, onAutoDetect]);
   const [filter, setFilter] = useState<Filter>('all');
   const [focusKey, setFocusKey] = useState('');
-  const [compare, setCompare] = useState<PlagiarismPair>();
+  const [compareIndex, setCompareIndex] = useState<number>();
   const [includeCaliber, setIncludeCaliber] = useState(false);
   const [includeSimilar, setIncludeSimilar] = useState(false);
   const [batchTab, setBatchTab] = useState<BatchTab>(initialRoster ? 'roster' : 'risk');
@@ -204,10 +280,10 @@ export function BatchWorkspace({
     const extra = reviewReminder(includeCaliber ? audit.calibers : [], includeSimilar ? audit.plagiarism : []);
     return extra ? `${message}\n\n${extra}` : message;
   }
-  const rejectMessage = withReview(pending?.message ?? buildRejectMessage(items, { ...crossAudit, plagiarism: [] }), crossAudit);
+  const rejectMessage = withReview(pending?.message ?? buildRejectMessage(items, { ...crossAudit, plagiarism: [] }, rosterDiff.missing), crossAudit);
   const displayRejectMessage = !masked ? rejectMessage : withReview(archive
     ? buildPendingReminder(displayItems, displayRosterDiff.missing).message
-    : buildRejectMessage(displayItems, { ...displayCrossAudit, plagiarism: [] }), displayCrossAudit);
+    : buildRejectMessage(displayItems, { ...displayCrossAudit, plagiarism: [] }, displayRosterDiff.missing), displayCrossAudit);
   /** 花名册已提交率（折叠条右侧 32px 微圆环）。 */
   const rosterSubmittedRate = useMemo(() => {
     const total = displayRosterDiff.rosterSize;
@@ -219,15 +295,15 @@ export function BatchWorkspace({
     () =>
       buildMissingReminder(rosterDiff.missing, {
         formName: pack.fileName.defaultFormName,
-      }),
-    [rosterDiff, pack],
+      }, items),
+    [rosterDiff, pack, items],
   );
   const displayReminder = useMemo(
     () =>
       buildMissingReminder(displayRosterDiff.missing, {
         formName: pack.fileName.defaultFormName,
-      }),
-    [displayRosterDiff, pack],
+      }, displayItems),
+    [displayRosterDiff, pack, displayItems],
   );
   const { calibers, plagiarism } = displayCrossAudit;
   const { duplicates } = displayRosterDiff;
@@ -249,22 +325,6 @@ export function BatchWorkspace({
   /** 三 Tab 的计数徽章：跨文件风控 / 花名册对账 / 群催改清单。 */
   const riskCount = displayCrossAudit.collisions.length + displayCrossAudit.plagiarism.length;
   const rosterIssueCount = displayRosterDiff.missing.length + displayRosterDiff.duplicates.length;
-
-  const handleCopy = async (): Promise<void> => {
-    const ok = await copyText(rejectMessage);
-    setStatus(
-      ok
-        ? `已复制退回修改清单 · ${pendingCount} 人 · ${rejectMessage.length} 字`
-        : '复制失败，请检查浏览器剪贴板权限',
-    );
-    toast(ok ? `已复制群清单 · ${pendingCount} 人待改` : '复制失败，请检查剪贴板权限', ok ? 'success' : 'warning');
-  };
-
-  const handleCopyReminder = async (): Promise<void> => {
-    const ok = await copyText(reminder);
-    setRosterStatus(ok ? `已复制催交文案 · ${rosterDiff.missing.length} 人` : '复制失败，请手动选中复制');
-    toast(ok ? `已复制催交文案 · ${rosterDiff.missing.length} 人缺交` : '复制失败，请手动选中复制', ok ? 'success' : 'warning');
-  };
 
   /**
    * 演示闭环：填入全班名单，并在内置演示材料上补一份重复提交，
@@ -370,45 +430,43 @@ export function BatchWorkspace({
 
   return (
     <div className="mx-auto w-full max-w-[1440px] px-4 py-4 sm:px-6">
-      <header className="mb-3 flex shrink-0 flex-wrap items-center gap-3">
-        <span className="h-1.5 w-10 rounded-full bg-accent" aria-hidden />
-        <h1 className="text-lg font-semibold tracking-tight text-ink sm:text-xl">班委批审</h1>
-        <span className="text-2xs text-muted">
-          拖进全班材料，秒揪假 .docx 与错学号，一键复制群催改清单
-        </span>
-        <TemplateCalibration {...calibration} />
+      <header className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2">
+        <div>
+          <h1 className="text-lg font-semibold tracking-tight text-ink sm:text-xl">班委批审</h1>
+          <p className="mt-1 text-xs text-muted">核验材料、对账花名册并生成催改清单</p>
+        </div>
+        <div className="ml-auto flex items-center gap-2">
+          {skipped.length > 0 && <SkippedFiles paths={skipped} masked={masked} />}
+          <TemplateCalibration {...calibration} compact alignEnd />
+        </div>
       </header>
 
       <section aria-label="全班质检大盘" className="card-surface shrink-0">
-        <div className="grid grid-cols-2 gap-4 px-4 py-4 sm:grid-cols-4 lg:grid-cols-5 xl:grid-cols-[repeat(3,1fr)_1.5fr_2fr_auto]">
-          <div>
-            <span className="text-2xs uppercase tracking-wide text-subtle">总份数</span>
-            <p className="tabular text-2xl font-semibold leading-tight text-ink">{stats.total}</p>
-          </div>
-          <div>
-            <span className="text-2xs uppercase tracking-wide text-subtle">一次通过</span>
-            <p className="tabular text-2xl font-semibold leading-tight text-pass">{stats.passed}</p>
-          </div>
-          <div>
-            <span className="text-2xs uppercase tracking-wide text-subtle">需退回修改</span>
-            <p className="tabular text-2xl font-semibold leading-tight text-error">
-              {stats.rejected}
-            </p>
-          </div>
-          <div className="flex items-center gap-3">
-            <CircularProgress
-              value={stats.complianceRate}
-              size={52}
-              strokeWidth={3}
-              tone={stats.complianceRate >= 100 ? 'pass' : 'accent'}
-              ariaLabel={`全班合规通过率 ${stats.complianceRate}%`}
-            />
+        <div aria-busy={busy} className="grid grid-cols-2 gap-y-3 py-4 text-xs text-muted md:grid-cols-3 md:divide-x md:divide-line [&>div]:min-w-0 [&>div]:px-4 lg:[&>div]:px-6">
+          {busy ? [0, 1, 2].map(key => <div key={key} aria-hidden className="space-y-4 motion-safe:animate-pulse last:max-md:col-span-2">
+            <div className="h-3 w-24 rounded bg-slate-100" /><div className="h-8 w-1/2 rounded bg-slate-100" /><div className="h-3 rounded bg-slate-100" />
+          </div>) : <>
+          <div className="flex flex-wrap items-center justify-between gap-2 max-md:border-r max-md:border-line">
             <div>
-              <span className="text-2xs uppercase tracking-wide text-subtle">合规通过率</span>
-              <p className="mt-0.5 text-2xs text-subtle">全班合格占比</p>
+              <span>总份数</span>
+              <p className="tabular my-1 text-2xl font-semibold leading-tight text-ink">{stats.total}</p>
+              <p className="text-2xs">一次通过 <b className="text-pass">{stats.passed}</b> · 需退回修改 <b className="text-error">{stats.rejected}</b></p>
+            </div>
+            <div className="flex items-center gap-2 text-2xs md:flex-col">
+              <CircularProgress value={stats.complianceRate} size={52} strokeWidth={3}
+                tone={stats.complianceRate >= 100 ? 'pass' : 'accent'} ariaLabel={`全班合规通过率 ${stats.complianceRate}%`} />
+              合规通过率
             </div>
           </div>
-          <div className="col-span-2 sm:col-span-4 lg:col-span-1">
+          <div className="flex flex-col justify-center gap-2">
+            <span>花名册对账率</span>
+            <p className="tabular text-2xl font-semibold leading-tight text-ink">{rosterDiff.rosterSize ? `${rosterSubmittedRate}%` : '—'}</p>
+            {rosterDiff.rosterSize ? <>
+              <div className="h-1 rounded-full bg-slate-100"><div className="h-1 rounded-full bg-blue-300" style={{ width: `${rosterSubmittedRate}%` }} /></div>
+              <p className="text-2xs">已交 {rosterDiff.rosterSize - rosterDiff.missing.length} / {rosterDiff.rosterSize} 人 · 缺交 {rosterDiff.missing.length} 人</p>
+            </> : <button type="button" className="self-start text-accent hover:underline" onClick={() => setBatchTab('roster')}>导入名单进行对账</button>}
+          </div>
+          <div className="max-md:col-span-2 max-md:border-t max-md:border-line max-md:pt-3">
             <span className="text-2xs uppercase tracking-wide text-subtle">高频错误 Top 3</span>
             {stats.topErrors.length === 0 ? (
               <p className="mt-1 text-2xs text-muted">暂无错误</p>
@@ -425,9 +483,9 @@ export function BatchWorkspace({
                           {entry.count}
                         </span>
                       </div>
-                      <div className="mt-1 h-1.5 w-full rounded-full bg-line">
+                      <div className="mt-1 h-1 w-full rounded-full bg-slate-100">
                         <div
-                          className="h-1.5 rounded-full bg-accent"
+                          className="h-1 rounded-full bg-blue-200"
                           style={{ width: `${width}%` }}
                         />
                       </div>
@@ -437,21 +495,11 @@ export function BatchWorkspace({
               </ol>
             )}
           </div>
-          {skipped.length > 0 && (
-            <div className="group relative col-span-full justify-self-end self-start xl:col-span-1">
-              <span tabIndex={0} aria-describedby="skipped-list" className="block rounded-full bg-canvas px-2.5 py-1 text-2xs text-muted">
-                已静默过滤 {skipped.length} 个临时/系统文件
-              </span>
-              <div id="skipped-list" role="tooltip" className="absolute right-0 z-20 hidden w-64 max-w-[76vw] pt-1.5 group-hover:block group-focus-within:block">
-                <ul className="thin-scroll max-h-48 overflow-auto rounded-lg border border-line bg-surface p-3 text-2xs leading-relaxed text-muted shadow-lg">
-                  {skipped.map((path, index) => <li className="break-all" key={index}>{masked ? `临时/系统文件 ${index + 1}` : path}</li>)}
-                </ul>
-              </div>
-            </div>
-          )}
+          </>}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-2.5">
+        <div className="flex flex-wrap items-center gap-3 border-t border-line px-4 py-3">
+          <div role="group" aria-label="导出材料" className="grid grid-cols-2 gap-2 max-sm:w-full max-sm:[&>button]:!rounded-xl max-sm:[&>button]:!px-2 max-sm:[&>button]:text-xs sm:flex">
           <Button
             onClick={() => void handleBatchFix()}
             variant="primary"
@@ -464,34 +512,28 @@ export function BatchWorkspace({
               )
             }
           >
-            一键无损代修并打包（.zip）
+            一键代修打包 .zip
           </Button>
           <Button disabled={busy || working || !items.length} onClick={() => downloadBlob(
             new Blob([archive?.csv ?? buildClassSummaryCsv(summaryRows(items))], { type: 'text/csv;charset=utf-8' }), SUMMARY_FILE,
-          )}>导出全班上报汇总表（.csv）</Button>
-          {archive && <p role="status" className="w-full font-mono text-xs text-ink">已无损代修并归档 {archive.count} 份，仅剩 {pendingCount} 人需本人补填或补交</p>}
-          {!archive && needManualCount > 0 && (
-            <span className="text-2xs leading-relaxed text-warning">
-              其余 {needManualCount} 份含占位废话 / 缺关键信息，需退回本人补填
-            </span>
-          )}
-          <Button
-            variant="ghost"
-            onClick={onReset}
-            icon={<RotateCcw className="h-4 w-4" strokeWidth={1.5} aria-hidden />}
-          >
-            重新选择材料
-          </Button>
-          <Button
-            onClick={() => setExportOpen(true)}
-            disabled={busy || items.length === 0}
-            icon={<FileSpreadsheet className="h-4 w-4" strokeWidth={1.5} aria-hidden />}
-          >
-            一键汇总成花名册 (.xlsx / .csv)
-          </Button>
-          <PrivacyMaskToggle className="ml-auto" />
-          {status && <span className="font-mono text-2xs text-muted">{status}</span>}
+          )}>导出汇总 .csv</Button>
+          <Button variant="ghost" className="col-span-2" onClick={() => setExportOpen(true)} disabled={busy || items.length === 0}
+            icon={<FileSpreadsheet className="h-4 w-4" aria-hidden />}>自选字段导出花名册</Button>
+          </div>
+          <div className="ml-auto grid grid-cols-2 items-center gap-2 max-sm:w-full max-sm:border-t max-sm:border-line max-sm:pt-2 sm:flex sm:border-l sm:border-line sm:pl-4">
+            <PrivacyMaskToggle className="min-h-9 justify-center" />
+            <Button variant="ghost" onClick={onReset} disabled={working} className="hover:!bg-red-50 hover:!text-error max-sm:!px-1"
+              icon={<RotateCcw className="h-4 w-4" strokeWidth={1.5} aria-hidden />}>重新选择材料</Button>
+          </div>
         </div>
+        {archive ? <div role="status" className="border-t border-emerald-100 bg-emerald-50 px-4 py-2 text-xs leading-5 text-emerald-800">
+          已无损代修并归档 {archive.count} 份，仅剩 {pendingCount} 人需本人补填或补交
+          {status && <span className="ml-2">{status}</span>}
+        </div> : status || needManualCount > 0 ? (
+          <p className="border-t border-line px-4 py-2 text-2xs leading-relaxed text-warning">
+            {status || `${needManualCount} 份含占位废话 / 缺关键信息，需退回本人补填`}
+          </p>
+        ) : null}
       </section>
 
       {hasPerspective && !busy && (
@@ -519,8 +561,8 @@ export function BatchWorkspace({
                 </button>
               </div>
             ))}
-            {plagiarism.map(pair => (
-              <button key={`${pair.a.id}-${pair.b.id}`} type="button" aria-haspopup="dialog" onClick={() => setCompare(pair)}
+            {plagiarism.map((pair, index) => (
+              <button key={`${pair.a.id}-${pair.b.id}`} type="button" aria-haspopup="dialog" onClick={() => setCompareIndex(index)}
                 className="inline-flex min-w-0 items-center gap-2 rounded-lg border border-warning/20 bg-warning/5 px-3 py-2 text-left text-warning hover:border-warning/50">
                 <Columns2 className="h-3.5 w-3.5 shrink-0" aria-hidden />
                 <span className="break-all">{pair.a.name || pair.a.fileName} ↔ {pair.b.name || pair.b.fileName} · 相似度 {Math.round(pair.similarity * 100)}%</span>
@@ -606,13 +648,13 @@ export function BatchWorkspace({
         {batchTab === 'roster' && (
           <div className="px-4 py-3">
             <div className="flex flex-wrap items-center gap-2">
-              <CircularProgress
+              {busy ? <span className="h-8 w-8 rounded-full bg-slate-100 motion-safe:animate-pulse" /> : <CircularProgress
                 value={rosterSubmittedRate}
                 size={32}
                 strokeWidth={2.5}
                 tone={rosterSubmittedRate >= 100 ? 'pass' : 'accent'}
                 ariaLabel={`花名册已提交率 ${rosterSubmittedRate}%`}
-              />
+              />}
               <span className="text-2xs text-muted">花名册已提交率（查缺交 / 重交）</span>
               <Button
                 size="sm"
@@ -679,15 +721,7 @@ export function BatchWorkspace({
               <div className="mt-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="text-xs font-semibold text-ink">缺交名单</h3>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    className="ml-auto"
-                    onClick={() => void handleCopyReminder()}
-                    icon={<Copy className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden />}
-                  >
-                    一键复制催交文案
-                  </Button>
+                  <CopyListButton text={reminder} label="一键复制催交文案" />
                 </div>
                 <ul className="mt-2 flex flex-wrap gap-1.5">
                   {displayRosterDiff.missing.map((entry) => (
@@ -751,18 +785,10 @@ export function BatchWorkspace({
               {plagiarism.length > 0 && <label className="flex items-center gap-1.5 text-xs text-muted">
                 <input type="checkbox" checked={includeSimilar} onChange={e => setIncludeSimilar(e.target.checked)} />附上长文雷同提醒
               </label>}
-              <Button
-                size="sm"
-                variant="primary"
-                className="ml-auto"
-                onClick={() => void handleCopy()}
-                disabled={busy || items.length === 0}
-                icon={<Copy className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden />}
-              >
-                {archive ? '一键复制催改清单' : '一键复制清单'}
-              </Button>
+              <CopyListButton text={rejectMessage} label={archive ? '一键复制催改清单' : '一键复制清单'}
+                disabled={busy || items.length === 0} />
             </div>
-            <pre className="thin-scroll mt-2 max-h-[320px] overflow-auto whitespace-pre-wrap break-words font-sans text-xs leading-relaxed text-ink">
+            <pre tabIndex={0} className="thin-scroll mt-3 max-h-[min(52dvh,32rem)] overflow-y-auto overscroll-contain whitespace-pre-wrap break-words rounded-lg border border-line bg-canvas p-3 font-sans text-xs leading-6 text-ink motion-safe:scroll-smooth">
               {displayRejectMessage}
             </pre>
           </div>
@@ -779,9 +805,12 @@ export function BatchWorkspace({
           </h2>
           <div className="ml-auto">
             {focusedIds ? (
-              <button type="button" className="flex items-center gap-2 rounded-lg bg-accent/5 px-3 py-1.5 text-xs text-accent hover:bg-accent/10" onClick={() => setFocusKey('')}>
-                {activeCaliber ? `${activeCaliber.fieldName}偏离` : '疑似多版本'} · {visible.length} 份　显示全部 <X className="h-3.5 w-3.5" aria-hidden />
-              </button>
+              <div className="inline-flex flex-wrap items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1 text-xs text-accent">
+                当前筛选：{activeCaliber ? `${activeCaliber.fieldName}偏离` : '疑似多版本'} · {visible.length} 份
+                <button type="button" className="flex items-center gap-1 rounded-md px-1 py-1 font-medium hover:bg-blue-100" onClick={() => setFocusKey('')}>
+                  <X className="h-3.5 w-3.5" aria-hidden />清除筛选
+                </button>
+              </div>
             ) : <Segmented<Filter>
               size="sm"
               ariaLabel="成员筛选"
@@ -795,8 +824,9 @@ export function BatchWorkspace({
           </div>
         </div>
 
-        <div className="hidden grid-cols-[minmax(0,1.6fr)_96px_96px_120px_140px] gap-2 border-b border-line bg-canvas px-4 py-2 text-2xs uppercase tracking-wide text-muted sm:grid">
+        <div className={`hidden gap-2 border-b border-line bg-canvas px-4 py-2 text-2xs tracking-wide text-muted md:grid ${memberColumns}`}>
           <span>成员 / 文件</span>
+          <span>核心问题</span>
           <span>必须改</span>
           <span>建议改</span>
           <span>可自动修复</span>
@@ -812,43 +842,41 @@ export function BatchWorkspace({
           <ul className="divide-y divide-line">
             {visible.map((item) => {
               const result = item.result;
-              const name =
-                result?.fields.name?.value.trim() ||
-                extractNameFromFileName(item.fileName) ||
-                '（未填姓名）';
-              const studentId = result?.fields.studentId?.value.trim() || '—';
-              const outlier = result?.diagnostics.find(
-                (d) => d.code === STUDENT_ID_OUTLIER_CODE,
-              );
+              const { name, studentId } = batchMember(item);
+              const outlier = result?.diagnostics.find(d => d.code === STUDENT_ID_OUTLIER_CODE);
+              const mismatches = calibers.flatMap(group => group.outliers
+                .filter(o => o.students.some(student => student.id === item.id))
+                .map(o => `${group.fieldName}待核对 · ${o.value}`));
+              const needsReview = crossRisk.plagiarism.has(item.id) || mismatches.length > 0;
+              const issue = outlier ?? result?.diagnostics.find(d => d.severity === 'error')
+                ?? result?.diagnostics.find(d => d.severity === 'warning');
 
               return (
                 <li
                   key={item.id}
-                  className="grid gap-2 px-4 py-3 sm:grid-cols-[minmax(0,1.6fr)_96px_96px_120px_140px] sm:items-center"
+                  className={`grid gap-2 px-4 py-3 hover:bg-slate-50 md:items-center ${memberColumns}`}
                 >
                   <div className="min-w-0">
                     <p className="flex items-center gap-2">
-                      <span className="truncate text-sm font-medium text-ink">{name}</span>
-                      <span className="font-mono text-2xs text-muted">{studentId}</span>
+                      <span className="truncate text-sm font-medium text-ink">{name || '（未填姓名）'}</span>
+                      <span className="font-mono text-2xs text-muted">{studentId || '—'}</span>
                     </p>
                     <p className="truncate font-mono text-2xs text-muted">{item.fileName}</p>
-                    {outlier && (
-                      <p className="mt-1 text-2xs text-warning">{outlier.message}</p>
-                    )}
+                  </div>
+                  <div className="min-w-0 break-words text-xs leading-5 text-slate-600">
+                    {issue ? <p title={issue.message} className={outlier ? 'text-warning' : 'line-clamp-2'}>{issue.message}</p>
+                      : !item.formatIssue && !item.readOnly && !needsReview && !crossRisk.collisions.has(item.id) && !item.error && <span className="text-slate-300">—</span>}
                     {crossRisk.collisions.has(item.id) && (
                       <p className="mt-1 text-2xs text-error">跨文件撞号：与他人号码完全相同</p>
                     )}
-                    {calibers.map(group => {
-                      const mismatch = group.outliers.find(o => o.students.some(student => student.id === item.id));
-                      return mismatch && <p key={group.key} className="mt-1 break-words text-2xs text-warning">{group.fieldName}待核对 · {mismatch.value}</p>;
-                    })}
+                    {mismatches.map(message => <p key={message} className="mt-1 text-2xs text-warning">{message}</p>)}
                     {crossRisk.plagiarism.has(item.id) && (
                       <p className="mt-1 text-2xs text-warning">长文与其他同学有重合，请核对</p>
                     )}
                     {item.formatIssue && (
                       <p className="mt-1 flex flex-wrap items-center gap-1.5 text-2xs text-error">
                         <span className="rounded-sm border border-error/30 bg-error/5 px-1 py-0.5 font-mono">
-                          {item.formatIssue.code}
+                          {formatLabels[item.formatIssue.code]}
                         </span>
                         <span className="min-w-0 break-words">{item.formatIssue.title}</span>
                       </p>
@@ -868,26 +896,25 @@ export function BatchWorkspace({
                   </div>
 
                   {item.error ? (
-                    <p className="col-span-full text-2xs text-error sm:col-span-4">{item.error}</p>
+                    <p className="col-span-full text-2xs text-error md:col-span-4">{item.error}</p>
                   ) : (
                     <>
-                      <div className="flex flex-wrap items-center gap-3 sm:contents">
-                        <span className="tabular font-mono text-2xs text-ink sm:text-sm">
-                          <span className="text-muted sm:hidden">必须改 </span>
-                          {result?.errorCount ?? 0}
-                        </span>
-                        <span className="tabular font-mono text-2xs text-ink sm:text-sm">
-                          <span className="text-muted sm:hidden">建议改 </span>
-                          {result?.warningCount ?? 0}
-                        </span>
-                        <span className="tabular font-mono text-2xs text-ink sm:text-sm">
-                          <span className="text-muted sm:hidden">可自动修复 </span>
-                          {result?.autoFixableCount ?? 0}
-                        </span>
+                      <div className="flex flex-wrap items-center gap-3 md:contents">
+                        {[
+                          { label: '必须改', count: result?.errorCount, color: 'font-semibold text-red-500' },
+                          { label: '建议改', count: result?.warningCount, color: 'text-slate-600' },
+                          { label: '可自动修复', count: result?.autoFixableCount, color: 'font-medium text-blue-400' },
+                        ].map(({ label, count, color }) => (
+                          <span key={label} className={`tabular font-mono text-2xs md:text-sm ${count ? color : 'font-normal text-slate-300'}`}>
+                            <span className="text-muted md:hidden">{label} </span>{count ?? 0}
+                          </span>
+                        ))}
                       </div>
 
-                      <div className="flex items-center gap-2 sm:justify-end">
-                        {result?.passed ? (
+                      <div className="flex items-center gap-2 md:justify-end">
+                        {result?.passed && needsReview ? (
+                          <span className="rounded-md bg-amber-50 px-2 py-1 text-2xs font-medium text-amber-700">已通过 · 需复核</span>
+                        ) : result?.passed ? (
                           <SeverityChip severity="pass" />
                         ) : (
                           <SeverityChip severity="error" />
@@ -916,7 +943,12 @@ export function BatchWorkspace({
         )}
       </section>
 
-      {compare && <SimilarityDrawer pair={compare} onClose={() => setCompare(undefined)} />}
+      {compareIndex !== undefined && plagiarism[compareIndex] && <SimilarityDrawer pair={plagiarism[compareIndex]}
+        members={displayItems} onClose={() => setCompareIndex(undefined)}
+        onCopy={async () => {
+          const ok = await copyText(reviewReminder([], [crossAudit.plagiarism[compareIndex]]));
+          toast(ok ? '已复制雷同核实提醒' : '复制失败，请检查剪贴板权限', ok ? 'success' : 'warning');
+        }} />}
       {exportOpen && (
         <RosterExportPanel items={items} pack={pack} onClose={() => setExportOpen(false)} />
       )}
@@ -924,7 +956,9 @@ export function BatchWorkspace({
   );
 }
 
-function SimilarityDrawer({ pair, onClose }: { pair: PlagiarismPair; onClose: () => void }) {
+function SimilarityDrawer({ pair, members, onClose, onCopy }: {
+  pair: PlagiarismPair; members: BatchItem[]; onClose: () => void; onCopy: () => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   // 在卸载 DOM 前关闭原生对话框，让焦点回到打开对比的按钮。
   useLayoutEffect(() => {
@@ -949,11 +983,25 @@ function SimilarityDrawer({ pair, onClose }: { pair: PlagiarismPair; onClose: ()
           <div className="flex items-center gap-3">
             <h2 id="similarity-title" className="text-base font-semibold">长文雷同对比</h2>
             <span className="rounded-md bg-warning/5 px-2 py-1 text-xs font-medium text-warning">相似度 {Math.round(pair.similarity * 100)}%</span>
-            <button type="button" className="ml-auto rounded-lg p-2 text-muted hover:bg-canvas" onClick={onClose} aria-label="关闭对比"><X className="h-4 w-4" aria-hidden /></button>
+            <kbd className="ml-auto text-2xs text-muted">Esc</kbd>
+            <button type="button" className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-slate-100" onClick={onClose} aria-label="关闭对比" title="关闭对比（Esc）"><X className="h-4 w-4" aria-hidden /></button>
           </div>
-          <p className="mt-2 text-xs leading-relaxed text-muted">浅琥珀色标出连续重合的原文。已排除常见套话，请结合统一模板和个人经历核对。</p>
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            {[pair.a, pair.b].map(source => {
+              const member = members.find(item => item.id === source.id);
+              const number = member && batchMember(member).studentId;
+              return <div key={source.id} className="min-w-0 text-xs">
+                {source.name || '未填姓名'} · 学号尾号 {number?.slice(-4) || '未填写'}
+                <p className="truncate text-2xs text-muted" title={source.fileName}>{source.fileName}</p>
+              </div>;
+            })}
+          </div>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs leading-relaxed text-muted">浅琥珀色标出连续重合的原文。已排除常见套话，请结合统一模板和个人经历核对。</p>
+            <Button size="sm" onClick={onCopy} icon={<Copy aria-hidden className="h-3.5 w-3.5" />}>复制雷同核实提醒</Button>
+          </div>
         </header>
-        <div className="thin-scroll grid min-h-0 flex-1 grid-cols-2 divide-x divide-line overflow-y-auto">
+        <div className="thin-scroll grid min-h-0 flex-1 grid-cols-1 content-start divide-y divide-line overflow-y-auto sm:grid-cols-2 sm:content-stretch sm:divide-x sm:divide-y-0">
           {[pair.a, pair.b].map((source, i) => {
             const ranges = sharedTextRanges(source.text, i ? pair.a.text : pair.b.text);
             return <article key={source.id} className="min-w-0">
@@ -961,10 +1009,10 @@ function SimilarityDrawer({ pair, onClose }: { pair: PlagiarismPair; onClose: ()
                 <h3 className="break-all text-sm font-semibold">{source.name || source.fileName}</h3>
                 <p className="mt-1 break-words text-xs text-muted">{source.label}</p>
               </div>
-              <p className="whitespace-pre-wrap break-words p-3 text-[13px] leading-7 sm:p-7 sm:text-sm sm:leading-8">
+              <p className="whitespace-pre-wrap break-words p-4 text-sm leading-7 sm:p-7 sm:leading-8">
                 {ranges.map(({ start, end }, index) => <span key={start}>
                   {source.text.slice(ranges[index - 1]?.end ?? 0, start)}
-                  <mark className="rounded-sm bg-amber-100/70 py-0.5 text-inherit">{source.text.slice(start, end)}</mark>
+                  <mark className="box-decoration-clone rounded-[3px] bg-amber-100/70 px-0.5 py-0.5 text-inherit">{source.text.slice(start, end)}</mark>
                 </span>)}
                 {source.text.slice(ranges.at(-1)?.end ?? 0)}
               </p>

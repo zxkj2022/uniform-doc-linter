@@ -27,6 +27,7 @@ context.on('page', (page) => {
 const page = await context.newPage();
 const openWorkspace = async () => {
   await page.getByRole('button', { name: '学工部工作台' }).click();
+  await page.getByRole('tab', { name: '截图离线 OCR' }).click();
   await page.locator('#notice-image').waitFor({ state: 'attached' });
 };
 const area = page.getByTestId('notice-import');
@@ -146,7 +147,12 @@ try {
   await page.reload();
   await openWorkspace();
   const original = '保留老师已校对的内容，会议日期：10月18日。';
+  const files = page.getByRole('tab', { name: '粘贴 / 上传通知' });
+  const screenshots = page.getByRole('tab', { name: '截图离线 OCR' });
+  await files.click();
   await input.fill(original);
+  await screenshots.click();
+  assert.equal(await input.inputValue(), original);
   await upload();
   const damagedUrl = await page.evaluate(async () => {
     const cache = await caches.open('uniform-ocr-models-v1');
@@ -170,6 +176,8 @@ try {
   await chooser.setFiles('tests/fixtures/机电评选通知.docx');
   await area.getByText(/已在本地导入/).waitFor();
   assert.match(await input.inputValue(), /班级评审情况表/);
+  assert.equal(await files.getAttribute('aria-selected'), 'true');
+  await screenshots.click();
   await upload();
   const recovered = await recognize('模型损坏后重新下载单个资源');
   assert.equal(recovered.text, first.text);

@@ -73,13 +73,13 @@ async function drop(name, buffer) {
     dt.items.add(new File([Uint8Array.from(bytes)], name));
     return dt;
   }, { name, bytes: [...buffer] });
-  const target = button(/^拖入/).first();
+  const target = page.getByRole('group', { name: /^(单表|批量)上传区$/ });
   await target.dispatchEvent('dragover', { dataTransfer });
   await target.dispatchEvent('drop', { dataTransfer });
   await dataTransfer.dispose();
 }
 async function download() {
-  const [item] = await Promise.all([page.waitForEvent('download'), button('下载规范 .docx').click()]);
+  const [item] = await Promise.all([page.waitForEvent('download'), button('导出 .docx').click()]);
   return JSZip.loadAsync(await readFile(await item.path()), { checkCRC32: true });
 }
 
@@ -101,6 +101,22 @@ try {
   await page.locator('#notice-file').setInputFiles(file('加密通知.docx', encrypted));
   await page.getByText(/取消密码保护/).waitFor();
   console.log('PASS 学生拖入 OLE2、加密、伪装与截断文件，学工部加密通知提示');
+
+  await open();
+  await button(/裴知微-评优评先申请表/).click();
+  await button(/改选场景 · 已自动识别为《优秀团员 \/ 三好学生评优表》/).waitFor();
+  await button('一键更正合计（3300）').click();
+  const totalChange = page.locator('#edit-diff-body li').filter({ hasText: '合计更正' });
+  assert.match(await totalChange.textContent(), /3000.*3300/);
+  await button('更换文件').click();
+  await button(/毕业论文盲审表-送审版/).click();
+  await button(/改选场景 · 已自动识别为《盲审表强制脱敏专检》/).waitFor();
+  assert.equal(await button(/改选场景 · 已自动识别为《优秀团员/).count(), 0);
+  await button('更换文件').click();
+  await button(/苏念安-家庭经济困难认定表/).click();
+  await issues.getByText(/请在\s*特别困难 \/ 一般困难 \/ 不困难\s*中勾选一项/).waitFor();
+  assert.doesNotMatch(await issues.innerText(), /这一格有\s*在|中勾选一项\s*几个选项/);
+  console.log('PASS 经费合计修复与历史来源、切换盲审场景横幅、困难认定选项文案');
 
   const identity = (id) => table(row('身份证号', id) + row('性别', '男') + row('出生年月', '1950.03'));
   await upload(await docx(identity('11010519491231002x'), { photo: true }));
@@ -197,6 +213,7 @@ try {
   await upload(await docx(form('所在院系', '中文系')));
   await issue('用了学院没允许的字体').waitFor();
   await issue('这格行高被锁死了').waitFor();
+  await button('基准校准').click();
   await page.getByLabel('选择校准空表').setInputFiles(baseline);
   await score(100);
   await button('清除校准').click();
@@ -204,6 +221,7 @@ try {
   await button('从模板库选择').click();
   await page.getByRole('searchbox').fill('中国美术学院');
   await button('设为校准空表').click();
+  await button('基准校准').click();
   await page.getByText(/已校准 · .*中国美术学院/).waitFor();
   await button('清除校准').click();
   console.log('PASS 空表豁免原字体与固定行高、解除后复检、从模板库绑定');
@@ -211,6 +229,7 @@ try {
   await open('班委批审');
   await drop('截断.zip', Buffer.from([80, 75, 3, 4]));
   await page.getByText(/请重新打包为 ZIP/).waitFor();
+  await button('原版空表校准').click();
   await page.getByLabel('选择校准空表').setInputFiles(baseline);
   await button('清除校准').waitFor();
   const batch = new JSZip();

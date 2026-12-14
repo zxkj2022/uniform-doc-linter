@@ -48,7 +48,7 @@ async function fits() {
 
 try {
   await open('班委批审');
-  const demoPack = button('载入模拟全班样表包（含花名册与典型翻车表，零准备体验）');
+  const demoPack = button('载入模拟全班样表包（7 份材料含花名册）');
   await page.setViewportSize({ width: 390, height: 844 });
   await demoPack.waitFor();
   await fits();
@@ -59,10 +59,34 @@ try {
   await page.getByRole('listitem').filter({ hasText: '赵文博' }).first().waitFor();
   assert.equal(await page.locator('#roster-paste').inputValue(), CLASS_DEMO_ROSTER);
   assert.equal(await rows.count(), 7);
-  const skipped = page.getByText('已静默过滤 1 个临时/系统文件', { exact: true });
+  const flagged = rows.filter({ hasText: '已通过 · 需复核' });
+  assert.equal(await flagged.count(), 2);
+  for (const name of ['林清扬', '周予安']) {
+    const summary = await flagged.filter({ hasText: name }).innerText();
+    assert.match(summary, /长文与其他同学有重合，请核对/);
+    assert.doesNotMatch(summary, /文件名符合命名规范/);
+  }
+  const damaged = rows.filter({ hasText: '李明轩' });
+  await damaged.getByText('2024010107', { exact: true }).waitFor();
+  assert.match(await damaged.innerText(), /文件格式损坏/);
+  assert.doesNotMatch(await members.innerText(), /INVALID_OOXML_ARCHIVE|FAKE_DOCX_FORMAT/);
+  const skipped = button('已静默过滤 1 个临时/系统文件');
   await skipped.focus();
   const tooltip = page.getByRole('tooltip');
   assert.equal(await tooltip.innerText(), '~$陆知行-奖学金申请表.docx');
+  await skipped.click();
+  await page.mouse.move(1, 1);
+  assert(await tooltip.isVisible());
+  await page.keyboard.press('Escape');
+  await tooltip.waitFor({ state: 'hidden' });
+  await page.locator('#roster-paste').fill(`${CLASS_DEMO_ROSTER}\n2024010109 林清扬\n2024010110 林清扬`);
+  await button('一键复制催交文案').click();
+  await button('已复制').waitFor();
+  const mentions = await page.evaluate(() => navigator.clipboard.readText());
+  assert.match(mentions, /@林清扬（学号尾号 0109） @林清扬（学号尾号 0110）/);
+  assert.equal(await page.getByText(/已复制/).count(), 1);
+  await button('一键复制催交文案').waitFor({ timeout: 3500 });
+  await page.locator('#roster-paste').fill(CLASS_DEMO_ROSTER);
   const caliber = button('学院全称 · 1 份偏离主流「机电工程学院」');
   const similar = button(/林清扬 ↔ 周予安 · 相似度 (?:8[1-9]|9\d|100)%/);
   const drawer = page.getByRole('dialog', { name: '长文雷同对比' });
@@ -74,13 +98,29 @@ try {
   await similar.press('Enter');
   await drawer.waitFor();
   await fits();
+  const [upper, lower] = await drawer.getByRole('article').evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().toJSON()));
+  assert(upper.width >= 345 && upper.width === lower.width && upper.bottom <= lower.top + 1);
+  assert(await drawer.evaluate(el => el.scrollWidth <= el.clientWidth));
+  assert.match(await drawer.innerText(), /学号尾号 \d{4}[\s\S]*\.docx/);
+  const close = await button('关闭对比').boundingBox();
+  assert.equal(close.width, 32);
+  assert.equal(close.height, 32);
+  await drawer.getByText('Esc').waitFor();
+  await button('复制雷同核实提醒').click();
+  assert.match(await page.evaluate(() => navigator.clipboard.readText()), /长文雷同[\s\S]*林清扬[\s\S]*周予安/);
   await page.keyboard.press('Escape');
   await drawer.waitFor({ state: 'hidden' });
   await page.setViewportSize({ width: 1440, height: 900 });
   await skipped.hover();
   await tooltip.waitFor();
   await button('复制学院全称纠偏提醒').click();
-  await page.getByText('已复制口径纠偏提醒').waitFor();
+  const desktopToast = page.getByText('已复制口径纠偏提醒');
+  await desktopToast.waitFor();
+  assert(await desktopToast.evaluate(el => {
+    const stack = el.closest('[role="status"]').getBoundingClientRect();
+    return stack.top === document.querySelector('#app-header').getBoundingClientRect().bottom + 16 &&
+      el.parentElement.getBoundingClientRect().right === innerWidth - 16;
+  }));
   assert.match(await page.evaluate(() => navigator.clipboard.readText()), /@陆知行.*机电学院.*机电工程学院/);
   await similar.click();
   await drawer.waitFor();
@@ -117,7 +157,7 @@ try {
   assert.equal(await rosterCount('已交且通过'), '2');
   assert.equal(await rosterCount('已交需修改'), '5');
   assert.equal(await rosterCount('未提交（缺交）'), '1');
-  const archive = await JSZip.loadAsync(await download('一键无损代修并打包（.zip）', '规范归档.zip'));
+  const archive = await JSZip.loadAsync(await download('一键代修打包 .zip', '规范归档.zip'));
   const docsInArchive = Object.keys(archive.files).filter(name => name.endsWith('.docx'));
   assert.equal(docsInArchive.length, 6);
   for (const [name, ethnic, birth] of [['2024010102-陆知行', '汉族', '2005.09'], ['2024010104-陈思远', '回族', '2004.11']]) {
@@ -128,7 +168,7 @@ try {
   await page.getByText('已无损代修并归档 6 份，仅剩 4 人需本人补填或补交').waitFor();
   await page.getByText('花名册对账', { exact: true }).click();
   assert.equal(await rosterCount('已交且通过'), '4');
-  const summary = await download('导出全班上报汇总表（.csv）', '全班审核与上报汇总表.csv');
+  const summary = await download('导出汇总 .csv', '全班审核与上报汇总表.csv');
   assert.deepEqual(summary, await archive.file('全班审核与上报汇总表.csv').async('nodebuffer'));
   assert.equal(summary.toString('hex', 0, 3), 'efbbbf');
   assert.equal(summary.toString().trimEnd().split('\r\n').length, 8);
@@ -136,7 +176,9 @@ try {
   assert.equal(summary.toString().match(/,64,100,3,通过,/g)?.length, 2);
   assert(!summary.toString().includes('~$'));
   assert.equal(await rows.count(), 1);
-  await members.getByRole('button', { name: /显示全部/ }).click();
+  await members.getByText(/当前筛选：/).waitFor();
+  await members.getByRole('button', { name: '清除筛选' }).click();
+  assert.equal(await members.getByText(/当前筛选：/).count(), 0);
   assert.equal(await rows.count(), 7);
   await page.getByText('群催改清单', { exact: true }).click();
   const preview = page.getByRole('region', { name: '批审工具箱' }).locator('pre');
@@ -146,8 +188,10 @@ try {
   assert.match(await preview.innerText(), /【口径校准 · 请核对】/);
   assert.doesNotMatch(await preview.innerText(), /长文雷同/);
   await page.getByLabel('附上长文雷同提醒').check();
+  await desktopToast.waitFor({ state: 'hidden' });
   await button('一键复制催改清单').click();
-  await page.getByText(/已复制群清单/).waitFor();
+  await button('已复制').waitFor();
+  assert.equal(await page.getByText(/已复制/).count(), 1);
   const combined = await page.evaluate(() => navigator.clipboard.readText());
   assert(combined.startsWith(required));
   assert.match(combined, /【口径校准 · 请核对】[\s\S]*【长文雷同 · 请核对】[\s\S]*统一模板内容可忽略/);
@@ -162,7 +206,7 @@ try {
   testPack.file('__MACOSX/._王小明.docx', 'junk').file('全班/~$未保存.docx', 'lock').file('全班/Thumbs.db', 'junk');
   await page.locator('input[accept=".docx,.doc,.pdf,.zip"]').setInputFiles({ name: '班级.zip', mimeType: 'application/zip', buffer: await testPack.generateAsync({ type: 'nodebuffer' }) });
   const csvName = '全班审核与上报汇总表.csv';
-  const csvLabel = '导出全班上报汇总表（.csv）';
+  const csvLabel = '导出汇总 .csv';
   const initial = await download(csvLabel, csvName);
   await page.getByText('已静默过滤 3 个临时/系统文件').waitFor();
   assert.equal(await rows.count(), 3);
@@ -173,7 +217,7 @@ try {
   await page.getByText('花名册对账', { exact: true }).click();
   await button('截图导入').waitFor();
   await page.locator('#roster-paste').fill('2024010102 陆知行\n2024010103 周予安\n2024010105 唐小禾');
-  const result = await JSZip.loadAsync(await download('一键无损代修并打包（.zip）', '规范归档.zip'));
+  const result = await JSZip.loadAsync(await download('一键代修打包 .zip', '规范归档.zip'));
   const csv = await result.file(csvName).async('nodebuffer');
   assert.match(csv.toString(), /,60,100,/);
   assert.match(csv.toString(), /,经济学院,经济学2401班,/);
@@ -185,7 +229,8 @@ try {
   if (output) await writeFile(join(output, 'committee.docx'), repaired);
   await page.getByText('已无损代修并归档 2 份，仅剩 3 人需本人补填或补交').waitFor();
   await button('一键复制催改清单').click();
-  await page.getByText(/已复制群清单/).waitFor();
+  await button('已复制').waitFor();
+  assert.equal(await page.getByText(/已复制/).count(), 1);
   const reminder = await page.evaluate(() => navigator.clipboard.readText());
   for (const name of ['周予安', '王小明', '唐小禾']) assert(reminder.includes(name));
   assert(!reminder.includes('陆知行'));
@@ -194,22 +239,56 @@ try {
 
   await open('学生自查');
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByTitle('切换表格场景或查看本表检查标准').click();
+  const rules = page.getByRole('dialog', { name: '本表检查标准' });
+  const dates = rules.getByRole('tablist', { name: '日期写法' });
+  await dates.scrollIntoViewIfNeeded();
+  await fits();
+  assert.equal(await dates.getByRole('tab').count(), 3);
+  assert(await rules.locator('.thin-scroll').first().evaluate(node => node.scrollWidth <= node.clientWidth));
+  assert(await dates.evaluate(node => node.scrollWidth <= node.clientWidth));
+  await dates.getByRole('tab', { name: /YYYY-MM/ }).click();
+  await button('关闭检查标准抽屉').click();
   await button('个人档案卡').click();
   const card = page.getByRole('dialog', { name: '个人档案卡' });
   await card.getByText('仅存本机浏览器，零上传').waitFor();
   assert.equal(await card.getByRole('textbox').count(), 11);
+  assert.equal(await card.getByPlaceholder('YYYY-MM', { exact: true }).count(), 2);
+  assert(await card.evaluate(node => {
+    const box = node.getBoundingClientRect();
+    const fields = [...node.querySelectorAll('input')].map(el => el.getBoundingClientRect());
+    return box.bottom === innerHeight && box.width === innerWidth && fields.every((rect, i) =>
+      rect.width > 340 && (!i || rect.top >= fields[i - 1].bottom));
+  }));
   await fits();
   for (const [label, value] of Object.entries({ 姓名: '叶清禾', 学号: '001234567890', 身份证号: '430626200509010397', 学院: '外语学院', 性别: '女' })) {
     await card.getByLabel(label, { exact: true }).fill(value);
   }
   await button('保存本机档案').click();
   await card.waitFor({ state: 'hidden' });
+  const mobileToast = page.getByText(/已保存 5 项基础信息到本机档案卡/);
+  await mobileToast.waitFor();
+  assert(await mobileToast.evaluate(el => {
+    const box = el.closest('[role="status"]').getBoundingClientRect();
+    return box.top === document.querySelector('#app-header').getBoundingClientRect().bottom + 16 && box.bottom < innerHeight / 2;
+  }));
   await page.setViewportSize({ width: 1440, height: 900 });
   await open('学生自查');
+  await button('个人档案卡').click();
+  await card.waitFor();
+  assert(await card.evaluate(node => {
+    const [identity, academic] = [...node.querySelectorAll('fieldset')].map(group =>
+      [...group.querySelectorAll('input')].map(input => input.getBoundingClientRect()));
+    const paired = fields => fields.every((rect, i) => !(i % 2) || (rect.top === fields[i - 1].top && rect.left > fields[i - 1].right));
+    return identity.length === 5 && academic.length === 6 && paired(identity) && paired(academic) && identity[4].width >= 2 * identity[0].width;
+  }));
+  await card.getByLabel('姓名', { exact: true }).fill('未保存');
+  await card.getByRole('button', { name: '取消' }).click();
+  await card.waitFor({ state: 'hidden' });
   await button(/标准空表与避坑指南/).click();
   await button('高校 / 省级标准空表').click();
   await page.getByRole('searchbox').fill('东华理工大学');
-  await page.getByRole('listitem').filter({ hasText: '毕业实习鉴定表' }).getByRole('button', { name: '载入自查并填写' }).click();
+  await page.getByRole('listitem').filter({ hasText: '毕业实习鉴定表' }).getByRole('button', { name: '载入自查' }).click();
   const prefill = button('一键无损预填基础信息（可撤销）');
   const cell = page.locator('td[data-prefilled]').filter({ hasText: '叶清禾' });
   await prefill.click();
@@ -219,8 +298,9 @@ try {
   assert.equal(await cell.count(), 0);
   await button(/重做上一步/).click();
   await cell.first().waitFor();
+  await button('个人档案卡').click();
   await button('提取基础信息存为本机档案卡').click();
-  const filled = await download('下载规范 .docx');
+  const filled = await download('导出 .docx');
   const xml = await (await JSZip.loadAsync(filled)).file('word/document.xml').async('string');
   assert.match(xml, /叶清禾/);
   assert.match(xml, /001234567890/);
@@ -239,10 +319,31 @@ try {
   console.log('PASS 390px 本机档案、刷新载入、真实空表、预填标记、撤销、重做与下载');
 
   await page.getByTitle('切换表格场景或查看本表检查标准').click();
-  await page.getByText('从学院通知文件或截图导入本院标准').click();
+  const importNotice = button('导入通知生成标准');
+  const fonts = rules.locator('section').filter({ hasText: '允许的字体' });
+  await fonts.waitFor();
+  assert.equal(await fonts.locator('span').count(), 5);
+  await button('+ 更多字体').click();
+  assert.ok(await fonts.locator('span').count() > 5);
+  const compiler = page.getByRole('dialog', { name: '导入通知生成标准' });
+  for (const dismiss of [
+    () => page.keyboard.press('Escape'),
+    () => button('关闭群通知规则编译器').click(),
+    () => page.mouse.click(10, 10),
+  ]) {
+    await importNotice.click();
+    await compiler.waitFor();
+    await dismiss();
+    await compiler.waitFor({ state: 'hidden' });
+    await rules.waitFor();
+    assert(await button('收起字体').isVisible());
+  }
+  await button('收起字体').click();
+  assert.equal(await fonts.locator('span').count(), 5);
+  await importNotice.click();
   const notice = '外语学院评选通知\n文件命名：学号-姓名。出生年月统一写成 YYYY.MM。\n10月19日17:00前提交。专业排名前10%，无挂科。\n纸质材料：申请表、成绩单。\n电子版材料：申请表、汇总表。';
   await page.locator('#notice-file').setInputFiles({ name: '通知.txt', mimeType: 'text/plain', buffer: Buffer.from(notice) });
-  await page.getByText(/日期格式 · YYYY.MM/).waitFor();
+  await page.getByRole('region', { name: '编译结果' }).locator('li').filter({ hasText: /日期格式.*YYYY\.MM/ }).first().waitFor();
   await button('应用本院标准与清单').click();
   await page.getByText(/已自动应用「外语学院」/).waitFor();
   await button('查看本院通知要点与装袋清单').click();

@@ -1,8 +1,8 @@
 /**
- * Toast.tsx — 极简 Sonner 风格底部轻提示队列（纯前端、零依赖）.
+ * Toast.tsx — 导航下方的轻提示队列（纯前端、零依赖）。
  *
  * 只用于「复制成功 / 已应用规则 / 已撤销 / 导出完成」等非打断确认反馈：
- *  - 底部居中、克制堆叠（最多 3 条），新消息顶在最下；
+ *  - 桌面靠右、手机居中，最多堆叠 3 条；
  *  - 150ms 淡入、200ms 淡出，只动 `opacity` / `transform`；
  *  - 尊重 `prefers-reduced-motion`。
  */
@@ -48,6 +48,18 @@ const TONE_ICON: Record<ToastTone, ReactNode> = {
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
+  const stack = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const header = document.getElementById('app-header');
+    if (!header) return;
+    const update = () => {
+      if (stack.current) stack.current.style.top = `${header.getBoundingClientRect().bottom + 16}px`;
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(header);
+    return () => observer.disconnect();
+  }, []);
   const seq = useRef(0);
   const timers = useRef(new Map<number, number>());
 
@@ -85,12 +97,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       <div
         role="status"
         aria-live="polite"
-        className="pointer-events-none fixed inset-x-0 bottom-4 z-50 flex flex-col items-center gap-2 px-4"
+        ref={stack}
+        className="pointer-events-none fixed inset-x-0 z-50 flex flex-col items-center gap-2 px-4 sm:items-end"
       >
         {items.map((item) => (
           <div
             key={item.id}
-            className="pointer-events-auto flex max-w-[420px] items-center gap-2 rounded-full border border-line bg-surface px-3.5 py-2 text-xs text-ink shadow-lift fade-in"
+            className="flex max-w-full items-center sm:max-w-[420px] gap-2 rounded-full border border-line bg-surface px-3.5 py-2 text-xs text-ink shadow-lift fade-in"
           >
             {TONE_ICON[item.tone]}
             <span className="min-w-0 truncate">{item.message}</span>
@@ -98,7 +111,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               type="button"
               onClick={() => dismiss(item.id)}
               aria-label="关闭提示"
-              className="shrink-0 rounded-full p-0.5 text-subtle transition-colors duration-150 hover:text-ink"
+              className="pointer-events-auto shrink-0 rounded-full p-0.5 text-subtle transition-colors duration-150 hover:text-ink"
             >
               <X className="h-3 w-3" strokeWidth={1.75} aria-hidden />
             </button>
