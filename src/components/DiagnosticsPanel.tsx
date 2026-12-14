@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowRight,
   Check,
   ChevronDown,
   Code2,
+  Download,
   Eraser,
   IdCard,
   ImagePlus,
@@ -44,6 +45,9 @@ interface DiagnosticsPanelProps {
   activeId: string | null;
   selectionNonce?: number;
   onSelect: (diagnostic: Diagnostic) => void;
+  onFix: (id: string) => void;
+  onDownload: () => void;
+  changeDetails: ReactNode;
   /** 原地无损写回；缺省时卡片只展示说明，不提供补填控件。 */
   onApplyEdits?: (edits: CellEditPatch[]) => Promise<void>;
   /** 包级无损操作（净表 / 脱敏 / 抬头补填）。 */
@@ -577,6 +581,9 @@ export function DiagnosticsPanel({
   activeId,
   selectionNonce,
   onSelect,
+  onFix,
+  onDownload,
+  changeDetails,
   onApplyEdits,
   onApplyOperations,
   onEmbedPhoto,
@@ -611,6 +618,8 @@ export function DiagnosticsPanel({
   const visible = selected === '全部' ? matches : matches.filter(item => categoryOf(item) === selected);
   /** 切到「已通过」筛选时直接展开，切回其他筛选时保持用户的手动选择。 */
   const passExpanded = filter === 'pass' || passOpen;
+  const complete = filter === 'all' && issues.length === 0 && result.score === pack.scoring.base;
+  const percent = (result.score * 100) / pack.scoring.base;
 
   // 一键修复完成后：把「刚消失的报错卡」以淡出动画收场，随后汇入底部已通过折叠条。
   useEffect(() => {
@@ -660,7 +669,7 @@ export function DiagnosticsPanel({
               max={pack.scoring.base}
               size={56}
               strokeWidth={3}
-              tone="accent"
+              tone={percent < 70 ? 'error' : percent < 95 ? 'warning' : 'pass'}
               label={result.score}
               caption={`/ ${pack.scoring.base}`}
               ariaLabel={`合规总分 ${Math.round(result.score)} / ${pack.scoring.base}`}
@@ -668,9 +677,8 @@ export function DiagnosticsPanel({
             <div>
               <span className="text-2xs uppercase tracking-wide text-subtle">合规评分</span>
               <p className="mt-1 text-2xs text-muted">
-                {result.passed
-                  ? '没有必须改的问题，可以直接交。'
-                  : `还有 ${result.errorCount} 处必须改，改完就能交。`}
+                {result.errorCount > 0 ? `还有 ${result.errorCount} 处必须改。`
+                  : result.warningCount > 0 ? `有 ${result.warningCount} 处建议核对。` : '当前标准下未发现问题。'}
               </p>
             </div>
           </div>
@@ -757,12 +765,29 @@ export function DiagnosticsPanel({
       </div>
 
       <ul className="thin-scroll flex-1 divide-y divide-line overflow-y-auto">
-        {visible.length === 0 && filter !== 'pass' && ghosts.length === 0 && (
+        {complete && (
+          <li className="p-4">
+            <section aria-label="满分完成" className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
+              <h3 className="flex items-center gap-2 text-base font-semibold text-pass">
+                <ShieldCheck className="h-5 w-5" aria-hidden />全部检查通过
+              </h3>
+              <p className="mb-3 mt-1 text-xs leading-5 text-muted">
+                已按当前标准核验 {result.passCount} 项，保留原表排版，可直接提交。
+              </p>
+              <Button variant="primary" onClick={onDownload} disabled={editing}
+                icon={<Download className="h-4 w-4" aria-hidden />}>
+                导出规范 .docx
+              </Button>
+            </section>
+          </li>
+        )}
+        {changeDetails && <li>{changeDetails}</li>}
+        {!complete && visible.length === 0 && filter !== 'pass' && ghosts.length === 0 && (
           <li className="px-4 py-8 text-center text-sm text-muted">这一类下面没有问题</li>
         )}
 
         {/* 一键修复后：已修好的报错卡平滑淡出收起（约 200ms） */}
-        {ghosts.map((ghost) => (
+        {!complete && ghosts.map((ghost) => (
           <li key={`ghost-${ghost.id}`} className="fade-out">
             <div className="flex items-start gap-2 border-l-2 border-pass px-4 py-3">
               <Check className="mt-0.5 h-4 w-4 shrink-0 text-pass" strokeWidth={2} aria-hidden />
@@ -803,6 +828,9 @@ export function DiagnosticsPanel({
           const isError = diagnostic.severity === 'error';
           const expanded = openTech.includes(diagnostic.id);
           const diff = inlineDiffOf(diagnostic);
+          const explanation = diagnostic.autoFixable
+            ? human.explanation.replace(/，点一键修复即可统一$/, '')
+            : human.explanation;
 
           return (
             <li
@@ -816,7 +844,7 @@ export function DiagnosticsPanel({
               onMouseLeave={() => onPreviewChange?.(null)}
             >
               <div
-                className={`w-full border-l-2 px-4 py-3 transition-colors duration-150 ${
+                className={`w-full border-l-2 px-4 py-2.5 transition-colors duration-150 ${
                   active
                     ? 'border-accent bg-accent/[0.04]'
                     : isError
@@ -828,7 +856,7 @@ export function DiagnosticsPanel({
                   type="button"
                   onClick={() => onSelect(diagnostic)}
                   aria-current={active}
-                  className="w-full text-left"
+                  className="block w-full text-left"
                 >
                   <div className="flex items-start gap-2">
                     <span
@@ -840,14 +868,14 @@ export function DiagnosticsPanel({
                     </span>
                     <span className="min-w-0">
                       <span className="block text-sm font-semibold text-ink">{human.headline}</span>
-                      <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-canvas px-2 py-0.5 text-2xs font-medium text-ink">
+                      <span className="mt-0.5 flex items-center gap-1 text-2xs text-muted">
                         <MapPin className="h-3 w-3 text-muted" strokeWidth={1.75} aria-hidden />
                         {human.location}
                       </span>
                     </span>
                   </div>
 
-                  <p className="mt-2 text-xs leading-relaxed text-muted">{displayText(human.explanation)}</p>
+                  <p className="mt-1.5 text-xs leading-relaxed text-muted">{displayText(explanation)}</p>
 
                   {diagnostic.evidence && (
                     <span data-evidence={diagnostic.evidence.type}
@@ -858,25 +886,23 @@ export function DiagnosticsPanel({
 
                   {/* 行内 Diff：改前删除线与改后值。 */}
                   {diff && (
-                    <p className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1 rounded border border-line bg-canvas px-2.5 py-2 text-xs">
+                    <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs">
                       {diff.before && (
                         <span className="break-all text-muted line-through decoration-error/70">
                           {displayText(diff.before)}
                         </span>
                       )}
                       <ArrowRight className="h-3 w-3 shrink-0 text-subtle" strokeWidth={1.75} aria-hidden />
-                      <span className="break-all font-mono font-medium text-ink">{displayText(diff.after)}</span>
+                      <span className="break-all font-medium text-pass">{displayText(diff.after)}</span>
                     </p>
                   )}
 
-                  <p className="mt-2 flex items-start gap-1.5 rounded-md bg-canvas px-2.5 py-2 text-xs leading-relaxed text-ink">
-                    <Wrench
-                      className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted"
-                      strokeWidth={1.75}
-                      aria-hidden
-                    />
-                    <span>{displayText(human.howToFix)}</span>
-                  </p>
+                  {!diagnostic.autoFixable && (
+                    <p className="mt-2 flex items-start gap-1.5 text-xs leading-relaxed text-ink">
+                      <Wrench className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted" strokeWidth={1.75} aria-hidden />
+                      <span>{displayText(human.howToFix)}</span>
+                    </p>
+                  )}
                 </button>
 
                 {(onApplyEdits || onApplyOperations || onEmbedPhoto) && (
@@ -894,14 +920,13 @@ export function DiagnosticsPanel({
                 )}
 
                 <div className="mt-2 flex flex-wrap items-center gap-2">
-                  {diagnostic.autoFixable &&
-                    diagnostic.fix?.type !== 'cellTextAt' &&
-                    diagnostic.fix?.type !== 'docxOp' && (
-                      <span className="inline-flex items-center gap-1 rounded-md border border-line bg-canvas px-2 py-0.5 text-2xs font-medium text-muted">
-                        <Wrench className="h-3 w-3" strokeWidth={1.75} aria-hidden />
-                        点「一键修复」可自动改好
-                      </span>
-                    )}
+                  {diagnostic.autoFixable && (diagnostic.fix?.type === 'cellText' || diagnostic.fix?.type === 'rename') && (
+                    <button type="button" disabled={editing} onClick={() => onFix(diagnostic.id)}
+                      className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-blue-50 px-3 text-xs font-medium text-accent-hover hover:bg-blue-100 disabled:opacity-60">
+                      <Wrench className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
+                      {diagnostic.fix.type === 'rename' ? '规范文件名' : '修复此项'}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => toggleTech(diagnostic.id)}
@@ -922,20 +947,20 @@ export function DiagnosticsPanel({
 
                 {expanded && (
                   <dl className="technical-card mt-2 grid grid-cols-[64px_minmax(0,1fr)] gap-x-2 gap-y-2 px-3 py-3 text-2xs">
-                    <dt className="text-slate-300">错误码</dt>
+                    <dt className="text-muted">错误码</dt>
                     <dd className="break-all font-mono text-technical-signal">{diagnostic.code}</dd>
-                    <dt className="text-slate-300">原始坐标</dt>
+                    <dt className="text-muted">原始坐标</dt>
                     <dd className="break-all font-mono text-technical-ink">
                       {diagnostic.coordinate || '（文件级）'}
                     </dd>
-                    <dt className="text-slate-300">原文值</dt>
+                    <dt className="text-muted">原文值</dt>
                     <dd className="break-all font-mono text-technical-ink">
                       {diagnostic.originalValue ? `“${displayText(diagnostic.originalValue)}”` : '（空）'}
                     </dd>
-                    <dt className="text-slate-300">规范要求</dt>
+                    <dt className="text-muted">规范要求</dt>
                     <dd className="break-words text-technical-ink">{displayText(diagnostic.expected)}</dd>
-                    <dt className="text-slate-300">引擎原文</dt>
-                    <dd className="break-words text-slate-300">{displayText(diagnostic.message)}</dd>
+                    <dt className="text-muted">引擎原文</dt>
+                    <dd className="break-words text-muted">{displayText(diagnostic.message)}</dd>
                   </dl>
                 )}
               </div>

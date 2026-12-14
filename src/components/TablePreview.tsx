@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Layers, MoveHorizontal } from 'lucide-react';
-import { pageStatus } from '../core/pageChecks';
+import { tablePageInfo } from '../core/pageChecks';
 import { cellKey } from '../core/diagnostics';
 import {
   coordinateLabel,
@@ -50,6 +50,7 @@ interface CellIssue {
 }
 
 const SEVERITY_RANK: Record<Severity, number> = { error: 0, warning: 1, pass: 2 };
+const DATE_VALUE = /^\d{4}(?:年\d{1,2}月(?:\d{1,2}日)?|[./-]\d{1,2}(?:[./-]\d{1,2})?)$/;
 
 export function TablePreview({
   parsed,
@@ -248,6 +249,8 @@ export function TablePreview({
       ? maskFieldValue(fieldByCell.get(key), cell.text)
       : cell.text;
     const shownText = isPreviewing ? previewText : displayText;
+    const date = DATE_VALUE.test(shownText.trim());
+    const photo = !!imageUrl || (cell.text.length <= 24 && /照片|近照|证件照/.test(cell.text));
     /** 非表头内容单元格才允许双击原地改字。 */
     const editable = !!onCommitCellEdit && !isLabel && !cell.continuation;
 
@@ -295,11 +298,14 @@ export function TablePreview({
           }
         }}
         data-prefilled={profileKeys?.includes(key) || undefined}
-        style={profileKeys?.includes(key) ? { backgroundColor: '#e9f9fc' } : undefined}
+        style={profileKeys?.includes(key) ? { backgroundColor: '#eff6ff' } : undefined}
         data-paste-shading={shaded || undefined}
         title={shaded ? '含网页/AI 复制底纹，打印发灰' : profileKeys?.includes(key) ? '档案预填，请核对' : editable ? '双击或按 Enter 可原地改字' : undefined}
         className={[
-          'relative border border-slate-300 px-2 py-1.5 align-middle text-[13px] leading-[1.45] whitespace-pre-wrap break-words',
+          'relative border border-slate-300 px-2 py-2 align-middle text-[13px] leading-[1.55]',
+          date ? 'min-w-[7rem] whitespace-nowrap' : photo ? 'min-w-[6.25rem] whitespace-pre-line text-balance'
+            : isLabel || /^出生年[月日]/.test(cell.text) ? 'min-w-[4.5rem] whitespace-pre-wrap text-balance'
+            : /^\d{6,18}$/.test(shownText) ? 'whitespace-nowrap' : 'min-w-14 whitespace-pre-wrap break-words',
           issue ? 'pr-5' : '',
           center ? 'text-center' : 'text-left',
           isLabel ? 'bg-canvas font-medium text-ink' : 'bg-surface text-ink',
@@ -368,10 +374,15 @@ export function TablePreview({
     );
   };
 
+  const pages = useMemo(() => new Map(parsed.tables.map(table => [table.index, tablePageInfo(table)])), [parsed]);
+  const pageInfo = Array.from(pages.values());
+  const overflowCount = pageInfo.filter(page => page.overflow).length;
+  const pageLabels = new Set(pageInfo.map(page => overflowCount ? page.paper : page.label));
+
   // blocks 中还穿插表格，正文锚点只按非空段落计数。
   let nextParagraph = 0;
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full min-h-0 flex-col">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line px-4 py-2 text-2xs text-muted">
         <span className="tabular font-mono">{parsed.tables.length} 个表格</span>
         <span className="tabular font-mono">{parsed.fonts.length} 种字体</span>
@@ -410,8 +421,8 @@ export function TablePreview({
           })}
         </div>
       )}
-      <div className="thin-scroll flex-1 overflow-auto px-3 py-4 sm:px-6">
-        <div className="card-surface mx-auto w-full max-w-[900px] p-4 sm:p-6">
+      <div className="thin-scroll flex-1 overflow-auto bg-canvas px-3 py-4 sm:px-6 sm:py-6">
+        <article className="mx-auto w-full max-w-[900px] border border-slate-200 bg-white px-4 pb-5 pt-8 shadow-sm sm:px-[6%] sm:pb-7 sm:pt-14">
           {parsed.blocks.map((block, index) => {
             if (block.kind === 'paragraph') {
               const isTitle = index === 0;
@@ -422,7 +433,7 @@ export function TablePreview({
                   key={`p-${index}`}
                   className={
                     isTitle
-                      ? 'mb-3 text-center text-base font-semibold tracking-tight text-ink'
+                      ? 'mb-5 text-center text-lg font-semibold tracking-wide text-ink'
                       : 'mb-2 text-xs leading-relaxed text-muted'
                   }
                 >
@@ -433,51 +444,52 @@ export function TablePreview({
 
             const table = parsed.tables.find((item) => item.index === block.tableIndex);
             if (!table) return null;
-            const total = table.colWidths.reduce((sum, width) => sum + width, 0);
-            const page = pageStatus(table);
+            const page = pages.get(table.index);
+            const total = page?.grid ?? 0;
 
             return (
-              <div key={`t-${table.index}`} className="mb-4">
+              <div key={`t-${table.index}`} className="mb-6">
+                {page?.overflow && (
+                  <p className="mb-2 ml-auto w-fit rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 shadow-sm">
+                    表 {table.index} · {page.label}
+                  </p>
+                )}
                 <p className="mb-1 flex items-center gap-1.5 text-2xs text-muted sm:hidden">
                   <MoveHorizontal className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden />
                   表格可左右滑动查看
                 </p>
-                <div className="relative">
-                  <div className="overflow-x-auto">
-                    <table className="w-full min-w-[520px] table-fixed border-collapse border border-ink">
-                      {total > 0 && (
-                        <colgroup>
-                          {table.colWidths.map((width, colIndex) => (
-                            <col key={colIndex} style={{ width: `${(width / total) * 100}%` }} />
-                          ))}
-                        </colgroup>
-                      )}
-                      <tbody>
-                        {table.rows.map((row, rowIndex) => (
-                          <tr key={`${table.index}-${rowIndex}`}>
-                            {row
-                              .filter((cell) => !cell.continuation)
-                              .map((cell) => renderCell(table.index, cell))}
-                          </tr>
+                <div className="thin-scroll overflow-x-auto">
+                  {/* 自动布局优先使用 tblGrid，窄列按单元格的最小宽度重新分配。 */}
+                  <table aria-label={`表 ${table.index} · ${table.rows.length} 行 × ${table.columnCount} 列`}
+                    className="w-full table-auto border-collapse border border-slate-300 tabular-nums">
+                    {total > 0 && (
+                      <colgroup>
+                        {table.colWidths.map((width, colIndex) => (
+                          <col key={colIndex} style={{ width: `${(width / total) * 100}%` }} />
                         ))}
-                      </tbody>
-                    </table>
-                  </div>
-                  <div
-                    aria-hidden
-                    className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-canvas to-transparent sm:hidden"
-                  />
+                      </colgroup>
+                    )}
+                    <tbody>
+                      {table.rows.map((row, rowIndex) => (
+                        <tr key={`${table.index}-${rowIndex}`}>
+                          {row
+                            .filter((cell) => !cell.continuation)
+                            .map((cell) => renderCell(table.index, cell))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
-                <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-2xs tabular-nums text-muted">
-                  Table {table.index} · {table.rows.length} 行 × {table.columnCount} 列
-                  <span className={`rounded-full border px-2 py-0.5 ${page.abnormal ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-line bg-canvas'}`}>
-                    {page.label}
-                  </span>
-                </p>
               </div>
             );
           })}
-        </div>
+          {pages.size > 0 && (
+            <footer aria-label="纸张状态" className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3 font-mono text-xs tabular-nums text-muted">
+              <span>{[...pageLabels].join(' / ')}</span>
+              {overflowCount > 0 && <span>{overflowCount} 个表格超出版心</span>}
+            </footer>
+          )}
+        </article>
       </div>
     </div>
   );

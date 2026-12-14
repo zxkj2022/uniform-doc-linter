@@ -5,8 +5,13 @@ import {
   Check,
   CircleAlert,
   FileCheck2,
+  FileCode2,
+  FileSpreadsheet,
   FileText,
+  IdCard,
   MoveHorizontal,
+  ScanLine,
+  SquareCheckBig,
 } from 'lucide-react';
 import { SCENARIO_MATRIX } from '../rules/presets';
 import {
@@ -61,33 +66,38 @@ const SLIDER_MIN = 0;
 const SLIDER_MAX = 100;
 const SLIDER_STEP = 2;
 
+function CompareValue({ value }: { value: string }) {
+  if (!value.endsWith('.docx')) return <span className="whitespace-nowrap font-medium text-ink">{value}</span>;
+  return (
+    <span className="inline-flex min-w-0 max-w-full whitespace-nowrap font-medium text-ink" title={value}>
+      <span className="truncate">{value.slice(0, -8)}</span>
+      <span className="shrink-0">{value.slice(-8)}</span>
+    </span>
+  );
+}
+
 function CompareRows({ before = false }: { before?: boolean }) {
   return (
     <ul className="divide-y divide-slate-200/80 overflow-hidden rounded-[8px] border border-slate-200 bg-white text-xs">
       {DEMO_ROWS.map((row) => (
         <li
           key={row.label}
-          className={`grid h-11 grid-cols-2 first:h-14 first:text-2xs sm:h-12 sm:first:h-12 sm:first:text-xs ${
+          className={`group grid h-14 grid-cols-2 sm:h-[52px] sm:text-[13px] ${
             before ? 'bg-red-50/60 shadow-[inset_3px_0_0_#F87171]' : ''
           }`}
         >
-          <span className="flex items-center gap-1.5 pl-2.5 pr-1 sm:gap-3 sm:pl-4">
-            <span className="w-12 shrink-0 text-muted sm:w-16">{row.label}</span>
-            {before && (
-              <span className="min-w-0 text-balance break-words font-medium text-ink" title={row.issue}>
-                {row.before}
-              </span>
-            )}
+          {/* 拖柄半径 16px，中央两行在两侧各多留 12px。 */}
+          <span className="flex min-w-0 flex-col justify-center gap-0.5 pl-3 pr-7 group-first:pr-3 group-last:pr-3 sm:flex-row sm:items-center sm:justify-start sm:gap-3 sm:pl-5" title={before ? row.issue : undefined}>
+            <span className="shrink-0 text-2xs text-muted sm:w-14 sm:text-xs">{row.label}</span>
+            {before && <CompareValue value={row.before} />}
           </span>
-          <span className="flex items-center justify-end gap-1 px-2 text-right sm:gap-3 sm:pr-4">
+          <span className="flex min-w-0 items-center justify-end gap-2 pl-7 pr-3 text-right group-first:pl-3 group-last:pl-3 sm:gap-3 sm:pr-5">
             {before ? (
               <CircleAlert className="h-4 w-4 shrink-0 text-error" aria-hidden />
             ) : (
               <>
-                <span className="min-w-0 text-balance break-words font-medium text-ink min-[375px]:break-keep">
-                  {row.after}
-                </span>
-                <Check className="h-4 w-4 shrink-0 rounded-full bg-green-50 p-0.5 text-pass" strokeWidth={2.5} aria-hidden />
+                <CompareValue value={row.after} />
+                <Check className="h-4 w-4 shrink-0 rounded-full bg-emerald-50 p-0.5 text-pass" strokeWidth={2.5} aria-hidden />
               </>
             )}
           </span>
@@ -156,19 +166,19 @@ function HeroCompareSlider() {
 
   return (
     <figure className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-[0_14px_40px_-14px_rgba(15,23,42,0.12)]">
-      <div className="flex items-center justify-between gap-2 bg-ink px-4 py-2.5 text-xs text-slate-200">
-        <span className="inline-flex items-center gap-2 font-medium">
-          <BrandLogo variant="dark" size={18} />
+      <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-5 py-3 text-xs text-ink sm:px-6">
+        <span className="inline-flex items-center gap-2 font-semibold">
+          <BrandLogo size={18} />
           修复前 / 修复后
         </span>
-        <span className="inline-flex items-center gap-1.5 text-slate-300">
+        <span className="inline-flex items-center gap-1.5 text-muted">
           <MoveHorizontal className="h-3.5 w-3.5" aria-hidden />
           拖动中线对比
         </span>
       </div>
 
       {/* 分数独立于滑块裁切区，窄屏下说明移到分数下方。 */}
-      <div className="grid grid-cols-2 gap-2 px-4 py-3 text-xs leading-5 text-muted sm:py-4">
+      <div className="grid grid-cols-2 gap-2 px-5 py-4 text-xs leading-5 text-muted sm:px-6 sm:py-5">
         <p>
           <span className="font-semibold text-error"><strong className="tabular-nums text-xl">60</strong> 分</span>
           <span className="hidden sm:inline"> · </span>
@@ -195,7 +205,7 @@ function HeroCompareSlider() {
           setDragging(true);
           updateFromClientX(event.clientX);
         }}
-        className="mx-4 mb-4 cursor-ew-resize select-none rounded-[8px]"
+        className="mx-5 mb-5 cursor-ew-resize select-none rounded-[8px] sm:mx-6 sm:mb-6"
         style={{ touchAction: 'pan-y' }}
       >
         {/*
@@ -225,16 +235,15 @@ function HeroCompareSlider() {
         </div>
       </div>
 
-      <figcaption className="border-t border-slate-100 bg-slate-50/90 px-4 py-2 text-xs text-slate-500">
+      <figcaption className="border-t border-slate-200 bg-slate-50 px-5 py-3 text-xs leading-5 text-muted sm:px-6">
         只改写填错的单元格，保留原有字体、边框和页眉页脚。
       </figcaption>
     </figure>
   );
 }
 
-const SCENARIO_CARDS = SCENARIO_MATRIX.map((entry, index) => ({
+const SCENARIO_CARDS = SCENARIO_MATRIX.map((entry) => ({
   ...entry,
-  number: String(index + 1).padStart(2, '0'),
   group: scenarioGroupOfPreset(entry.presetId),
 }));
 const SCENARIO_FILTERS = [
@@ -243,13 +252,13 @@ const SCENARIO_FILTERS = [
 ];
 const VERIFIED_TEMPLATE_COUNT = 90;
 const CAPABILITIES = [
-  ['OOXML 原地无损写回', '只改错格，清理网页灰底，保留框线、字体与手签留白。'],
-  ['端侧离线 ONNX OCR', 'Web Worker 独立推理，模型缓存后断网也能识别通知与花名册截图，零上传。'],
-  ['本地档案卡一键预填', `11 项基础信息仅存本机。${VERIFIED_TEMPLATE_COUNT} 份真表和自备空表，只填高置信度的空格。`],
-  ['原版空表基准校准', '对照原表查结构改动，校验算术与时间链，保留原有行高与字体。'],
-  ['批量代修 + 防乱码汇总', '全班口径校准与雷同预警，一键代修打包 ZIP。18 位身份证号按文本保护。'],
-  ['隐形暗雷与方框打勾', '全层盲审透视，查修订、批注与作者信息。在预览区点 □ 就能变成 ☑。'],
-];
+  [FileCode2, 'OOXML', 'OOXML 原地无损写回', '只改错格，清理网页灰底，保留框线、字体与手签留白。'],
+  [ScanLine, 'ONNX SIMD', '端侧离线 ONNX OCR', 'Web Worker 独立推理，模型缓存后断网也能识别通知与花名册截图，零上传。'],
+  [IdCard, '0B UPLOAD', '本地档案卡一键预填', `11 项基础信息仅存本机。${VERIFIED_TEMPLATE_COUNT} 份真表和自备空表，只填高置信度的空格。`],
+  [FileCheck2, 'DOCX DIFF', '原版空表基准校准', '对照原表查结构改动，校验算术与时间链，保留原有行高与字体。'],
+  [FileSpreadsheet, 'ZIP / CSV', '批量代修 + 防乱码汇总', '全班口径校准与雷同预警，一键代修打包 ZIP。18 位身份证号按文本保护。'],
+  [SquareCheckBig, 'XML SCAN', '隐形暗雷与方框打勾', '全层盲审透视，查修订、批注与作者信息。在预览区点 □ 就能变成 ☑。'],
+] as const;
 
 function TrustBadges() {
   const bytes = useSyncExternalStore(subscribeOutbound, getOutboundBytes);
@@ -319,7 +328,7 @@ export function LandingView({
             <h1 className="mt-4 text-[clamp(1.5rem,8.6vw,3.25rem)] font-bold leading-[1.18] tracking-[-0.035em] text-ink sm:mt-5 lg:text-[min(4.08vw,3.25rem)]">
               <span className="block whitespace-nowrap">大学四年的 Word 表格</span>
               <span className="mt-1 block whitespace-nowrap">
-                一次填对，<span className="bg-gradient-to-r from-[#2563EB] to-[#06B6D4] bg-clip-text text-transparent">零返工</span>
+                一次填对，<span className="bg-gradient-to-r from-accent-hover to-accent bg-clip-text text-transparent">零返工</span>
               </span>
             </h1>
 
@@ -363,7 +372,7 @@ export function LandingView({
               <button
                 type="button"
                 onClick={role.action}
-                className="flex h-full w-full flex-col items-start rounded-2xl border border-slate-200/80 bg-white p-5 text-left hover:border-accent/40 motion-safe:transition-[border-color,transform] motion-safe:duration-[180ms] motion-safe:hover:-translate-y-0.5"
+                className="group flex h-full w-full flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 text-left hover:border-accent/40"
               >
                 <span className="flex items-center gap-3 text-base font-semibold text-ink">
                   <span className="tabular-nums rounded-[6px] bg-blue-50 px-2 py-1 text-xs font-medium text-accent" aria-hidden>
@@ -372,11 +381,11 @@ export function LandingView({
                   {role.title}
                 </span>
                 <span className="mt-3 flex-1 text-pretty text-sm leading-6 text-muted">{role.body}</span>
-                <span className="mt-4 flex w-full flex-wrap items-center justify-between gap-2">
-                  <span className="rounded-md bg-slate-100 px-2 py-1 text-2xs text-slate-600">{role.tag}</span>
-                  <span className="ml-auto inline-flex items-center gap-1.5 text-[13px] font-medium text-accent">
+                <span className="mt-4 flex items-center justify-between gap-2">
+                  <span className="text-xs text-slate-500">{role.tag}</span>
+                  <span className="inline-flex shrink-0 items-center gap-1.5 rounded-[8px] bg-blue-50 px-3 py-2 text-[13px] font-semibold text-accent-hover group-hover:bg-blue-100">
                     {role.cta}
-                    <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
+                    <ArrowRight className="h-3.5 w-3.5 motion-safe:transition-transform motion-safe:duration-200 motion-safe:group-hover:translate-x-0.5" strokeWidth={1.75} aria-hidden />
                   </span>
                 </span>
               </button>
@@ -387,19 +396,20 @@ export function LandingView({
 
       <section aria-labelledby="capabilities-title" className="pb-10 sm:pb-12">
         <h2 id="capabilities-title" className="text-xl font-semibold tracking-tight text-ink sm:text-2xl">6 项高校专属硬核细节</h2>
-        <ol className="mt-4 grid gap-3 sm:mt-5 sm:grid-cols-2 sm:gap-5 md:auto-rows-fr lg:grid-cols-3">
-          {CAPABILITIES.map(([title, detail], index) => (
-            <li key={title} className="rounded-2xl border border-slate-200/85 bg-white p-4">
-              <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">
-                <span aria-hidden className="rounded-full bg-slate-100 px-2 py-0.5 font-mono text-xs tabular-nums text-slate-600">0{index + 1}</span>
-                {title}
-              </h3>
-              <p className="mt-2 text-pretty text-[13px] leading-5 text-slate-600">{detail}</p>
+        <ol className="mt-4 grid gap-px border border-slate-300 bg-slate-300 sm:mt-5 sm:grid-cols-2 lg:grid-cols-3">
+          {CAPABILITIES.map(([Icon, spec, title, detail]) => (
+            <li key={spec} className="bg-canvas p-5 sm:p-6">
+              <div className="flex items-center justify-between">
+                <Icon className="h-5 w-5 text-accent" strokeWidth={1.6} aria-hidden />
+                <span className="font-mono text-2xs font-medium tracking-wider text-muted">{spec}</span>
+              </div>
+              <h3 className="mt-3 text-base font-semibold text-ink">{title}</h3>
+              <p className="mt-1.5 text-pretty text-[13px] leading-5 text-muted">{detail}</p>
             </li>
           ))}
         </ol>
       </section>
-      <section aria-label="大一到大四表格索引" className="border-t border-slate-200/80 py-10 sm:py-12">
+      <section aria-label="大一到大四表格索引" className="pb-10 sm:pb-12">
         <div className="flex flex-col items-start justify-between gap-4 md:flex-row">
           <div className="min-w-0">
             <h2 className="font-sans text-xl font-bold tracking-tight text-[#0F172A] sm:text-2xl">
@@ -458,10 +468,7 @@ export function LandingView({
               >
                 <span>
                   <span className="flex items-center gap-2">
-                    <span className="inline-flex h-6 w-9 items-center justify-center rounded-full bg-blue-50 font-mono text-xs font-semibold tabular-nums text-[#2563EB]" aria-hidden>
-                      {entry.number}
-                    </span>
-                    <span className="rounded-[6px] bg-slate-100 px-2 py-0.5 text-2xs font-medium text-slate-600">
+                    <span className="text-xs font-medium text-slate-500">
                       {entry.grade}
                     </span>
                     <ArrowRight
@@ -470,12 +477,11 @@ export function LandingView({
                       aria-hidden
                     />
                   </span>
-                  <span className="mt-3 block text-base font-bold leading-6 text-[#0F172A]">{entry.title}</span>
+                  <span className="mt-2 block text-lg font-bold leading-7 text-ink">{entry.title}</span>
                   <span className="mt-1 block text-sm leading-5 text-slate-600">{entry.tagline}</span>
                 </span>
-                <span className="flex items-center gap-1.5 rounded-[10px] border border-slate-100 bg-slate-50 px-3 py-2 text-xs leading-5 text-slate-600">
-                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" aria-hidden />
-                  <span>最易踩坑：{entry.pitfall}</span>
+                <span className="border-l-2 border-amber-400/70 pl-2 text-xs leading-4 text-muted">
+                  最易踩坑：{entry.pitfall}
                 </span>
               </button>
             </li>

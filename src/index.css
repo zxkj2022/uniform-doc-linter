@@ -4,8 +4,8 @@
 
 @layer base {
   :root {
-    --bg: #F4F7FB;
-    --bg-rgb: 244 247 251;
+    --bg: #F7F9FC;
+    --bg-rgb: 247 249 252;
     --surface: #FFFFFF;
     --surface-rgb: 255 255 255;
     --ink: #0F172A;
@@ -18,27 +18,25 @@
     --accent-rgb: 37 99 235;
     --accent-hover: #1D4ED8;
     --accent-hover-rgb: 29 78 216;
-    --signal: #06B6D4;
-    --signal-rgb: 6 182 212;
-    --signal-ink: #0E7490;
-    --signal-ink-rgb: 14 116 144;
-    --signal-soft: rgba(6, 182, 212, 0.10);
+    --signal: var(--accent);
+    --signal-rgb: var(--accent-rgb);
+    --signal-ink: var(--accent-hover);
+    --signal-ink-rgb: var(--accent-hover-rgb);
+    --signal-soft: rgb(var(--accent-rgb) / 0.10);
     --signal-soft-alpha: 0.10;
     --border: rgba(15, 23, 42, 0.08);
     --border-rgb: var(--ink-rgb);
     --border-alpha: 0.08;
-    --technical-bg: #0B1220;
-    --technical-bg-rgb: 11 18 32;
-    --technical-ink: #F1F5F9;
-    --technical-ink-rgb: 241 245 249;
-    --technical-signal: #22D3EE;
-    --technical-signal-rgb: 34 211 238;
+    --technical-bg: #F8FAFC;
+    --technical-bg-rgb: 248 250 252;
+    --technical-ink-rgb: var(--ink-rgb);
+    --technical-signal-rgb: var(--accent-hover-rgb);
     --error: #DC2626;
     --error-rgb: 220 38 38;
     --warning: #B45309;
     --warning-rgb: 180 83 9;
-    --pass: #15803D;
-    --pass-rgb: 21 128 61;
+    --pass: #047857;
+    --pass-rgb: 4 120 87;
     --font-mono: 'JetBrains Mono', 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     --radius-card: 16px;
     --radius-control: 10px;
@@ -112,17 +110,10 @@
   }
 
   .technical-card {
-    border-radius: 1rem;
-    border: 1px solid rgb(var(--surface-rgb) / 0.10);
+    border-radius: var(--radius-control);
+    border: 1px solid #E2E8F0;
     background-color: var(--technical-bg);
-    color: var(--technical-ink);
-  }
-
-  .technical-card:focus-visible,
-  .technical-card :focus-visible {
-    outline: 2px solid var(--technical-signal);
-    outline-offset: 3px;
-    box-shadow: 0 0 0 2px var(--technical-bg);
+    color: var(--ink);
   }
 
   .score-pop {
