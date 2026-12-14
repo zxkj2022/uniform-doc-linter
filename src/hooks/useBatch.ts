@@ -10,7 +10,7 @@ export interface BatchState {
 
 /** Inspect every queued file; re-runs when the queue or rule pack changes. */
 export function useBatch(files: RawFile[], pack: RulePack, baseline?: TemplateBaseline): BatchState {
-  const [state, setState] = useState<BatchState>({ items: [], busy: false });
+  const [state, setState] = useState<BatchState>({ items: [], busy: files.length > 0 });
 
   useEffect(() => {
     if (files.length === 0) {

@@ -422,27 +422,23 @@ function AppShell() {
     ];
   }, []);
 
-  const loadBatchSamples = useCallback(async (withRoster = false): Promise<void> => {
+  const loadBatchSamples = useCallback(async (): Promise<void> => {
     setBusy(true);
     setError(null);
     try {
-      if (withRoster) {
-        const { generateClassDemo } = await import('./core/demoGenerator');
-        const { collectBatchFiles } = await import('./core/batch');
-        const demo = await generateClassDemo('perspective');
-        const { files, skipped } = await collectBatchFiles(demo.files);
-        setBatchRoster(demo.roster);
-        setBatchSkipped(skipped);
-        setBatchFiles(files);
-      } else {
-        setBatchFiles(await buildDemoRawFiles());
-      }
+      const { generateClassDemo } = await import('./core/demoGenerator');
+      const { collectBatchFiles } = await import('./core/batch');
+      const demo = await generateClassDemo('perspective');
+      const { files, skipped } = await collectBatchFiles(demo.files);
+      setBatchRoster(demo.roster);
+      setBatchSkipped(skipped);
+      setBatchFiles(files);
     } catch (sampleError) {
       setError(sampleError instanceof Error ? sampleError.message : '演示样表生成失败');
     } finally {
       setBusy(false);
     }
-  }, [buildDemoRawFiles]);
+  }, []);
 
   const handleFiles = useCallback(
     async (files: File[]): Promise<void> => {
@@ -583,10 +579,7 @@ function AppShell() {
     void loadSingleSample(1);
   }, [loadSingleSample]);
 
-  const sceneLabel = useMemo(() => {
-    if (activePresetId === null) return '自定义标准';
-    return sceneModeLabel(sceneMode, detectedPresetId);
-  }, [activePresetId, sceneMode, detectedPresetId]);
+  const sceneLabel = activePresetId === null && !autoNotice ? '自定义标准' : sceneModeLabel(sceneMode);
 
   const practice = nav === 'student' ? singleSource?.practice : undefined;
   const sharedLabel = sharedNotice
@@ -600,7 +593,6 @@ function AppShell() {
         onNavChange={handleNavChange}
         onOpenRules={practice ? undefined : () => setRulesOpen(true)}
         sceneLabel={practice?.pack.name ?? sceneLabel}
-        sceneAuto={sceneMode === SCENE_MODE_AUTO && activePresetId !== null}
       />
 
       {!practice && sharedNotice && (
@@ -644,27 +636,6 @@ function AppShell() {
               className="rounded-full p-1 text-muted transition-colors duration-150 hover:text-ink"
             >
               <X className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* 流 1 / 流 2：自动识别状态条 */}
-      {nav === 'student' && sceneMode === SCENE_MODE_AUTO && autoNotice && !sharedNotice && (
-        <div role="status" className="border-b border-line bg-surface px-4 py-2 sm:px-6">
-          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-3 gap-y-1">
-            <p className="flex items-center gap-2 text-xs text-ink">
-              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden />
-              {autoNotice.kind === 'high'
-                ? `已自动识别为《${getPresetById(autoNotice.presetId)?.scenario ?? autoNotice.presetId}》· 点击可改选`
-                : '未归入常见 9 类表，已启用「通用公文基础校验」防误报 · 手动指定场景'}
-            </p>
-            <button
-              type="button"
-              onClick={() => setRulesOpen(true)}
-              className="rounded-full px-2 py-0.5 text-2xs font-medium text-accent underline-offset-2 hover:underline"
-            >
-              改选场景
             </button>
           </div>
         </div>
@@ -778,7 +749,6 @@ function AppShell() {
             ) : (
               <UploadPanel calibration={calibration} dateFormat={pack.dates.targetFormat}
                 mode="batch"
-                onLoadClassDemo={() => void loadBatchSamples(true)}
                 busy={busy}
                 error={error}
                 activePresetId={activePresetId}
@@ -807,6 +777,13 @@ function AppShell() {
                 source={singleSource}
                 pack={singleSource.practice?.pack ?? pack}
                 onAutoDetect={singleSource.practice ? undefined : handleSingleAutoDetect}
+                scene={sharedLabel ?? (autoNotice?.kind === 'high'
+                  ? `自动 · ${sceneModeLabel(autoNotice.presetId)}`
+                  : autoNotice ? '通用公文基础校验' : sceneLabel)}
+                sceneHint={sharedLabel ? `专属标准 · ${sharedLabel}` : autoNotice?.kind === 'high'
+                  ? `已自动识别为《${getPresetById(autoNotice.presetId)?.scenario}》`
+                  : autoNotice ? '未归入常见 9 类表，已启用「通用公文基础校验」防误报' : sceneLabel}
+                onOpenRules={() => setRulesOpen(true)}
                 onSourceChange={(next) => {
                   setSingleSource(next);
                   if (!next) setReview(null);
@@ -856,21 +833,12 @@ function AppShell() {
       <Suspense fallback={null}>
         {rulesOpen && <RuleDrawer
           open
-          onApplyNotice={nav === 'student' && !practice ? (next, label, checklist) => {
-            applyPack(next, null);
-            clearRuleHash();
-            setShareWarning(null);
-            setSharedNotice({ label, presetId: basePresetId, checklist });
-            setRulesOpen(false);
-          } : undefined}
+          compilerOpen={compilerOpen}
           onClose={() => setRulesOpen(false)}
           pack={pack}
           onPackChange={(next) => applyPack(next, null)}
           onReset={handleResetToPreset}
-          onOpenCompiler={() => {
-            setRulesOpen(false);
-            setCompilerOpen(true);
-          }}
+          onOpenCompiler={() => setCompilerOpen(true)}
           sceneMode={sceneMode}
           detectedPresetId={detectedPresetId}
           onSceneModeChange={handleSceneModeChange}
@@ -881,7 +849,16 @@ function AppShell() {
           onClose={() => setCompilerOpen(false)}
           basePack={pack}
           activePresetId={activePresetId}
-          onApply={(next) => applyPack(next, null)}
+          onApply={(next, label, checklist) => {
+            applyPack(next, null);
+            if (nav === 'student') {
+              clearRuleHash();
+              setShareWarning(null);
+              setSharedNotice({ label, presetId: basePresetId, checklist });
+            }
+            setRulesOpen(false);
+          }}
+          includeChecklist={nav === 'student'}
           onResetToPreset={handleResetToPreset}
           onSwitchPreset={handlePresetChange}
         />}

@@ -40,7 +40,12 @@ function readScreenshot(file: File): Promise<string> {
 
 type Feedback = { kind: 'local' | 'ocr' | 'sending' | 'success' | 'error'; text: string; progress?: number; total?: number };
 
-export function NoticeImport({ onText, noticeText }: { onText: (text: string) => void; noticeText: string }) {
+export function NoticeImport({ onText, noticeText, mode, onModeChange }: {
+  onText: (text: string) => void;
+  noticeText: string;
+  mode?: 'file' | 'ocr' | 'samples';
+  onModeChange?: (mode: 'file' | 'ocr') => void;
+}) {
   const fileInput = useRef<HTMLInputElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
   const active = useRef<AbortController | null>(null);
@@ -84,6 +89,7 @@ export function NoticeImport({ onText, noticeText }: { onText: (text: string) =>
   const selectFile = useCallback(async (file?: File) => {
     if (!file) return;
     clearPreview();
+    onModeChange?.(isScreenshot(file) ? 'ocr' : 'file');
     if (isScreenshot(file)) {
       setPreview({ file, url: URL.createObjectURL(file) });
       return;
@@ -101,7 +107,7 @@ export function NoticeImport({ onText, noticeText }: { onText: (text: string) =>
     } finally {
       if (active.current === task) active.current = null;
     }
-  }, [clearPreview, onText]);
+  }, [clearPreview, onText, onModeChange]);
 
   useEffect(() => {
     function paste(event: ClipboardEvent) {
@@ -183,7 +189,7 @@ export function NoticeImport({ onText, noticeText }: { onText: (text: string) =>
 
   return (
     <div
-      data-testid="notice-import"
+      data-testid="notice-import" hidden={mode === 'samples'}
       className="min-w-0 space-y-1.5 text-xs leading-relaxed text-muted"
       onDragOver={(event) => {
         if (!event.dataTransfer.types.includes('Files')) return;
@@ -210,7 +216,7 @@ export function NoticeImport({ onText, noticeText }: { onText: (text: string) =>
         ref={imageInput} id="notice-image" type="file" accept=".png,.jpg,.jpeg" hidden aria-label="通知截图"
         onChange={(event) => { void selectFile(event.target.files?.[0]); event.target.value = ''; }}
       />
-      <button
+      {mode !== 'ocr' && <button
         type="button" data-testid="notice-dropzone" onClick={() => fileInput.current?.click()}
         className={`flex w-full items-center gap-2.5 rounded-md border border-dashed px-3 py-2.5 text-left hover:border-accent ${
           dragging ? 'border-accent bg-accent/10' : 'border-muted/30 bg-canvas'
@@ -222,16 +228,16 @@ export function NoticeImport({ onText, noticeText }: { onText: (text: string) =>
           <span className="text-2xs">DOCX / PDF / TXT · 本地提取</span>
         </span>
         <span className="shrink-0 font-medium text-accent">选择文件</span>
-      </button>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      </button>}
+      {mode !== 'file' && <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
         <button type="button" onClick={() => imageInput.current?.click()} className="inline-flex items-center gap-1 py-1 font-medium text-accent hover:underline">
           <ImagePlus className="h-4 w-4" aria-hidden />选择截图
         </button>
         <span className="text-2xs">PNG / JPG · Ctrl+V 粘贴 · 支持长截图</span>
         <button type="button" disabled={sending || feedback?.kind === 'local'} onClick={() => void recognizeLocally('demo')}
           className="rounded-md border border-line px-2 py-1 font-medium text-accent hover:bg-canvas disabled:opacity-60">用内置脱敏截图试用离线 OCR</button>
-      </div>
-      {preview && (
+      </div>}
+      {mode !== 'file' && preview && (
         <div className="space-y-2 rounded-lg border border-line p-2.5" aria-busy={sending}>
           <div className="flex items-center gap-2">
             <img
@@ -255,9 +261,9 @@ export function NoticeImport({ onText, noticeText }: { onText: (text: string) =>
           </button>
         </div>
       )}
-      {feedback && (
+      {feedback && !(mode === 'file' && preview) && (
         <div role={feedback.kind === 'error' ? 'alert' : 'status'} className={`tabular-nums break-words ${feedback.kind === 'error' ? 'text-error' : 'text-slate-700'}`}>
-          {recognizing && <progress aria-label="本地 OCR 进度" value={feedback.progress} max={feedback.total} className="block h-1 w-full accent-accent" />}
+          {recognizing && <progress aria-label="本地 OCR 进度" value={feedback.progress} max={feedback.total} className="mb-2 mt-4 block h-1 w-full accent-accent" />}
           <span className={recognizing ? 'font-mono' : ''}>{feedback.text}</span>
           {feedback.kind === 'error' && preview && !expanded && (
             <p className="text-muted">
@@ -267,6 +273,7 @@ export function NoticeImport({ onText, noticeText }: { onText: (text: string) =>
           )}
         </div>
       )}
+      {mode !== 'file' && <>
       <button
         type="button" aria-expanded={expanded} aria-controls="notice-vision-config" disabled={sending}
         className="inline-flex items-center gap-1 py-1 hover:text-accent"
@@ -301,6 +308,7 @@ export function NoticeImport({ onText, noticeText }: { onText: (text: string) =>
         <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-signal-ink" aria-hidden />
         原件和本地 OCR 均在浏览器处理。只有手动发送到自有模型才会上传截图。
       </p>
+      </>}
     </div>
   );
 }

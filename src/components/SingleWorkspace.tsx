@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   Download,
+  Ellipsis,
   FilePlus2,
   Loader2,
   Redo2,
@@ -67,6 +68,9 @@ export interface ReviewProps {
 
 interface SingleWorkspaceProps {
   calibration: CalibrationProps;
+  scene: string;
+  sceneHint: string;
+  onOpenRules: () => void;
   source: SourceFile;
   pack: RulePack;
   onSourceChange: (source: SourceFile | null) => void;
@@ -94,8 +98,19 @@ function isTextEntry(target: EventTarget | null): boolean {
   return !['checkbox', 'radio', 'button', 'submit', 'file', 'range'].includes(type);
 }
 
-export function SingleWorkspace({ source, pack, calibration, onSourceChange, review, onAutoDetect }: SingleWorkspaceProps) {
+export function SingleWorkspace({ source, pack, calibration, scene, sceneHint, onOpenRules, onSourceChange, review, onAutoDetect }: SingleWorkspaceProps) {
   const { toast } = useToast();
+  const [prefillTarget, setPrefillTarget] = useState<HTMLDivElement | null>(null);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const tools = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!toolsOpen) return;
+    const dismiss = (event: PointerEvent) => {
+      if (!tools.current?.contains(event.target as Node)) setToolsOpen(false);
+    };
+    document.addEventListener('pointerdown', dismiss);
+    return () => document.removeEventListener('pointerdown', dismiss);
+  }, [toolsOpen]);
   const [blindTerms, setBlindTerms] = useState<string[]>(() => source.practice?.blindTerms ?? []);
   const { parsed, result, busy, error, formatIssue } = useInspection(source, pack, blindTerms, calibration.baseline);
   useEffect(() => {
@@ -435,53 +450,53 @@ export function SingleWorkspace({ source, pack, calibration, onSourceChange, rev
 
   return (
     <div className="flex flex-col">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-surface/70 px-4 py-2.5 sm:px-6">
-        <div className="min-w-0">
-          <p className="truncate font-mono text-sm text-ink">{displayText(source.fileName)}</p>
-          <p className="truncate text-2xs text-muted">
-            {source.origin === 'demo'
-              ? `演示样表 · ${source.label ?? ''}`
-              : source.origin === 'batch'
-                ? '来自批量终审列表'
-                : '本地上传'}
-          </p>
+      <div role="group" aria-label="文档工具栏" className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-1 border-b border-line bg-surface px-3 py-1.5 text-xs sm:h-12 sm:grid-cols-[minmax(0,1fr)_auto_auto] lg:gap-x-5 lg:px-6">
+        <div className="col-span-2 flex min-w-0 items-center gap-1.5 sm:col-span-1">
+          <p className="truncate font-medium text-ink lg:text-sm" title={displayText(source.fileName)}>{displayText(source.fileName)}</p>
+          <button type="button" aria-label="更换文件" title="更换文件" onClick={() => onSourceChange(null)}
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-slate-100 hover:text-ink">
+            <FilePlus2 className="h-4 w-4" aria-hidden />
+          </button>
+          {!source.practice && <button type="button" onClick={onOpenRules} aria-label={`改选场景 · ${sceneHint}`} title={`${sceneHint} · 改选场景`}
+            className="inline-flex max-w-[55%] shrink-0 items-center gap-1 rounded-full bg-blue-50 px-2.5 py-1 text-accent hover:bg-blue-100 max-sm:ml-auto">
+            <span className="truncate">{scene}</span><ChevronDown className="h-3 w-3 shrink-0" aria-hidden />
+          </button>}
         </div>
-
-        <TemplateCalibration {...calibration} />
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <PrivacyMaskToggle />
-          <button
-            type="button"
-            onClick={() => stepHistory('undo')}
-            disabled={!canUndo || busy || fixing || editing}
-            aria-label="撤销上一步（Ctrl+Z）"
-            title="撤销上一步（Ctrl+Z）"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-line bg-surface text-ink transition-colors duration-150 hover:border-accent/40 disabled:cursor-not-allowed disabled:text-muted/50"
-          >
-            <Undo2 className="h-4 w-4" strokeWidth={1.75} aria-hidden />
+        <div ref={tools} className="relative" onKeyDown={event => {
+          if (event.key === 'Escape' && toolsOpen && !event.currentTarget.querySelector('dialog[open]')) {
+            setToolsOpen(false);
+            tools.current?.querySelector('button')?.focus();
+          }
+        }}>
+          <button type="button" aria-expanded={toolsOpen} aria-controls="document-tools" onClick={() => setToolsOpen(!toolsOpen)}
+            className="flex min-h-9 items-center gap-1 rounded-lg px-1 font-medium text-slate-700 hover:bg-slate-100 sm:hidden">
+            更多工具 <Ellipsis className="h-4 w-4" aria-hidden />
           </button>
-          <button
-            type="button"
-            onClick={() => stepHistory('redo')}
-            disabled={!canRedo || busy || fixing || editing}
-            aria-label="重做上一步（Ctrl+Y）"
-            title="重做上一步（Ctrl+Y）"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-line bg-surface text-ink transition-colors duration-150 hover:border-accent/40 disabled:cursor-not-allowed disabled:text-muted/50"
-          >
-            <Redo2 className="h-4 w-4" strokeWidth={1.75} aria-hidden />
-          </button>
-          <button
-            type="button"
-            onClick={handleDiscardDraft}
-            disabled={!!source.practice}
-            aria-label="清空本地暂存"
-            title="清空本地暂存（IndexedDB，只在本机）"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-line bg-surface text-muted transition-colors duration-150 hover:border-accent/40 hover:text-ink"
-          >
-            <Trash2 className="h-4 w-4" strokeWidth={1.75} aria-hidden />
-          </button>
-          <Button
-            variant={fixCompleted ? 'ghost' : 'primary'}
+          <div id="document-tools" className={`${toolsOpen ? 'grid' : 'hidden'} items-center text-slate-700 max-sm:absolute max-sm:left-0 max-sm:top-full max-sm:z-20 max-sm:mt-1 max-sm:w-64 max-sm:grid-cols-2 max-sm:gap-2 max-sm:rounded-xl max-sm:border max-sm:border-line max-sm:bg-white max-sm:p-3 max-sm:shadow-lg sm:flex sm:border-x sm:border-line sm:px-1 lg:px-3`}>
+            {(['undo', 'redo'] as const).map(direction => {
+              const undo = direction === 'undo';
+              const label = undo ? '撤销上一步（Ctrl+Z）' : '重做上一步（Ctrl+Y）';
+              const Icon = undo ? Undo2 : Redo2;
+              return <button key={direction} type="button" aria-label={label} title={label} onClick={() => stepHistory(direction)}
+                disabled={!(undo ? canUndo : canRedo) || busy || fixing || editing}
+                className="inline-flex min-h-8 items-center justify-center gap-1.5 rounded-lg px-2 hover:bg-slate-100 disabled:text-slate-300">
+                <Icon className="h-4 w-4" aria-hidden /><span className="sm:max-xl:sr-only">{undo ? '撤销' : '重做'}</span>
+              </button>;
+            })}
+            <PrivacyMaskToggle className="min-h-8 justify-center sm:max-xl:[&>span]:sr-only" />
+            {!review && source.origin !== 'batch' && !source.practice && (
+              <ProfileActions dateFormat={pack.dates.targetFormat} parsed={parsed} disabled={busy || fixing || editing} onFill={applyEdits} prefillTarget={prefillTarget} />
+            )}
+            <TemplateCalibration {...calibration} compact />
+            {!source.practice && <button type="button" onClick={handleDiscardDraft} aria-label="清空本地暂存" title="清空本地暂存（IndexedDB，只在本机）"
+              className="inline-flex min-h-8 items-center justify-center gap-1.5 rounded-lg px-2 text-muted hover:bg-slate-100 hover:text-error">
+              <Trash2 className="h-4 w-4" aria-hidden /><span className="sm:hidden">清空暂存</span>
+            </button>}
+          </div>
+        </div>
+        <div className="flex items-center justify-end gap-1 whitespace-nowrap sm:gap-2">
+          <Button size="sm" className="min-h-8 max-sm:min-h-9 max-sm:!px-2 max-[360px]:[&>svg]:hidden" title={`${fixableCount} 项可自动修复`}
+            variant={result?.score === 100 ? 'ghost' : 'primary'}
             onClick={() => void runFix()}
             onHoverChange={(hovering) =>
               setPreviewDiagnostics(
@@ -501,37 +516,18 @@ export function SingleWorkspace({ source, pack, calibration, onSourceChange, rev
               )
             }
           >
-            <span className="hidden sm:inline">
-              {fixCompleted ? '已全部修复' : '一键无损修复'}
-            </span>
-            <span className="sm:hidden">{fixCompleted ? '已修复' : `一键修复 (${fixableCount})`}</span>
-            <span className="tabular hidden font-mono text-2xs opacity-80 sm:inline">
-              （{fixableCount} 项可自动修复）
-            </span>
+            <span>{fixCompleted ? '已全部修复' : '一键无损修复'}</span>
           </Button>
-          <Button
-            variant={fixCompleted ? 'primary' : 'secondary'}
+          <Button size="sm" className="min-h-8 max-sm:min-h-9 max-sm:!px-2 max-[360px]:[&>svg]:hidden"
+            variant={result?.score === 100 ? 'primary' : 'secondary'}
             onClick={() => void handleDownload()}
             disabled={fixing || busy || editing || !result}
             icon={<Download className="h-4 w-4" strokeWidth={1.75} aria-hidden />}
           >
-            下载规范 .docx
-          </Button>
-          <Button
-            variant="ghost"
-            onClick={() => onSourceChange(null)}
-            icon={<FilePlus2 className="h-4 w-4" strokeWidth={1.75} aria-hidden />}
-          >
-            更换文件
+            导出 .docx
           </Button>
         </div>
       </div>
-
-      {!review && source.origin !== 'batch' && !source.practice && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-canvas px-4 py-2 sm:px-6">
-          <ProfileActions dateFormat={pack.dates.targetFormat} parsed={parsed} disabled={busy || fixing || editing} onFill={applyEdits} />
-        </div>
-      )}
 
       {review && (
         <div
@@ -709,14 +705,15 @@ export function SingleWorkspace({ source, pack, calibration, onSourceChange, rev
         桌面端双栏各自内部滚动（视口高度减去顶栏）；移动端单栏随整页自然滚动，
         外层不锁死高度，因此任何内容都不会被父容器裁切。
       */}
-      <div className="grid lg:h-[calc(100dvh-3.5rem)] lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_400px] xl:grid-cols-[minmax(0,1fr)_440px]">
+      <div className="grid lg:h-[calc(100dvh-6.5rem)] lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_400px] xl:grid-cols-[minmax(0,1fr)_440px]">
         <section
           aria-label="文档表格预览"
-          className={`relative min-w-0 lg:min-h-0 ${
-            mobileTab === 'preview' ? 'block' : 'hidden'
-          } lg:block`}
+          className={`relative min-w-0 flex-col lg:min-h-0 ${
+            mobileTab === 'preview' ? 'flex' : 'hidden'
+          } lg:flex`}
         >
           <div key={scanNonce} className="inspection-scan" aria-hidden="true" />
+          <div ref={setPrefillTarget} className="shrink-0 empty:hidden" />
           {parsed && displayResult ? (
             <TablePreview
               parsed={parsed}

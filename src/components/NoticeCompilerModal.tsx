@@ -24,6 +24,8 @@ import { DEMO_NOTICES } from '../rules/demoNotices';
 import { getPresetById } from '../rules/presets';
 import type { RuleChangeItem, RulePack } from '../types';
 import { Button } from './ui';
+import { CHECKLIST_GROUPS, type NoticeChecklist } from '../core/noticeChecklist';
+import { NoticeImport } from './NoticeImport';
 
 interface NoticeCompilerModalProps {
   open: boolean;
@@ -32,7 +34,8 @@ interface NoticeCompilerModalProps {
   basePack: RulePack;
   /** Id of the preset currently in effect, used by the scenario hint. */
   activePresetId: string | null;
-  onApply: (pack: RulePack) => void;
+  onApply: (pack: RulePack, label: string, checklist?: NoticeChecklist) => void;
+  includeChecklist: boolean;
   onResetToPreset: () => void;
   onSwitchPreset: (presetId: string) => void;
 }
@@ -45,6 +48,7 @@ export function NoticeCompilerModal({
   basePack,
   activePresetId,
   onApply,
+  includeChecklist,
   onResetToPreset,
   onSwitchPreset,
 }: NoticeCompilerModalProps) {
@@ -62,7 +66,7 @@ export function NoticeCompilerModal({
     model: DEFAULT_LLM_MODEL,
   });
 
-  const closeRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
 
   const localResult: NoticeCompileResult = useMemo(
     () => compileNoticeLocally(noticeText, basePack),
@@ -75,17 +79,15 @@ export function NoticeCompilerModal({
 
   useEffect(() => {
     if (!open) return;
-    closeRef.current?.focus();
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+    const dialog = dialogRef.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, [open]);
 
   if (!open) return null;
 
   const enabledCount = changes.filter((change) => change.enabled).length;
+  const groups = includeChecklist ? CHECKLIST_GROUPS.filter(({ key }) => localResult.checklist[key].length) : [];
 
   const compiledPack = ((): { pack: RulePack | null; error: string | null } => {
     if (changes.length === 0) return { pack: basePack, error: null };
@@ -136,31 +138,25 @@ export function NoticeCompilerModal({
   };
 
   const handleApply = (): void => {
-    if (!compiledPack.pack || enabledCount === 0) return;
-    onApply(compiledPack.pack);
+    if (!compiledPack.pack || (!enabledCount && !groups.length)) return;
+    onApply(compiledPack.pack, localResult.publisher || '本院', groups.length ? localResult.checklist : undefined);
     onClose();
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
-      <div className="fixed inset-0 bg-ink/25" onClick={onClose} aria-hidden />
-
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="从群通知生成规则"
-        className="relative z-10 flex h-dvh w-full max-w-[1120px] flex-col bg-canvas shadow-drawer sm:h-[min(90dvh,840px)] sm:rounded sm:border sm:border-line"
-      >
+    <dialog ref={dialogRef} aria-label="导入通知生成标准" onCancel={onClose}
+      onClick={event => { if (event.target === event.currentTarget) onClose(); }}
+      className="m-auto max-h-none w-full max-w-[1120px] bg-transparent p-0 shadow-drawer backdrop:bg-ink/25">
+      <div className="flex h-dvh flex-col bg-canvas sm:h-[min(90dvh,840px)] sm:rounded-xl sm:border sm:border-line">
         <header className="flex items-start gap-3 border-b border-line px-4 py-3 sm:px-6">
           <FileCode2 className="mt-0.5 h-5 w-5 shrink-0 text-ink" strokeWidth={1.5} aria-hidden />
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-ink">从群通知生成规则</h2>
+            <h2 className="text-sm font-semibold text-ink">导入通知生成标准</h2>
             <p className="mt-0.5 text-2xs leading-relaxed text-muted">
-              粘贴辅导员 QQ / 微信群通知，本地确定性解析为可逐条勾选的规则变更，零上传、零幻觉
+              粘贴群通知、上传文件或导入截图。在本地解析后，逐条确认检查要求。
             </p>
           </div>
           <button
-            ref={closeRef}
             type="button"
             onClick={onClose}
             aria-label="关闭群通知规则编译器"
@@ -175,7 +171,7 @@ export function NoticeCompilerModal({
             {/* 左侧：通知输入 */}
             <section
               aria-label="群通知原文"
-              className="flex min-w-0 flex-col border-b border-line lg:min-h-0 lg:border-b-0 lg:border-r"
+              className="thin-scroll flex min-w-0 flex-col border-b border-line lg:min-h-0 lg:overflow-y-auto lg:border-b-0 lg:border-r"
             >
               <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2 sm:px-6">
                 <span className="text-xs font-semibold uppercase tracking-wide text-muted">
@@ -195,7 +191,8 @@ export function NoticeCompilerModal({
                 </div>
               </div>
 
-              <div className="flex min-h-0 flex-1 flex-col px-4 py-3 sm:px-6">
+              <div className="px-4 pt-3 sm:px-6"><NoticeImport noticeText={noticeText} onText={handleText} /></div>
+              <div className="flex min-h-[216px] flex-1 flex-col px-4 py-3 sm:px-6">
                 <label htmlFor="notice-textarea" className="text-2xs text-muted">
                   支持「命名为 班级-学号-姓名」「出生年月统一用 2005年04月」「申请理由不少于 200 字」「严禁跨页」「12 位学号」「正文用仿宋_GB2312」等口语表述
                 </label>
@@ -340,7 +337,10 @@ export function NoticeCompilerModal({
                 </div>
               )}
 
-              <div className="thin-scroll min-h-0 flex-1 px-4 py-3 sm:px-6">
+              <div className="thin-scroll min-h-0 flex-1 overflow-y-auto px-4 py-3 sm:px-6">
+                {groups.length > 0 && <ul className="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+                  {groups.map(({ key, label }) => <li key={key}>{label} · {localResult.checklist[key].length} 项</li>)}
+                </ul>}
                 {view === 'json' ? (
                   <pre className="overflow-x-auto rounded border border-line bg-surface p-3 font-mono text-2xs leading-relaxed text-ink">
                     {compiledPack.pack
@@ -421,10 +421,10 @@ export function NoticeCompilerModal({
           <Button
             variant="primary"
             onClick={handleApply}
-            disabled={enabledCount === 0 || !compiledPack.pack}
+            disabled={(!enabledCount && !groups.length) || !compiledPack.pack}
             icon={<CheckCircle2 className="h-4 w-4" strokeWidth={1.5} aria-hidden />}
           >
-            应用已勾选规则（{enabledCount} 项）并立即重检
+            {includeChecklist ? '应用本院标准与清单' : `应用已勾选规则（${enabledCount} 项）并立即重检`}
           </Button>
           <Button
             onClick={() => {
@@ -446,6 +446,6 @@ export function NoticeCompilerModal({
           </span>
         </footer>
       </div>
-    </div>
+    </dialog>
   );
 }

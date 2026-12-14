@@ -95,6 +95,91 @@ async function openPage(width, height) {
   return { context, page };
 }
 
+function documentToolbar(page) {
+  return page.getByRole('group', { name: '文档工具栏', exact: true });
+}
+
+async function checkCalibration(page, context, triggerName) {
+  const group = page.getByRole('group', { name: '空表校准', exact: true });
+  const trigger = group.getByRole('button', { name: triggerName, exact: true });
+  const library = group.getByRole('button', { name: '从模板库选择', exact: true });
+  await trigger.click();
+  await library.waitFor();
+  const { left, right, width, scroll } = await library.evaluate(button => {
+    const { left, right } = button.parentElement.getBoundingClientRect();
+    const { clientWidth, scrollWidth } = document.documentElement;
+    return { left, right, width: clientWidth, scroll: scrollWidth };
+  });
+  check(`${width}px ${context}校准浮层无横向溢出`, left >= 0 && right <= width && scroll === width,
+    `浮层 ${left}–${right}px / 文档 ${scroll}px`);
+  await library.focus();
+  await page.keyboard.press('Escape');
+  check(`${width}px ${context} Esc 只关闭校准浮层并恢复焦点`, !await library.isVisible() &&
+    await trigger.evaluate(button => document.activeElement === button && button.getAttribute('aria-expanded') === 'false'));
+}
+
+async function checkStudentToolbar(page, width, fallback = false) {
+  const toolbar = documentToolbar(page);
+  const badge = toolbar.getByRole('button', { name: /^改选场景/ });
+  const expectedHint = fallback ? '未归入常见 9 类表，已启用「通用公文基础校验」防误报' : '已自动识别为《国奖 / 国家助学金申请表》';
+  const expectedText = fallback ? '通用公文基础校验' : '自动 · 国奖/助学金';
+  const hint = await badge.getAttribute('aria-label');
+  const text = (await badge.innerText()).trim();
+  const label = fallback ? '流 2：冷门表自动回退「通用公文基础校验」' : `${width}px 学生自查自动识别`;
+  check(`${label}，改选场景按钮保留完整提示`, hint === `改选场景 · ${expectedHint}`, hint);
+  check(`${label}，工具栏徽标可见且无重复横幅`, await badge.isVisible() && text === expectedText &&
+    !/已自动识别为《|未归入常见 9 类表/.test(await page.locator('body').innerText()), text);
+  const more = toolbar.getByRole('button', { name: '更多工具', exact: true });
+  const tools = toolbar.locator('#document-tools');
+  if (width === 390) {
+    check('390px 更多工具默认收起', await more.isVisible() && await more.getAttribute('aria-expanded') === 'false' && !await tools.isVisible());
+    await more.click();
+    check('390px 更多工具展开', await more.getAttribute('aria-expanded') === 'true' && await tools.isVisible());
+  } else {
+    const { height } = await toolbar.boundingBox();
+    check(`${label}，桌面工具栏高约 48px 且工具直接可用`, Math.abs(height - 48) <= 2 && !await more.isVisible() && await tools.isVisible(), `${height}px`);
+  }
+  for (const name of ['个人档案卡', '隐私打码', '撤销上一步（Ctrl+Z）', '重做上一步（Ctrl+Y）', '基准校准']) {
+    check(`${label}，${name}可见`, await tools.getByRole('button', { name, exact: true }).isVisible());
+  }
+  if (!fallback) await checkCalibration(page, '学生自查', '基准校准');
+  if (width === 390) {
+    check('390px 关闭校准浮层后更多工具保持展开', await more.getAttribute('aria-expanded') === 'true' && await tools.isVisible());
+    await more.click();
+    check('390px 更多工具再次点击收起', await more.getAttribute('aria-expanded') === 'false' && !await tools.isVisible());
+  }
+}
+
+async function loadClassDemo(page, width) {
+  const loadBtn = page.getByRole('button', { name: '载入模拟全班样表包（7 份材料含花名册）', exact: true });
+  await loadBtn.waitFor({ timeout: 60000 });
+  check(`${width}px 模拟全班样表包入口唯一`, await page.getByRole('button', { name: /载入.*全班.*样表/ }).count() === 1);
+  if (width === 390) {
+    for (const tabletWidth of [640, 768]) {
+      await page.setViewportSize({ width: tabletWidth, height: 844 });
+      await checkCalibration(page, '班委上传区', '原版空表校准');
+    }
+    await page.setViewportSize({ width, height: 844 });
+  }
+  await checkCalibration(page, '班委上传区', '原版空表校准');
+  const loadLabel = await loadBtn.innerText();
+  const labelNumber = Number(loadLabel.match(/（(\d+)\s*份材料含花名册）/)?.[1]);
+  await loadBtn.click();
+  await page.waitForSelector('[aria-label="全班质检大盘"]', { timeout: 60000 });
+  await page.waitForTimeout(2500);
+  const dashboard = page.getByRole('region', { name: '全班质检大盘' });
+  const totalLabel = dashboard.getByText('总份数', { exact: true });
+  await totalLabel.waitFor({ timeout: 60000 });
+  const total = await totalLabel.evaluate((label) => Number(label.nextElementSibling?.textContent.trim()));
+  check(
+    `${width}px 按钮文案份数与大盘「总份数」严格一致`,
+    labelNumber === 7 && total === labelNumber && total > 0,
+    `按钮 ${labelNumber} / 大盘 ${total}`,
+  );
+  await checkCalibration(page, '班委批审', '基准校准');
+  return dashboard;
+}
+
 /** 元素是否被任何祖先容器裁剪（getBoundingClientRect 校验）。 */
 const CLIPPED = `(() => {
   const bad = [];
@@ -143,7 +228,7 @@ const CLIPPED = `(() => {
   const sceneLabel = await page.evaluate(
     `document.querySelector('header button[title*="切换表格场景"]')?.textContent.trim() ?? ''`,
   );
-  check('顶栏默认显示「自动识别（推荐）」', sceneLabel.includes('自动识别'), sceneLabel);
+  check('顶栏默认显示「标准：自动识别」', sceneLabel === '标准：自动识别', sceneLabel);
 
   const headerButtons = await page.evaluate(
     `Array.from(document.querySelectorAll('header button')).length`,
@@ -231,10 +316,7 @@ const CLIPPED = `(() => {
   await page.waitForSelector('[aria-label="文档表格预览"]', { timeout: 20000 });
   await page.waitForTimeout(1200);
 
-  const autoBar = await page.evaluate(
-    `document.body.innerText.includes('已自动识别为') || document.body.innerText.includes('通用公文基础校验')`,
-  );
-  check('学生自查自动识别状态条出现', autoBar);
+  await checkStudentToolbar(page, 1440);
 
   // CircularProgress 细圆环渲染（学生总分）
   const ringCount = await page.evaluate(
@@ -264,7 +346,7 @@ const CLIPPED = `(() => {
   );
 
   // 悬停「一键无损修复」触发左侧预览更新
-  const fixButton = page.getByRole('button', { name: /一键无损修复/ }).first();
+  const fixButton = documentToolbar(page).getByRole('button', { name: '一键无损修复', exact: true });
   const previewBefore = await page.evaluate(
     `document.querySelectorAll('.cell-preview').length`,
   );
@@ -296,28 +378,19 @@ const CLIPPED = `(() => {
 
   await page.screenshot({ path: `${OUT}/1440-student.png`, fullPage: false });
 
-  // ---------- 班委批审：一键载入全班演示样表 ----------
+  // ---------- 班委批审：载入模拟全班样表包 ----------
   await page.getByRole('button', { name: '班委批审' }).click();
   await page.waitForTimeout(400);
-  const loadBtn = page.getByRole('button', { name: /一键载入全班 \d+ 份演示样表/ });
-  const loadLabel = (await loadBtn.textContent()) ?? '';
-  await loadBtn.click();
-  await page.waitForSelector('[aria-label="全班质检大盘"]', { timeout: 60000 });
-  await page.waitForTimeout(2500);
-
-  const total = await page.evaluate(
-    `(() => {
-      const section = document.querySelector('[aria-label="全班质检大盘"]');
-      const label = Array.from(section.querySelectorAll('span')).find((s) => s.textContent.trim() === '总份数');
-      return label ? Number(label.nextElementSibling.textContent.trim()) : -1;
-    })()`,
-  );
-  const labelNumber = Number((loadLabel.match(/(\d+)/) ?? [])[1]);
-  check(
-    '按钮文案份数与大盘「总份数」严格一致',
-    total === labelNumber && total > 0,
-    `按钮 ${labelNumber} / 大盘 ${total}`,
-  );
+  const dashboard = await loadClassDemo(page, 1440);
+  const kpis = await dashboard.locator('[aria-busy="false"] > div').evaluateAll((cards) => cards.map((card) => {
+    const { left, top, width, right } = card.getBoundingClientRect();
+    return { left, top, width, right, text: card.innerText };
+  }));
+  const kpiLabels = ['总份数', '花名册对账率', '高频错误 TOP 3'];
+  check('桌面全班质检大盘三项 KPI 同行等宽', kpis.length === 3 && kpis.every((card, i) =>
+    card.text.toUpperCase().includes(kpiLabels[i]) && card.width > 0 &&
+    Math.abs(card.width - kpis[0].width) <= 1 && Math.abs(card.top - kpis[0].top) <= 1 &&
+    (i === 0 || card.left >= kpis[i - 1].right - 1)), `宽度 ${kpis.map((card) => card.width).join(' / ')}px`);
 
   // 合规通过率细圆环
   const passRing = await page.evaluate(
@@ -349,39 +422,77 @@ const CLIPPED = `(() => {
   check('花名册对账栏零裁切', rosterClipped.length === 0, rosterClipped.join(',') || '无裁切');
 
   // 花名册 32px 微圆环
-  const rosterRing = await page.evaluate(
-    `document.querySelectorAll('[aria-label*="花名册已提交率"] svg circle').length`,
-  );
-  check('花名册对账「已提交率」微圆环渲染', rosterRing >= 2);
+  const rosterRing = page.getByRole('region', { name: '批审工具箱' }).getByRole('img', { name: /花名册已提交率/ });
+  check('花名册对账「已提交率」微圆环渲染', await rosterRing.isVisible() && await rosterRing.locator('svg circle').count() >= 2);
 
-  // 横向 BarList 水平条
-  const barList = await page.evaluate(
-    `document.querySelectorAll('[aria-label="全班质检大盘"] ol li div.h-1\\\\.5').length`,
-  );
-  check('高频错误 TOP 3 保留水平对比条', barList >= 2, `条数 ${barList}`);
+  // 按每行实际渲染的填充条计数，避免把轨道和填充重复计算。
+  const bars = await dashboard.locator('ol li').evaluateAll((rows) => rows.map((row) => {
+    const bar = row.querySelector('[style*="width"]');
+    if (!bar) return false;
+    const fill = bar.getBoundingClientRect();
+    const track = bar.parentElement.getBoundingClientRect();
+    return fill.width > fill.height && fill.width <= track.width + 1 &&
+      Math.abs(fill.height - 4) <= 0.5 && Math.abs(track.height - 4) <= 0.5;
+  }));
+  check('高频错误 TOP 3 保留 4px 水平对比条', bars.length >= 2 && bars.every(Boolean), `条数 ${bars.filter(Boolean).length} / ${bars.length}`);
 
   await page.screenshot({ path: `${OUT}/1440-batch.png`, fullPage: true });
 
   // ---------- 学工部工作台：原文 ↔ 规则双向高亮 ----------
   await page.getByRole('button', { name: '学工部工作台' }).click();
   await page.waitForTimeout(600);
-  await page.getByRole('button', { name: /填入：/ }).first().click();
+  const noticeTabs = page.getByRole('tablist', { name: '通知输入方式' });
+  await noticeTabs.waitFor({ timeout: 20000 });
+  const tabLabels = await noticeTabs.getByRole('tab').allInnerTexts();
+  const expectedTabs = ['粘贴 / 上传通知', '截图离线 OCR', '26 份官方样例库'];
+  check('学工部通知输入方式仅有三个 Tab 且顺序正确', tabLabels.join('|') === expectedTabs.join('|'), tabLabels.join(' | '));
+  const [fileTab, ocrTab, samplesTab] = expectedTabs.map((name) => noticeTabs.getByRole('tab', { name, exact: true }));
+  const uploadNotice = page.getByTestId('notice-dropzone');
+  const sample = page.getByRole('button', { name: '填入：学工办助学金群通知', exact: true });
+  check('默认选中粘贴 / 上传通知，样例按钮收起', await fileTab.getAttribute('aria-selected') === 'true' &&
+    await uploadNotice.isVisible() && !await sample.isVisible());
+  await ocrTab.click();
+  check('截图离线 OCR 单独显示截图入口', await ocrTab.getAttribute('aria-selected') === 'true' &&
+    await page.getByRole('button', { name: '选择截图', exact: true }).isVisible() && !await uploadNotice.isVisible());
+  await samplesTab.click();
+  const library = page.locator('#official-sample');
+  await library.locator('optgroup option').first().waitFor({ state: 'attached', timeout: 20000 });
+  const officialCount = await library.locator('optgroup option').count();
+  check('样例库可选 26 份官方通知', await library.isVisible() && await library.isEnabled() && officialCount === 26, `实际 ${officialCount}`);
+  const noticeIndex = await library.locator('optgroup option').first().getAttribute('value');
+  await library.selectOption(noticeIndex);
+  const loadedSample = page.getByRole('button', { name: '清除当前样例', exact: true });
+  await loadedSample.waitFor({ timeout: 20000 });
+  check('选中官方通知后仍停在样例库并保留选项', await samplesTab.getAttribute('aria-selected') === 'true' &&
+    await library.isVisible() && await library.inputValue() === noticeIndex && await loadedSample.isVisible());
+  await sample.click();
   await page.waitForTimeout(500);
-  const marks = await page.evaluate(`document.querySelectorAll('mark').length`);
+  check('填入通知后仍停在样例库', await samplesTab.getAttribute('aria-selected') === 'true' &&
+    await sample.isVisible() && await library.isVisible());
+  await fileTab.click();
+  check('切回粘贴 / 上传通知查看原文', await fileTab.getAttribute('aria-selected') === 'true' &&
+    await uploadNotice.isVisible() && !await library.isVisible());
+  const marks = await page.locator('mark').count();
   check('通知原文渲染可交互溯源高亮片段', marks > 0, `mark 数 ${marks}`);
-  await page.locator('mark').first().hover();
+  const snippet = page.locator('mark').first();
+  const rules = page.getByRole('list', { name: '格式变更' });
+  const matchingCard = rules.getByRole('listitem').filter({ hasText: `命中原文：${await snippet.innerText()}` }).first();
+  await snippet.hover();
   await page.waitForTimeout(200);
-  const activeCards = await page.evaluate(
-    `document.querySelectorAll('li.border-accent').length`,
-  );
-  check('悬停原文片段时右侧规则卡同步高亮', activeCards > 0, `高亮卡 ${activeCards}`);
+  const activeCards = await rules.locator('li.border-accent').count();
+  check('悬停原文片段时右侧规则卡同步高亮', activeCards > 0 &&
+    await matchingCard.evaluate((card) => card.classList.contains('border-accent')), `高亮卡 ${activeCards}`);
   await page.screenshot({ path: `${OUT}/1440-affairs.png`, fullPage: false });
-
-  // ---------- 流 2：冷门表自动回退「通用公文基础校验」 ----------
-  // （放在最后：需要一份全新的、未被手动锁定的学生自查会话）
+  await page.mouse.move(5, 5);
+  await page.waitForTimeout(200);
+  const idleColor = await snippet.evaluate((mark) => getComputedStyle(mark).backgroundColor);
+  await matchingCard.hover();
+  await page.waitForTimeout(200);
+  check('反向悬停规则卡时对应的原文片段同步高亮',
+    await snippet.evaluate((mark) => getComputedStyle(mark).backgroundColor) !== idleColor);
 
   // ---------- 流 3：手动锁定后保持锁定 + 非打断切换建议 ----------
-  await page.getByRole('button', { name: '学生自查' }).click();
+  await page.getByRole('button', { name: '学生自查', exact: true }).click();
   await page.waitForTimeout(600);
   await page.locator('header button[title*="切换表格场景"]').click();
   await page.waitForTimeout(500);
@@ -396,8 +507,8 @@ const CLIPPED = `(() => {
     `document.querySelector('header button[title*="切换表格场景"]')?.textContent.trim() ?? ''`,
   );
   check('手动锁定后顶栏不再显示「自动识别」', lockedLabel.includes('评优评先') && !lockedLabel.includes('自动识别'), lockedLabel);
-  await page.getByRole('button', { name: '更换文件', exact: true }).click();
-  await page.locator('input[type="file"]').first().setInputFiles(GRADUATE_PATH);
+  await documentToolbar(page).getByRole('button', { name: '更换文件', exact: true }).click();
+  await page.getByLabel('选择自查文件', { exact: true }).setInputFiles(GRADUATE_PATH);
   await page.waitForSelector('[aria-label="文档表格预览"] table', { timeout: 20000 });
   const suggestionReady = await page.waitForFunction(() =>
     Array.from(document.querySelectorAll('[role="status"]')).some((node) =>
@@ -422,30 +533,61 @@ const CLIPPED = `(() => {
     `上传毕业生登记表后仍为 ${suggestion.label}；${suggestion.text}`,
   );
   await page.screenshot({ path: `${OUT}/1440-locked.png`, fullPage: false });
+  const conflict = page.getByRole('status').filter({ hasText: /看起来更像.*毕业生/ });
+  await conflict.getByRole('button', { name: '保持当前', exact: true }).click();
+  check('保持当前后冲突提示消失，顶栏和场景徽标仍锁定评优评先', !await conflict.isVisible() &&
+    (await page.locator('header button[title*="切换表格场景"]').innerText()).trim() === lockedLabel &&
+    await documentToolbar(page).getByRole('button', { name: '改选场景 · 评优评先', exact: true }).isVisible());
 
   // ---------- #rule= 专属链接覆盖自动模式 ----------
   await page.getByRole('button', { name: '学工部工作台' }).click();
   await page.waitForTimeout(500);
-  await page.getByRole('button', { name: /填入：/ }).first().click();
+  await samplesTab.click();
+  await sample.click();
   await page.waitForTimeout(400);
+  check('再次填入通知后仍可在样例库写入标准', await samplesTab.getAttribute('aria-selected') === 'true' && await sample.isVisible());
   await page.getByRole('button', { name: /写入本院标准/ }).click();
   await page.waitForTimeout(500);
-  await page.getByRole('button', { name: '生成本院专属自查链接' }).click();
+  const share = page.getByRole('group', { name: '分享专属链接', exact: true });
+  const generate = share.getByRole('button', { name: '生成本院专属自查链接', exact: true });
+  await generate.click();
   await page.waitForTimeout(800);
-  const ruleUrl = await page.evaluate(
-    `(() => {
-      const input = Array.from(document.querySelectorAll('input, textarea')).find((el) => (el.value ?? '').includes('#rule='));
-      return input ? input.value : null;
-    })()`,
-  );
-  check('学工部生成 #rule= 专属链接', Boolean(ruleUrl), ruleUrl ? ruleUrl.slice(0, 60) + '…' : '未找到');
-  if (ruleUrl) {
+  const link = page.getByRole('textbox', { name: /^专属链接（/ });
+  const ruleUrl = await link.isVisible() ? await link.inputValue() : '';
+  check('学工部生成 #rule= 专属链接', ruleUrl.includes('#rule='), ruleUrl ? ruleUrl.slice(0, 60) + '…' : '未找到');
+  if (ruleUrl.includes('#rule=')) {
+    const copy = share.getByRole('button', { name: '复制专属链接', exact: true });
+    const regenerate = share.getByRole('button', { name: '重新生成', exact: true });
+    check('生成后显示复制专属链接和重新生成', !await generate.isVisible() && await copy.isVisible() && await regenerate.isVisible());
+    await copy.click();
+    const copied = page.getByText('专属链接已复制到剪贴板', { exact: true });
+    await copied.waitFor({ timeout: 20000 });
+    check('复制专属链接成功', await copied.isVisible() && await link.inputValue() === ruleUrl);
+    await regenerate.click();
+    check('标准未变时重新生成同一专属链接', !await copied.isVisible() && await link.inputValue() === ruleUrl);
+
+    const project = page.getByRole('button', { name: '放大投影', exact: true });
+    const qr = page.getByRole('img', { name: '本院专属自查链接二维码', exact: true });
+    await project.waitFor({ timeout: 20000 });
+    const previewSrc = await qr.getAttribute('src');
+    const previewSize = await qr.boundingBox();
+    await project.click();
+    const projection = page.getByRole('dialog', { name: '二维码投影', exact: true });
+    const enlarged = projection.getByRole('img', { name: '放大的学生自查二维码' });
+    const projectedSize = await enlarged.boundingBox();
+    check('放大投影展示同一二维码且尺寸增大', await projection.isVisible() &&
+      previewSrc && await enlarged.getAttribute('src') === previewSrc && previewSize && projectedSize &&
+      projectedSize.width > previewSize.width && projectedSize.height > previewSize.height);
+    await projection.getByRole('button', { name: '关闭投影' }).click();
+    check('关闭投影后返回二维码预览', !await projection.isVisible() && await project.isVisible() && await qr.isVisible());
+
     await page.goto(ruleUrl, { waitUntil: 'networkidle' });
     await page.waitForTimeout(800);
     const afterRuleLabel = await page.evaluate(
       `document.querySelector('header button[title*="切换表格场景"]')?.textContent.trim() ?? ''`,
     );
-    check('#rule= 链接覆盖自动模式并锁定本院标准', !afterRuleLabel.includes('自动识别'), afterRuleLabel);
+    check('#rule= 链接覆盖自动模式并锁定本院标准', afterRuleLabel.length > 0 && !afterRuleLabel.includes('自动识别') &&
+      await page.getByText(/已自动应用「.+」发布的专属检查标准/).isVisible(), afterRuleLabel);
     const autoBadge = await page.evaluate(
       `document.body.innerText.includes('本批已自动锁定规范')`,
     );
@@ -461,13 +603,10 @@ const CLIPPED = `(() => {
   await page.waitForTimeout(600);
   await page.getByRole('button', { name: '学生自查', exact: true }).click();
   await page.waitForTimeout(400);
-  await page.locator('input[type="file"]').first().setInputFiles(COLD_PATH);
+  await page.getByLabel('选择自查文件', { exact: true }).setInputFiles(COLD_PATH);
   await page.waitForSelector('[aria-label="文档表格预览"]', { timeout: 20000 });
   await page.waitForTimeout(1500);
-  const fallbackBar = await page.evaluate(
-    `document.body.innerText.includes('未归入常见 9 类表') && document.body.innerText.includes('通用公文基础校验')`,
-  );
-  check('流 2：冷门表自动回退「通用公文基础校验」', fallbackBar);
+  await checkStudentToolbar(page, 1440, true);
   const coldErrors = await page.evaluate(
     `document.body.innerText.includes('还有') && document.body.innerText.includes('处必须改')`,
   );
@@ -556,6 +695,7 @@ const CLIPPED = `(() => {
   await page.getByRole('button', { name: '先用翻车样表试一把' }).click();
   await page.waitForSelector('[aria-label="文档表格预览"]', { timeout: 20000 });
   await page.waitForTimeout(1200);
+  await checkStudentToolbar(page, 390);
   check('390px 学生自查无横向溢出', await page.evaluate(
     'document.documentElement.scrollWidth === document.documentElement.clientWidth',
   ));
@@ -563,9 +703,7 @@ const CLIPPED = `(() => {
 
   await page.getByRole('button', { name: '班委' }).click();
   await page.waitForTimeout(400);
-  await page.getByRole('button', { name: /一键载入全班 \d+ 份演示样表/ }).click();
-  await page.waitForSelector('[aria-label="全班质检大盘"]', { timeout: 60000 });
-  await page.waitForTimeout(2500);
+  await loadClassDemo(page, 390);
   check('390px 班委批审无横向溢出', await page.evaluate(
     'document.documentElement.scrollWidth === document.documentElement.clientWidth',
   ));
@@ -759,7 +897,8 @@ async function waitStage2Diagnosis(page) {
     const score = document.querySelector('[role="img"][aria-label^="合规总分"]');
     const target = Number(score?.getAttribute('aria-label')?.match(/合规总分\s+([\d.]+)/)?.[1]);
     const value = Number(score?.querySelector('span.font-mono')?.textContent.trim());
-    const download = Array.from(document.querySelectorAll('button')).find((button) => button.textContent.includes('下载规范 .docx'));
+    const download = Array.from(document.querySelectorAll('[role="group"][aria-label="文档工具栏"] button'))
+      .find((button) => button.textContent.trim() === '导出 .docx');
     return document.querySelector('[aria-label="文档表格预览"] table') && score && Number.isFinite(target) && value === target && download && !download.disabled;
   }, null, { timeout: 20000 });
 }
@@ -1057,8 +1196,17 @@ for (const [width, height] of [[1440, 900], [1280, 800], [390, 844], [1024, 900]
   check('stage2 实际 Word 纸张及表格继承背景为白色', paper.paper === 'rgb(255, 255, 255)' && paper.table === 'rgb(255, 255, 255)', JSON.stringify(paper));
   await page.screenshot({ path: `${OUT}/stage2-1440-diagnostics.png`, fullPage: false });
 
+  const toolbar = documentToolbar(page);
+  const repair = toolbar.getByRole('button', { name: '一键无损修复', exact: true });
+  const exportDocx = toolbar.getByRole('button', { name: '导出 .docx', exact: true });
+  const background = (button) => getComputedStyle(button).backgroundColor;
+  await page.mouse.move(5, 5);
+  const primary = await repair.evaluate(background);
+  const accent = await toolbar.evaluate((el) => `rgb(${getComputedStyle(el).getPropertyValue('--accent-rgb').trim().split(/\s+/).join(', ')})`);
+  check('stage2 修复前修复为主按钮，导出为次按钮', primary === accent && await repair.isEnabled() &&
+    await exportDocx.isVisible() && await exportDocx.evaluate(background) !== primary);
   await startStage2ScoreObservation(page, true);
-  await page.getByRole('button', { name: /^一键无损修复/ }).click();
+  await repair.click();
   await page.waitForFunction(() => {
     const data = window.__stage2Score;
     const latest = data.samples.at(-1);
@@ -1083,7 +1231,11 @@ for (const [width, height] of [[1440, 900], [1280, 800], [390, 844], [1024, 900]
   check('stage2 修复末值与 aria-label 目标一致', Number.isFinite(finalScore.target) && finalScore.value === finalScore.target, `${finalScore.value} / ${finalScore.label}`);
   const confirms = await page.evaluate(() => window.__stage2Animations.filter((event) => event.classes.includes('cell-confirm')));
   check('stage2 修复时可见 cell-confirm 播放 180ms 动画', confirms.some((event) => event.visible && event.name === 'cell-confirm' && event.duration.includes(180)), JSON.stringify(confirms));
-  check('stage2 修复结束显示「已全部修复」且可下载规范文档', await page.getByRole('button', { name: /^已全部修复/ }).isVisible() && await page.getByRole('button', { name: '下载规范 .docx', exact: true }).isEnabled());
+  const repaired = toolbar.getByRole('button', { name: '已全部修复', exact: true });
+  check('stage2 修复结束显示「已全部修复」且可导出规范文档', await repaired.isVisible() &&
+    await exportDocx.isVisible() && await exportDocx.isEnabled());
+  check('stage2 满分后「导出 .docx」晋升主按钮，修复按钮退为禁用态', await repaired.isDisabled() &&
+    await repaired.evaluate(background) !== primary && await exportDocx.evaluate(background) === primary);
 
   const diffButton = page.locator('button[aria-controls="edit-diff-body"]');
   await diffButton.click();
@@ -1110,7 +1262,7 @@ for (const [width, height] of [[1440, 900], [1280, 800], [390, 844], [1024, 900]
   await page.waitForFunction(() => document.activeElement?.matches('td[tabindex="0"]'));
   check('stage2 Escape 退出编辑并将焦点还给单元格', await editableCell.evaluate((node) => node === document.activeElement));
 
-  await page.getByRole('button', { name: '更换文件', exact: true }).click();
+  await documentToolbar(page).getByRole('button', { name: '更换文件', exact: true }).click();
   await page.waitForFunction(() => document.querySelector('input[type="file"]') && !document.querySelector('[aria-label="文档表格预览"]'));
   const uploadGrid = await page.evaluate(() => {
     const grids = Array.from(document.querySelectorAll('.engineering-grid'));
@@ -1149,7 +1301,7 @@ for (const [width, height] of [[1440, 900], [1280, 800], [390, 844], [1024, 900]
   });
   check('stage2 reduce 样表扫描 display:none 且 ::after 无动画', reducedScan.display === 'none' && reducedScan.afterAnimation === 'none' && reducedScan.starts === 0, JSON.stringify(reducedScan));
   await startStage2ScoreObservation(page, false);
-  await page.getByRole('button', { name: /^一键无损修复/ }).click();
+  await documentToolbar(page).getByRole('button', { name: '一键无损修复', exact: true }).click();
   await page.waitForFunction(() => {
     const complete = Array.from(document.querySelectorAll('button')).some((button) => Array.from(button.querySelectorAll('span')).some((span) => span.textContent.trim() === '已全部修复' && getComputedStyle(span).display !== 'none'));
     const score = document.querySelector('[role="img"][aria-label^="合规总分"]');

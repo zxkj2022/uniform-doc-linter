@@ -1,4 +1,4 @@
-import { ChevronDown, SlidersHorizontal } from 'lucide-react';
+import { SlidersHorizontal } from 'lucide-react';
 import { SCENARIO_PRESETS } from '../rules/presets';
 import { BrandLogo } from './BrandLogo';
 
@@ -24,11 +24,9 @@ export interface TopBarProps {
   onOpenRules?: () => void;
   /** 顶栏场景按钮上显示的一行紧凑文案。 */
   sceneLabel: string;
-  /** 是否处于「自动识别（推荐）」。 */
-  sceneAuto: boolean;
 }
 
-export function TopBar({ nav, onNavChange, onOpenRules, sceneLabel, sceneAuto }: TopBarProps) {
+export function TopBar({ nav, onNavChange, onOpenRules, sceneLabel }: TopBarProps) {
   return (
     <header id="app-header" className="sticky top-0 z-30 border-b border-line bg-surface/95 backdrop-blur">
       {/*
@@ -78,15 +76,8 @@ export function TopBar({ nav, onNavChange, onOpenRules, sceneLabel, sceneAuto }:
           title="切换表格场景或查看本表检查标准"
           className="inline-flex max-w-full items-center justify-self-end gap-1.5 rounded-[10px] border border-slate-200 bg-surface px-2.5 py-1.5 text-xs font-medium text-ink transition-transform duration-150 hover:border-accent/40 hover:bg-accent/[0.04] active:scale-[0.98]"
         >
-          <SlidersHorizontal className="h-3.5 w-3.5 text-subtle" strokeWidth={1.75} aria-hidden />
-          <span className="max-w-[132px] truncate sm:max-w-[168px]">{sceneLabel}</span>
-          {sceneAuto && (
-            <span className="hidden items-center gap-1 rounded-md bg-signal-soft px-1.5 py-0.5 text-2xs text-signal-ink sm:inline-flex">
-              <span className="h-1 w-1 rounded-full bg-signal" aria-hidden />
-              自动
-            </span>
-          )}
-          <ChevronDown className="h-3.5 w-3.5 text-subtle" strokeWidth={1.75} aria-hidden />
+          <span className="truncate">标准：{sceneLabel}</span>
+          <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-muted" strokeWidth={1.75} aria-hidden />
         </button>}
       </div>
     </header>
@@ -96,10 +87,7 @@ export function TopBar({ nav, onNavChange, onOpenRules, sceneLabel, sceneAuto }:
 /** 场景菜单（供 RuleDrawer 复用）：自动识别 + 9 套预设。 */
 export const SCENE_MODE_AUTO = 'auto';
 
-export function sceneModeLabel(mode: string, detectedPresetId?: string | null): string {
-  if (mode !== SCENE_MODE_AUTO) {
-    return SCENARIO_PRESETS.find((preset) => preset.id === mode)?.shortLabel ?? '自定义标准';
-  }
-  const detected = SCENARIO_PRESETS.find((preset) => preset.id === detectedPresetId);
-  return detected ? `自动 · ${detected.shortLabel}` : '自动识别（推荐）';
+export function sceneModeLabel(mode: string): string {
+  if (mode === SCENE_MODE_AUTO) return '自动识别';
+  return SCENARIO_PRESETS.find((preset) => preset.id === mode)?.shortLabel ?? '自定义标准';
 }

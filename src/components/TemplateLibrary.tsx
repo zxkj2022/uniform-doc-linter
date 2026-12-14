@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Download, Search } from 'lucide-react';
+import { ArrowLeft, Download, Ellipsis, Loader2, Search } from 'lucide-react';
 import { downloadBlob } from '../core/batch';
 import { extractTemplateBaseline, parseDocx, toDocxBlob } from '../core/docxEngine';
 import { fetchTemplate, loadLibrary, type LibraryManifest, type LibraryTemplate } from '../core/templateLibrary';
@@ -33,6 +33,20 @@ export function TemplateLibrary({ onCalibrate, onLoad }: {
   const [preview, setPreview] = useState<{ parsed: ParsedDocx; bytes: Uint8Array }>();
   const request = useRef<AbortController>();
   const lastTrigger = useRef<HTMLButtonElement | null>(null);
+  const [menu, setMenu] = useState<{ id: string; above: boolean }>();
+
+  useEffect(() => {
+    if (!menu) return;
+    function dismiss(event: Event) {
+      if (!lastTrigger.current?.parentElement?.contains(event.target as Node)) setMenu(undefined);
+    }
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('focusin', dismiss);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('focusin', dismiss);
+    };
+  }, [menu]);
 
   function readIndex() {
     setError('');
@@ -45,6 +59,7 @@ export function TemplateLibrary({ onCalibrate, onLoad }: {
   }, []);
 
   async function open(item: LibraryTemplate, action: 'preview' | 'download' | 'calibrate' | 'load') {
+    setMenu(undefined);
     const controller = new AbortController();
     request.current = controller;
     setPending(item.arcname);
@@ -103,7 +118,7 @@ export function TemplateLibrary({ onCalibrate, onLoad }: {
             <h3 className="order-last w-full break-words text-sm font-medium text-ink sm:order-none sm:min-w-0 sm:flex-1">
               {preview.parsed.fileName}
             </h3>
-            {onLoad && <Button size="sm" variant="primary" onClick={() => onLoad(preview.parsed.fileName, preview.bytes)}>载入自查并填写</Button>}
+            {onLoad && <Button size="sm" variant="primary" onClick={() => onLoad(preview.parsed.fileName, preview.bytes)}>载入自查</Button>}
             <Button size="sm" disabled={!preview.parsed.tables.length} onClick={() => onCalibrate(extractTemplateBaseline(preview.parsed))}>设为校准空表</Button>
             <Button size="sm" className="ml-auto" onClick={() => downloadBlob(toDocxBlob(preview.bytes), preview.parsed.fileName)}>
               下载空表
@@ -117,14 +132,14 @@ export function TemplateLibrary({ onCalibrate, onLoad }: {
       )}
       <div className={preview ? 'hidden' : 'flex min-h-0 flex-1 flex-col'}>
         <div className="shrink-0 space-y-3 border-b border-line px-4 py-3">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="relative flex items-center">
             <label className="relative flex min-w-0 flex-1 items-center">
               <Search className="pointer-events-none absolute left-3 h-4 w-4 text-muted" strokeWidth={1.75} aria-hidden />
               <input type="search" aria-label="搜索校名、省份或表名" placeholder="搜索校名、省份或表名"
                 value={query} onChange={(event) => setQuery(event.target.value)}
-                className="w-full rounded-md border border-line bg-surface py-2 pl-9 pr-3 text-sm text-ink placeholder:text-subtle" />
+                className="min-w-0 w-full rounded-md border border-line bg-surface py-2 pl-9 pr-24 text-sm text-ink placeholder:text-subtle max-sm:text-xs" />
             </label>
-            <span role="status" className="font-mono text-xs tabular-nums text-muted">{items.length} / {data.total_files} 份</span>
+            <span role="status" className="pointer-events-none absolute right-3 font-mono text-2xs tabular-nums text-muted">{items.length} / {data.total_files} 份</span>
           </div>
           <nav aria-label="按场景筛选" className="hidden grid-cols-5 gap-1.5 sm:grid">
             {filters.map(([id, count]) => (
@@ -141,7 +156,15 @@ export function TemplateLibrary({ onCalibrate, onLoad }: {
           </select>
           {error && <p role="alert" className="text-xs text-error">{error}</p>}
         </div>
-        <ul key={`${scenario}:${query}`} aria-label="原表列表" aria-busy={!!pending} className="thin-scroll min-h-0 flex-1 divide-y divide-line overflow-y-auto">
+        <div className="relative min-h-0 flex-1 before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:z-10 before:h-3 before:bg-gradient-to-b before:from-white/90 before:to-transparent">
+        <ul key={`${scenario}:${query}`} aria-label="原表列表" aria-busy={!!pending} className="thin-scroll h-full divide-y divide-line overflow-y-auto overscroll-contain"
+          onKeyDown={event => {
+            if (menu && event.key === 'Escape') {
+              event.preventDefault();
+              setMenu(undefined);
+              lastTrigger.current?.focus();
+            }
+          }}>
           {items.map((item) => (
             <li key={item.arcname} className="flex flex-col gap-3 px-4 py-3 hover:bg-canvas sm:flex-row sm:items-center">
               <div className="min-w-0 flex-1">
@@ -153,18 +176,31 @@ export function TemplateLibrary({ onCalibrate, onLoad }: {
                   {item.form_type !== '纯空表' && <span>{item.form_type}</span>}
                 </div>
               </div>
-              <div className="flex shrink-0 flex-wrap items-center gap-2">
-                {onLoad && <Button size="sm" variant="primary" disabled={!!pending} onClick={() => void open(item, 'load')}>载入自查并填写</Button>}
-                <Button size="sm" disabled={!!pending} onClick={() => void open(item, 'calibrate')}>设为校准空表</Button>
-                <Button size="sm" disabled={!!pending} onClick={() => void open(item, 'download')}
-                  icon={<Download className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />}>下载空表</Button>
-                <button type="button" disabled={!!pending} className="rounded-md px-2 py-1 text-xs font-medium text-accent hover:underline disabled:opacity-60"
-                  onClick={(event) => {
-                    lastTrigger.current = event.currentTarget;
-                    void open(item, 'preview');
-                  }}>
-                  {pending === item.arcname ? '加载中…' : '载入结构预览'}
+              <div role="group" aria-label="空表操作" className="flex shrink-0 items-center justify-end gap-2 whitespace-nowrap">
+                <Button size="sm" className="min-h-8 max-sm:mr-auto" variant="primary" disabled={!!pending}
+                  onClick={() => void open(item, onLoad ? 'load' : 'calibrate')}>
+                  {onLoad ? '载入自查' : '设为校准空表'}
+                </Button>
+                <button type="button" disabled={!!pending} aria-label="下载空表" title="下载空表" onClick={() => void open(item, 'download')}
+                  className="grid h-9 w-9 place-items-center rounded-lg border border-line text-slate-600 hover:bg-slate-100 sm:h-8 sm:w-8">
+                  <Download className="h-4 w-4" strokeWidth={1.75} aria-hidden />
                 </button>
+                <div className="relative">
+                  <button type="button" disabled={!!pending} aria-expanded={menu?.id === item.arcname} aria-label="更多操作" title="更多操作"
+                    className="grid h-9 w-9 place-items-center rounded-lg text-slate-600 hover:bg-slate-100 aria-expanded:bg-slate-100 sm:h-8 sm:w-8"
+                    onClick={({ currentTarget }) => {
+                      lastTrigger.current = currentTarget;
+                      const { bottom } = currentTarget.getBoundingClientRect();
+                      const list = currentTarget.closest('ul')!.getBoundingClientRect();
+                      setMenu(menu?.id === item.arcname ? undefined : { id: item.arcname, above: list.bottom - bottom < 100 });
+                    }}>
+                    {pending === item.arcname ? <Loader2 className="h-4 w-4 animate-spin" aria-label="加载中" /> : <Ellipsis className="h-5 w-5" aria-hidden />}
+                  </button>
+                  {menu?.id === item.arcname && <div className={`absolute right-0 z-20 flex w-36 flex-col rounded-xl border border-line bg-white p-1.5 text-xs shadow-lg [&>button]:rounded-md [&>button]:px-3 [&>button]:py-2.5 [&>button]:text-left [&>button:hover]:bg-slate-100 ${menu.above ? 'bottom-full mb-1' : 'top-full mt-1'}`}>
+                    {onLoad && <button type="button" onClick={() => void open(item, 'calibrate')}>设为校准空表</button>}
+                    <button type="button" onClick={() => void open(item, 'preview')}>预览结构</button>
+                  </div>}
+                </div>
               </div>
             </li>
           ))}
@@ -173,6 +209,7 @@ export function TemplateLibrary({ onCalibrate, onLoad }: {
             <Button size="sm" onClick={() => { setScenario(''); setQuery(''); }}>清除筛选</Button>
           </li>}
         </ul>
+        </div>
       </div>
     </section>
   );

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ShieldCheck, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { ContactRound, ShieldCheck, X } from 'lucide-react';
 import { cleanProfile, DEMO_PROFILE, extractProfile, loadProfile, PROFILE_FIELDS, PROFILE_KEY, profileCells, profileEdits, type StudentProfile } from '../core/studentProfile';
 import type { CellEditPatch, DateTargetFormat, ParsedDocx } from '../types';
 import { useToast } from './Toast';
@@ -16,9 +17,10 @@ interface ProfileProps {
   parsed?: ParsedDocx | null;
   disabled?: boolean;
   onFill?: (edits: CellEditPatch[]) => void;
+  prefillTarget?: HTMLElement | null;
 }
 
-export function ProfileActions({ dateFormat, parsed, disabled, onFill }: ProfileProps) {
+export function ProfileActions({ dateFormat, parsed, disabled, onFill, prefillTarget }: ProfileProps) {
   const [profile, setProfile] = useState(loadProfile);
   const [draft, setDraft] = useState<StudentProfile | null>(null);
   const [error, setError] = useState('');
@@ -57,17 +59,23 @@ export function ProfileActions({ dateFormat, parsed, disabled, onFill }: Profile
     toast(count ? `已保存 ${count} 项基础信息到本机档案卡` : '已清空本机档案', 'success');
   }
 
+  const ready = Object.keys(profile).length > 0;
   return <>
-    <Button size="sm" onClick={() => {
-      setError('');
-      setDraft(profile);
-    }}>个人档案卡</Button>
-    {onFill && edits.length > 0 && <Button size="sm" variant="primary" disabled={disabled} onClick={() => onFill(edits)}>
-      一键无损预填基础信息（可撤销）
-    </Button>}
-    {Object.keys(extracted).length > 0 && <button type="button" disabled={disabled} className="py-1 text-xs font-medium text-accent hover:underline" onClick={() => save({ ...profile, ...extracted })}>
-      提取基础信息存为本机档案卡
-    </button>}
+    <button type="button" aria-label="个人档案卡" title={`本地档案卡 · ${ready ? '已就绪' : '未填写'}`}
+      className="inline-flex min-h-8 items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-medium text-slate-700 hover:bg-slate-100"
+      onClick={() => { setError(''); setDraft(profile); }}>
+      <ContactRound aria-hidden className="h-4 w-4 shrink-0" />
+      {onFill ? <span className="sm:max-xl:sr-only">档案卡</span> : <span className="flex flex-wrap items-center gap-x-2">本地档案卡
+        <span className="inline-flex items-center gap-1 text-2xs font-normal text-muted"><span className={`h-1.5 w-1.5 rounded-full ${ready ? 'bg-pass' : 'bg-slate-300'}`} />{ready ? '已就绪' : '未填写'}</span>
+      </span>}
+    </button>
+    {prefillTarget && onFill && edits.length > 0 && createPortal(
+      <div className="flex items-center gap-2 border-b border-line bg-accent/[0.04] px-4 py-1.5 text-xs text-muted">
+        <ContactRound aria-hidden className="h-4 w-4 shrink-0" />可填 {edits.length} 项
+        <button type="button" className="ml-auto py-1 font-medium text-accent hover:underline" disabled={disabled} onClick={() => onFill(edits)}>
+          一键无损预填基础信息（可撤销）
+        </button>
+      </div>, prefillTarget)}
     {draft && <dialog ref={dialog} aria-labelledby="student-profile-title" className="fixed inset-x-0 bottom-0 top-auto m-0 max-h-none w-full max-w-none overflow-hidden rounded-t-2xl bg-surface p-0 text-ink shadow-drawer backdrop:bg-ink/25 sm:inset-0 sm:m-auto sm:max-w-[560px] sm:rounded-xl sm:border sm:border-line" onClose={() => setDraft(null)}>
       <form autoComplete="off" className="flex max-h-[92dvh] flex-col" onSubmit={event => { event.preventDefault(); save(draft); }}>
         <header className="shrink-0 px-4 pt-3 sm:px-6 sm:pt-4">
@@ -81,6 +89,9 @@ export function ProfileActions({ dateFormat, parsed, disabled, onFill }: Profile
         </header>
         <div className="thin-scroll min-h-0 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+            {Object.keys(extracted).length > 0 && <button type="button" disabled={disabled} className="py-1 font-medium text-accent hover:underline" onClick={() => save({ ...profile, ...extracted })}>
+              提取基础信息存为本机档案卡
+            </button>}
             <button type="button" onClick={() => { setError(''); setDraft(DEMO_PROFILE); }}
               className="rounded-md border border-line px-2.5 py-1.5 font-medium text-accent hover:bg-canvas">填入演示档案（陆知行）</button>
             <span className="text-muted">虚拟资料，仅供试用，保存后生效</span>
