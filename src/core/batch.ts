@@ -119,7 +119,7 @@ function withOutlierWarning(item: BatchItem, modeLength: number, pack: RulePack)
  * Flag files whose 学号 length deviates from a clear class-wide mainstream
  * length — the classic "one student typed an extra digit" case.
  */
-function applyStudentIdOutliers(items: BatchItem[], pack: RulePack): BatchItem[] {
+export function applyStudentIdOutliers(items: BatchItem[], pack: RulePack): BatchItem[] {
   const lengths = new Map<number, number>();
   for (const item of items) {
     const value = item.result?.fields.studentId?.value.trim();
@@ -142,7 +142,7 @@ function applyStudentIdOutliers(items: BatchItem[], pack: RulePack): BatchItem[]
 
   return items.map((item) => {
     const value = item.result?.fields.studentId?.value.trim();
-    if (!value || value.length === modeLength) return item;
+    if (!value || value.length === modeLength || item.result?.diagnostics.some(d => d.code === STUDENT_ID_OUTLIER_CODE)) return item;
     return withOutlierWarning(item, modeLength, pack);
   });
 }

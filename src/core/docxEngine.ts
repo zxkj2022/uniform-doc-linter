@@ -1840,6 +1840,7 @@ export async function applyCellEditsLosslessDetailed(
     }
 
     const before = cellText(cell.tc);
+    if (edit.source === '档案预填' && (before.trim() || cell.tc.textContent?.trim())) continue;
     if (before === edit.newValue) continue;
     setCellText(cell.tc, edit.newValue);
     diffs.push({
@@ -1959,7 +1960,8 @@ export async function verifyPackage(bytes: Uint8Array | ArrayBuffer): Promise<st
   for (const tbl of descendantElements(body, 'tbl')) {
     const tblGrid = firstElement(tbl, 'tblGrid');
     const gridCols = tblGrid ? childElements(tblGrid, 'gridCol').length : 0;
-    descendantElements(tbl, 'tr').forEach((tr, rowIdx) => {
+    // 嵌套表的行按它自己的 tblGrid 校验一次，不能再套用外层表格列宽。
+    descendantElements(tbl, 'tr', ['tbl']).forEach((tr, rowIdx) => {
       const trPr = firstElement(tr, 'trPr');
       let width = childInt(trPr, 'gridBefore') + childInt(trPr, 'gridAfter');
       const cells = childElements(tr, 'tc');
@@ -2039,6 +2041,11 @@ export async function verifyPackage(bytes: Uint8Array | ArrayBuffer): Promise<st
       if (name === '[Content_Types].xml') continue;
       const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
       if (overrides.has(`/${name}`) || defaults.has(ext)) continue;
+      // Office 快速保存留下的 ZIP 占位区不属于 OPC 部件，原样保留。仅识别固定标记和零填充。
+      if (/^\[trash\]\/\d{4}\.dat$/.test(name) && ![...relTargets.values()].some(target => resolveRelPath(target) === name)) {
+        const data = await zip.file(name)!.async('uint8array');
+        if (data.length >= 4 && data.every((byte, i) => byte === (i < 4 ? 0xff : 0))) continue;
+      }
       problems.push(`[Content_Types].xml 未声明部件 ${name}`);
     }
   }

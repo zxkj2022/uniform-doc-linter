@@ -2,7 +2,6 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { ShieldCheck, SlidersHorizontal, TriangleAlert, X } from 'lucide-react';
 import type { ReviewMember } from './components/BatchWorkspace';
 import { LandingView } from './components/LandingView';
-import { SingleWorkspace } from './components/SingleWorkspace';
 import { SCENE_MODE_AUTO, sceneModeLabel, TopBar, type NavKey } from './components/TopBar';
 import { ToastProvider, useToast } from './components/Toast';
 import {
@@ -24,6 +23,9 @@ import type { RulePack, SourceFile, TemplateBaseline } from './types';
 /* 路由级懒加载：非首屏必需的重型模块一律拆包                              */
 /* ------------------------------------------------------------------ */
 
+const SingleWorkspace = lazy(() =>
+  import('./components/SingleWorkspace').then((module) => ({ default: module.SingleWorkspace })),
+);
 /** 标准空表与避坑指南只在用户点开时才加载，不占首屏体积。 */
 const TemplateHubModal = lazy(() =>
   import('./components/TemplateHubModal').then((module) => ({ default: module.TemplateHubModal })),
@@ -829,8 +831,15 @@ function AppShell() {
       </main>
 
       <Suspense fallback={null}>
-        <RuleDrawer
-          open={rulesOpen}
+        {rulesOpen && <RuleDrawer
+          open
+          onApplyNotice={nav === 'student' && !practice ? (next, label, checklist) => {
+            applyPack(next, null);
+            clearRuleHash();
+            setShareWarning(null);
+            setSharedNotice({ label, presetId: basePresetId, checklist });
+            setRulesOpen(false);
+          } : undefined}
           onClose={() => setRulesOpen(false)}
           pack={pack}
           onPackChange={(next) => applyPack(next, null)}
@@ -842,17 +851,17 @@ function AppShell() {
           sceneMode={sceneMode}
           detectedPresetId={detectedPresetId}
           onSceneModeChange={handleSceneModeChange}
-        />
+        />}
 
-        <NoticeCompilerModal
-          open={compilerOpen}
+        {compilerOpen && <NoticeCompilerModal
+          open
           onClose={() => setCompilerOpen(false)}
           basePack={pack}
           activePresetId={activePresetId}
           onApply={(next) => applyPack(next, null)}
           onResetToPreset={handleResetToPreset}
           onSwitchPreset={handlePresetChange}
-        />
+        />}
       </Suspense>
 
       {(templateHubOpen || choosingBaseline) && (
@@ -860,6 +869,12 @@ function AppShell() {
           <TemplateHubModal
             open
             initialLibrary={choosingBaseline}
+            onLoad={choosingBaseline ? undefined : (fileName, bytes) => {
+              setReview(null);
+              setSingleSource({ fileName, bytes, origin: 'upload' });
+              setNav('student');
+              setTemplateHubOpen(false);
+            }}
             onCalibrate={(next) => {
               setBaseline(next);
               if (nav === 'home') setNav('student');

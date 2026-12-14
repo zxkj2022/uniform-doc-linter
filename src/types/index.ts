@@ -378,6 +378,7 @@ export type FixAction =
 export type EditSource =
   | '自动修复'
   | '手动补填'
+  | '档案预填'
   | '冲突裁决'
   | '勾选点选'
   | '占位清理'
@@ -463,6 +464,8 @@ export interface SourceFile {
   fileName: string;
   bytes: Uint8Array;
   origin: 'upload' | 'demo' | 'batch';
+  /** 有预填内容的版本只留在内存中，禁止写入 IndexedDB 草稿。 */
+  profileKeys?: string[];
   /** Human label for demo samples. */
   label?: string;
   /** 真实制式练习只使用本次载入的规则与虚构敏感词。 */
