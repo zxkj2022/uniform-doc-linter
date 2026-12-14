@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   Check,
@@ -926,7 +926,8 @@ export function BatchWorkspace({
 
 function SimilarityDrawer({ pair, onClose }: { pair: PlagiarismPair; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  // 在卸载 DOM 前关闭原生对话框，让焦点回到打开对比的按钮。
+  useLayoutEffect(() => {
     const node = dialog.current!;
     node.showModal();
     const overflow = document.body.style.overflow;

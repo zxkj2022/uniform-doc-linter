@@ -289,7 +289,7 @@ const FILE_NAME_STOP_WORDS = new Set([
 ]);
 
 /** Segment tails that mark a form name rather than a person. */
-const FORM_WORD_TAIL = /[表书料明件册录]$/;
+const FORM_WORD_TAIL = /(?:[表书料件册录]|证明|说明|大学|学院|学校|模板|填写参考|填写规范)$/;
 
 /**
  * Best-effort student name from a file name — the only evidence available when
@@ -312,6 +312,8 @@ export function extractNameFromFileName(fileName: string): string {
     if (FILE_NAME_STOP_WORDS.has(segment)) continue;
     if (!/^[\u4e00-\u9fa5]{2,4}$/.test(segment)) continue;
     if (FORM_WORD_TAIL.test(segment)) continue;
+    // 「省市简称_省市全称…」是材料来源，不是提交人。
+    if (segments.some(part => part.startsWith(`${segment}省`) || part.startsWith(`${segment}市`))) continue;
     return segment;
   }
   return '';

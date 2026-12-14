@@ -156,10 +156,13 @@ export function findDuplicates(submissions: SubmissionRef[]): DuplicateGroup[] {
     while (parent[i] !== i) i = parent[i] = parent[parent[i]];
     return i;
   }
-  submissions.forEach(({ studentId, name }, i) => {
+  submissions.forEach(({ studentId, name, fileName }, i) => {
+    // 填写参考中常有具体示例姓名和掩码学号，二者都不能作为提交人凭据。
+    if (/示例|样表|填写参考|填写范例|填写规范/.test(fileName) && /[X×*]{3,}/i.test(studentId)) return;
     for (const [kind, raw] of [['id', studentId], ['name', name]]) {
       const value = raw.normalize('NFKC').replace(/\s/g, '').toUpperCase();
-      if (!value || /^(?:无|未填|姓名|学号|[-_×]+)$/.test(value)) continue;
+      if (!value || HEADER_WORDS.has(value) || /^(?:无|未填|待填|[-—_×*X]+)$/.test(value)) continue;
+      if (/请填|填写|不得|示例|[X×*]{3,}/.test(value)) continue;
       const key = `${kind}:${value}`;
       const match = aliases.get(key);
       if (match === undefined) aliases.set(key, i);
