@@ -64,7 +64,7 @@ export const SCENARIO_GUIDES: readonly ScenarioGuide[] = [
         title: '申请理由写成口号，没有一条可核对的事实',
         detail:
           '「学习努力、表现优秀」这类句子在评审表里等于空白。要写清绩点/排名、通过了哪项考试、承担了哪项工作、覆盖了多少人次。',
-        consequence: '常见退回意见：「理由太空，无法证明符合评审条件」',
+        consequence: '「理由太空，无法证明符合评审条件」',
       },
       {
         title: '文件名没按「学号-姓名-表名」命名',
@@ -687,7 +687,7 @@ export const SCENARIO_GUIDES: readonly ScenarioGuide[] = [
         title: '封面题目和表内题目不是同一句话',
         detail:
           '开题改了题目却只改了一处，是最常见的退回原因。封面、表内「论文题目」与任务书三处必须逐字一致。',
-        consequence: '常见退回意见：「题目与封面不一致，请核对后重交」',
+        consequence: '「题目与封面不一致，请核对后重交」',
       },
       {
         title: '开题、中期、答辩时间顺序颠倒',

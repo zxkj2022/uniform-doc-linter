@@ -434,10 +434,14 @@ function DiagnosticActions({
     );
   }
 
-  /* ---------------- 占位废话 / 跨年旧表：一键写回 ---------------- */
   if (diagnostic.fix?.type === 'cellTextAt') {
     const fix = diagnostic.fix;
-    const isPlaceholder = diagnostic.code === 'PLACEHOLDER_RESIDUAL';
+    const actions: Record<string, [EditSource, string]> = {
+      PLACEHOLDER_RESIDUAL: ['占位清理', '一键清理占位废话'],
+      STALE_APPLICATION_DATE: ['日期更新', `更新为当前年月（${fix.newValue}）`],
+      BUDGET_SUM_MISMATCH: ['合计更正', `一键更正合计（${fix.newValue}）`],
+    };
+    const [source, action] = actions[diagnostic.code] ?? ['自动修复', `一键修复（${fix.newValue}）`];
     return (
       <div className="mt-2">
         <Button
@@ -450,21 +454,21 @@ function DiagnosticActions({
                 { tableIndex: fix.tableIndex, row: fix.row, col: fix.col },
                 fix.newValue,
                 label,
-                isPlaceholder ? '占位清理' : '日期更新',
+                source,
               ),
             ])
           }
           icon={
             busy ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.75} aria-hidden />
-            ) : isPlaceholder ? (
+            ) : source === '占位清理' ? (
               <Eraser className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
             ) : (
               <Wrench className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
             )
           }
         >
-          {isPlaceholder ? '一键清理占位废话' : `更新为当前年月（${fix.newValue}）`}
+          {action}
         </Button>
       </div>
     );

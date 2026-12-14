@@ -8,6 +8,7 @@ import { Button, LibrarySummary, LocalOnlyNote } from './ui';
 
 import { TemplateCalibration, type CalibrationProps } from './TemplateCalibration';
 import { ProfileActions } from './StudentProfile';
+import type { DateTargetFormat } from '../types';
 
 interface UploadPanelProps {
   calibration: CalibrationProps;
@@ -15,6 +16,7 @@ interface UploadPanelProps {
   busy: boolean;
   error: string | null;
   activePresetId: string | null;
+  dateFormat: DateTargetFormat;
   /** 场景模式：'auto'（自动识别）或具体预设 ID。 */
   sceneMode: string;
   onSceneModeChange: (mode: string) => void;
@@ -100,6 +102,7 @@ export function UploadPanel({
   busy,
   error,
   activePresetId,
+  dateFormat,
   sceneMode,
   onSceneModeChange,
   onFiles,
@@ -321,7 +324,7 @@ export function UploadPanel({
           )}
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <TemplateCalibration {...calibration} />
-            {!isBatch && <ProfileActions />}
+            {!isBatch && <ProfileActions dateFormat={dateFormat} />}
           </div>
           <LocalOnlyNote className="mt-2" />
 

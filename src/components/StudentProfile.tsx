@@ -1,17 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { ShieldCheck, X } from 'lucide-react';
 import { cleanProfile, DEMO_PROFILE, extractProfile, loadProfile, PROFILE_FIELDS, PROFILE_KEY, profileCells, profileEdits, type StudentProfile } from '../core/studentProfile';
-import type { CellEditPatch, ParsedDocx } from '../types';
+import type { CellEditPatch, DateTargetFormat, ParsedDocx } from '../types';
 import { useToast } from './Toast';
 import { Button } from './ui';
 
+const identityKeys: (keyof StudentProfile)[] = ['name', 'gender', 'ethnic', 'political', 'idCard'];
+const fieldGroups = [
+  { title: '身份信息', fields: PROFILE_FIELDS.filter(([key]) => identityKeys.includes(key)) },
+  { title: '学籍与联系信息', fields: PROFILE_FIELDS.filter(([key]) => !identityKeys.includes(key)) },
+];
+
 interface ProfileProps {
+  dateFormat: DateTargetFormat;
   parsed?: ParsedDocx | null;
   disabled?: boolean;
   onFill?: (edits: CellEditPatch[]) => void;
 }
 
-export function ProfileActions({ parsed, disabled, onFill }: ProfileProps) {
+export function ProfileActions({ dateFormat, parsed, disabled, onFill }: ProfileProps) {
   const [profile, setProfile] = useState(loadProfile);
   const [draft, setDraft] = useState<StudentProfile | null>(null);
   const [error, setError] = useState('');
@@ -61,32 +68,42 @@ export function ProfileActions({ parsed, disabled, onFill }: ProfileProps) {
     {Object.keys(extracted).length > 0 && <button type="button" disabled={disabled} className="py-1 text-xs font-medium text-accent hover:underline" onClick={() => save({ ...profile, ...extracted })}>
       提取基础信息存为本机档案卡
     </button>}
-    {draft && <dialog ref={dialog} aria-labelledby="student-profile-title" className="m-auto w-full max-w-[560px] overflow-hidden rounded-xl border border-line bg-surface p-0 text-ink shadow-drawer backdrop:bg-ink/25" onClose={() => setDraft(null)}>
-      <form autoComplete="off" className="flex max-h-[90dvh] flex-col" onSubmit={event => { event.preventDefault(); save(draft); }}>
-        <header className="flex items-center gap-3 border-b border-line px-4 py-3 sm:px-6">
-          <div className="flex-1">
+    {draft && <dialog ref={dialog} aria-labelledby="student-profile-title" className="fixed inset-x-0 bottom-0 top-auto m-0 max-h-none w-full max-w-none overflow-hidden rounded-t-2xl bg-surface p-0 text-ink shadow-drawer backdrop:bg-ink/25 sm:inset-0 sm:m-auto sm:max-w-[560px] sm:rounded-xl sm:border sm:border-line" onClose={() => setDraft(null)}>
+      <form autoComplete="off" className="flex max-h-[92dvh] flex-col" onSubmit={event => { event.preventDefault(); save(draft); }}>
+        <header className="shrink-0 px-4 pt-3 sm:px-6 sm:pt-4">
+          <div className="flex items-center justify-between">
             <h2 id="student-profile-title" className="text-base font-semibold">个人档案卡</h2>
-            <p className="mt-1 text-xs font-medium text-accent">仅存本机浏览器，零上传</p>
+            <button type="button" aria-label="关闭个人档案卡" onClick={() => dialog.current?.close()} className="rounded-md p-2 hover:bg-canvas"><X className="h-4 w-4" aria-hidden /></button>
           </div>
-          <button type="button" aria-label="关闭个人档案卡" onClick={() => dialog.current?.close()} className="rounded-md p-2 hover:bg-canvas"><X className="h-4 w-4" /></button>
+          <p className="mt-2 flex items-center gap-2 rounded-lg border border-teal-100 bg-teal-50 px-3 py-2 text-xs font-medium text-teal-800">
+            <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden />仅存本机浏览器，零上传
+          </p>
         </header>
-        <div className="thin-scroll grid grid-cols-2 gap-3 overflow-y-auto px-4 py-4 sm:px-6">
-          <div className="col-span-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+        <div className="thin-scroll min-h-0 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
             <button type="button" onClick={() => { setError(''); setDraft(DEMO_PROFILE); }}
               className="rounded-md border border-line px-2.5 py-1.5 font-medium text-accent hover:bg-canvas">填入演示档案（陆知行）</button>
             <span className="text-muted">虚拟资料，仅供试用，保存后生效</span>
           </div>
-          {PROFILE_FIELDS.map(([key, label]) => <label key={key} className={`min-w-0 text-xs font-medium ${key === 'idCard' ? 'col-span-2' : ''}`}>
-            {label}
-            <input type="text" autoComplete="off" spellCheck={false} maxLength={80} value={draft[key] ?? ''}
-              onChange={event => setDraft({ ...draft, [key]: event.target.value })}
-              placeholder={key === 'birthYearMonth' || key === 'enrollmentDate' ? 'YYYY.MM' : undefined}
-              className="mt-1 w-full rounded-md border border-line bg-canvas px-3 py-2 text-sm font-normal tabular-nums focus:border-accent" />
-          </label>)}
-          {error && <p role="alert" className="col-span-2 text-xs text-error">{error}</p>}
+          {fieldGroups.map(({ title, fields }) => (
+            <fieldset key={title} className="min-w-0">
+              <legend className="mb-2 text-sm font-semibold">{title}</legend>
+              <div className="grid grid-cols-1 gap-x-4 gap-y-2.5 sm:grid-cols-2">
+                {fields.map(([key, label]) => <label key={key} className={`min-w-0 text-xs font-medium ${key === 'idCard' ? 'sm:col-span-2' : ''}`}>
+                  {label}
+                  <input type="text" autoComplete="off" spellCheck={false} maxLength={80} value={draft[key] ?? ''}
+                    onChange={event => setDraft({ ...draft, [key]: event.target.value })}
+                    placeholder={key === 'birthYearMonth' || key === 'enrollmentDate' ? dateFormat : undefined}
+                    className="mt-1 block w-full rounded-md border border-line bg-canvas px-3 py-2 text-base font-normal tabular-nums focus:border-accent sm:text-sm" />
+                </label>)}
+              </div>
+            </fieldset>
+          ))}
+          {error && <p role="alert" className="text-xs text-error">{error}</p>}
         </div>
-        <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3 sm:px-6">
-          <button type="button" className="py-2 text-xs text-error hover:underline" onClick={() => save({})}>清空本机档案</button>
+        <footer className="flex shrink-0 items-center gap-2 border-t border-line px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 max-sm:[&>button]:min-h-[42px]">
+          <button type="button" className="mr-auto py-2 text-xs text-muted hover:text-error hover:underline" onClick={() => save({})}>清空本机档案</button>
+          <Button onClick={() => dialog.current?.close()}>取消</Button>
           <Button variant="primary" type="submit">保存本机档案</Button>
         </footer>
       </form>

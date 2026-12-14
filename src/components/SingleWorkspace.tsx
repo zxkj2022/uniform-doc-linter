@@ -38,7 +38,6 @@ import { maskFreeText, maskName, maskValidationResult } from '../core/privacyMas
 import { useInspection } from '../hooks/useInspection';
 import { usePrivacyMask } from '../hooks/usePrivacyMask';
 import type {
-  ParsedDocx,
   CellEditPatch,
   Diagnostic,
   DocxOperation,
@@ -99,14 +98,8 @@ export function SingleWorkspace({ source, pack, calibration, onSourceChange, rev
   const { toast } = useToast();
   const [blindTerms, setBlindTerms] = useState<string[]>(() => source.practice?.blindTerms ?? []);
   const { parsed, result, busy, error, formatIssue } = useInspection(source, pack, blindTerms, calibration.baseline);
-  const detectedRef = useRef<ParsedDocx | null>(null);
-
-  /** 文档解析完成后做一次确定性场景识别，由外层决定是否套用 / 回退。 */
   useEffect(() => {
-    if (!parsed || !onAutoDetect) return;
-    if (detectedRef.current === parsed) return;
-    detectedRef.current = parsed;
-    onAutoDetect(detectRecommendedPreset(parsed));
+    if (parsed && onAutoDetect) onAutoDetect(detectRecommendedPreset(parsed));
   }, [parsed, onAutoDetect]);
   const { masked } = usePrivacyMask();
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -536,7 +529,7 @@ export function SingleWorkspace({ source, pack, calibration, onSourceChange, rev
 
       {!review && source.origin !== 'batch' && !source.practice && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-canvas px-4 py-2 sm:px-6">
-          <ProfileActions parsed={parsed} disabled={busy || fixing || editing} onFill={applyEdits} />
+          <ProfileActions dateFormat={pack.dates.targetFormat} parsed={parsed} disabled={busy || fixing || editing} onFill={applyEdits} />
         </div>
       )}
 

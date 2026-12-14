@@ -30,7 +30,7 @@ export interface TopBarProps {
 
 export function TopBar({ nav, onNavChange, onOpenRules, sceneLabel, sceneAuto }: TopBarProps) {
   return (
-    <header className="sticky top-0 z-30 border-b border-line bg-surface/95 backdrop-blur">
+    <header id="app-header" className="sticky top-0 z-30 border-b border-line bg-surface/95 backdrop-blur">
       {/*
         移动端：品牌 + 场景入口占第一行，3 个核心 Tab 独占第二行（绝不相互挤压）；
         桌面端：三组元素收敛在同一行。

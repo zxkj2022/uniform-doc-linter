@@ -44,6 +44,8 @@ try {
   await page.getByRole('button', { name: new RegExp(`标准空表与避坑指南.*${Object.keys(index.scenario_counts).length} 大场景 · ${index.total_files} 份全国真实高校/省级标准空表`) }).waitFor();
   await entry.click();
   await button(/一键下载标准/).waitFor();
+  assert.match(await modal.innerText(), /常见退回意见：/);
+  assert.doesNotMatch(await modal.innerText(), /常见退回意见：\s*常见退回意见：/);
   await button('高校 / 省级标准空表').click();
   await list.waitFor();
   assert.equal(await list.locator('li').count(), 90);

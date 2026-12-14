@@ -102,6 +102,22 @@ try {
   await page.getByText(/取消密码保护/).waitFor();
   console.log('PASS 学生拖入 OLE2、加密、伪装与截断文件，学工部加密通知提示');
 
+  await open();
+  await button(/裴知微-评优评先申请表/).click();
+  await page.getByText(/已自动识别为《优秀团员 \/ 三好学生评优表》/).waitFor();
+  await button('一键更正合计（3300）').click();
+  const totalChange = page.locator('#edit-diff-body li').filter({ hasText: '合计更正' });
+  assert.match(await totalChange.textContent(), /3000.*3300/);
+  await button('更换文件').click();
+  await button(/毕业论文盲审表-送审版/).click();
+  await page.getByText(/已自动识别为《盲审表强制脱敏专检》/).waitFor();
+  assert.equal(await page.getByText(/已自动识别为《优秀团员/).count(), 0);
+  await button('更换文件').click();
+  await button(/苏念安-家庭经济困难认定表/).click();
+  await issues.getByText(/请在\s*特别困难 \/ 一般困难 \/ 不困难\s*中勾选一项/).waitFor();
+  assert.doesNotMatch(await issues.innerText(), /这一格有\s*在|中勾选一项\s*几个选项/);
+  console.log('PASS 经费合计修复与历史来源、切换盲审场景横幅、困难认定选项文案');
+
   const identity = (id) => table(row('身份证号', id) + row('性别', '男') + row('出生年月', '1950.03'));
   await upload(await docx(identity('11010519491231002x'), { photo: true }));
   for (const label of ['性别和身份证号对不上', '出生年月和身份证号对不上', '嵌入图片体积过大', '证件照显示尺寸异常']) await issue(label).waitFor();

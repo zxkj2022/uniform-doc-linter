@@ -160,6 +160,14 @@ record('「用此场景开始质检」直达工作台', await page.getByRole('bu
 /* ------------------------------------------------------------------ */
 await page.getByRole('button', { name: '学工部工作台' }).click();
 await page.getByRole('heading', { name: '第二步 · 生成本院专属自查链接' }).waitFor();
+const desktopSize = page.viewportSize();
+await page.setViewportSize({ width: 390, height: 844 });
+const actions = page.getByRole('region', { name: '院级批量终审' }).getByRole('button', { name: '选择材料 / .zip' }).locator('..').getByRole('button');
+const actionRects = await actions.evaluateAll(nodes => nodes.map(el => el.getBoundingClientRect().toJSON()));
+record('390px 步骤三按钮等宽且高度达标，页面无横向溢出', actionRects.length === 4 &&
+  actionRects.every(rect => rect.height >= 42 && rect.width === actionRects[0].width && rect.left >= 0 && rect.right <= 390) &&
+  await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), actionRects.map(rect => `${rect.width}×${rect.height}`).join(' '));
+await page.setViewportSize(desktopSize);
 await page.getByLabel('学院 / 学工办名称（可选，会显示在学生端顶部提示条）').fill('机电学院学工办');
 await page.getByRole('button', { name: '生成本院专属自查链接' }).click();
 
@@ -279,9 +287,38 @@ record('官方通知按需加载仅一份 TXT、自动填入并编译', noticeRe
   (await noticeText.inputValue()) === originalText.replace(/\r\n?/g, '\n') && (await reminders('关键时间节点')).join().includes('10月26日') &&
   (await reminders('申报资格红线')).length > 0 && (await reminders('电子版材料')).length > 0 && await page.locator('#affairs-share-url').isHidden());
 await checkSharedNotice('江苏省教育厅', '奖助学金申请表', ['10月26日', '二年级及以上', '纸质材料与装袋顺序', '电子版材料']);
+const clearSample = page.getByRole('button', { name: '清除当前样例' });
+const firstDate = selected.getByLabel('关键时间节点第 1 项', { exact: true });
+const shareFirst = selected.getByLabel('分享关键时间节点第 1 项', { exact: true });
+await firstDate.fill('申请时间：10月26日上午');
+await shareFirst.uncheck();
+await page.getByRole('button', { name: '学生自查' }).click();
+await official.waitFor({ state: 'detached' });
+await page.getByRole('button', { name: '学工部工作台' }).click();
+await clearSample.waitFor();
+record('返回工作台保留官方样例、原文、编辑和勾选，并取消拉伸手柄',
+  await official.inputValue() === String(jiangsu) && (await clearSample.locator('..').innerText()).includes('江苏省教育厅') &&
+  await noticeText.inputValue() === originalText.replace(/\r\n?/g, '\n') && await firstDate.inputValue() === '申请时间：10月26日上午' &&
+  !(await shareFirst.isChecked()) && await firstDate.evaluate(el => getComputedStyle(el).resize === 'none'));
+await clearSample.click();
+record('清除样例同步清空原文、选择和提醒', await official.inputValue() === '' && await noticeText.inputValue() === '' &&
+  await clearSample.isHidden() && await selected.isHidden());
+await noticeText.fill('出生日期统一使用 YYYY.MM 格式。申请理由不少于 327 字。表格严禁跨页。申请时间：10月8日。');
+const formatChecks = page.getByRole('list', { name: '格式变更' }).getByRole('checkbox');
+record('格式规范排除相同日期，仅展示两条真实变更', await formatChecks.count() === 2 &&
+  await page.getByRole('list', { name: '格式变更' }).getByText('日期格式').count() === 0);
+await formatChecks.last().uncheck();
+await page.getByRole('button', { name: '学生自查' }).click();
+await official.waitFor({ state: 'detached' });
+await page.getByRole('button', { name: '学工部工作台' }).click();
+await formatChecks.first().waitFor();
+record('切换工作台保留编译结果和规则勾选', await formatChecks.count() === 2 && await formatChecks.first().isChecked() && !(await formatChecks.last().isChecked()));
+await page.getByRole('button', { name: /写入本院标准/ }).click();
+record('确认计数与勾选的真实格式变更一致', await page.getByText(/已确认 1 条格式规则和/).isVisible());
 const sjtu = notices.findIndex((entry) => entry.filename.startsWith('上海交通大学计算机学院_'));
 await official.selectOption(String(sjtu));
 await page.waitForFunction(() => document.querySelector('#affairs-college')?.value === '上海交通大学计算机学院');
+record('切换官方通知后下拉框与胶囊同步', await official.inputValue() === String(sjtu) && (await clearSample.locator('..').innerText()).includes('上海交通大学计算机学院'));
 await checkSharedNotice('上海交通大学计算机学院', '评优评先申报表', ['班会时间：10月20日至10月23日', '无挂科']);
 const fetched = await Promise.all(notices.map(async ({ txt_arcname }) => {
   const path = 'notice-library/' + txt_arcname.split('/').map(encodeURIComponent).join('/');

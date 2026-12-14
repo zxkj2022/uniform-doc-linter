@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import {
   BarChart3,
   Check,
@@ -58,7 +58,22 @@ const DOC_PATTERN = /\.doc$/i;
 const PDF_PATTERN = /\.pdf$/i;
 const ZIP_PATTERN = /\.zip$/i;
 
+export interface AffairsDraft {
+  noticeText: string;
+  sampleIndex: number | null;
+  publisher: string | null;
+  disabledKeys: string[];
+  edits: Record<string, string>;
+  omitted: string[];
+  noticeView: 'trace' | 'edit';
+  applyStatus: string | null;
+  pack: RulePack;
+  basePresetId: string;
+  compiled: ReturnType<typeof compileNoticeLocally>;
+}
+
 interface AffairsWorkspaceProps {
+  draftRef: MutableRefObject<AffairsDraft | null>;
   pack: RulePack;
   /** 差异所相对的预设 ID（自定义编译后仍保留）。 */
   basePresetId: string;
@@ -122,6 +137,7 @@ function standardSummary(pack: RulePack): { label: string; value: string }[] {
 }
 
 export function AffairsWorkspace({
+  draftRef,
   pack,
   basePresetId,
   onApplyPack,
@@ -135,21 +151,23 @@ export function AffairsWorkspace({
   const { masked } = usePrivacyMask();
   const detectedRef = useRef<BatchItem[] | null>(null);
   /* ---------------- 模块 A：发布标准 & 专属链接 ---------------- */
-  const [noticeText, setNoticeText] = useState('');
+  const [saved] = useState(() => draftRef.current);
+  const [noticeText, setNoticeText] = useState(saved?.noticeText ?? '');
+  const [sampleIndex, setSampleIndex] = useState(saved?.sampleIndex ?? null);
   /** 被取消勾选的规则（按 patch 内容记忆，通知或规则包变化后依然准确）。 */
-  const [disabledKeys, setDisabledKeys] = useState<string[]>([]);
-  const [publisher, setPublisher] = useState<string | null>(null);
-  const [edits, setEdits] = useState<Record<string, string>>({});
-  const [omitted, setOmitted] = useState<string[]>([]);
+  const [disabledKeys, setDisabledKeys] = useState<string[]>(saved?.disabledKeys ?? []);
+  const [publisher, setPublisher] = useState<string | null>(saved?.publisher ?? null);
+  const [edits, setEdits] = useState<Record<string, string>>(saved?.edits ?? {});
+  const [omitted, setOmitted] = useState<string[]>(saved?.omitted ?? []);
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [shareStatus, setShareStatus] = useState<string | null>(null);
-  const [applyStatus, setApplyStatus] = useState<string | null>(null);
+  const [applyStatus, setApplyStatus] = useState<string | null>(saved?.applyStatus ?? null);
   const [qrSvg, setQrSvg] = useState<string | null>(null);
   const [qrError, setQrError] = useState<string | null>(null);
   const [cardBusy, setCardBusy] = useState(false);
   const [cardStatus, setCardStatus] = useState<string | null>(null);
   /** 通知区视图：原文溯源高亮（默认）↔ 编辑通知原文。 */
-  const [noticeView, setNoticeView] = useState<'trace' | 'edit'>('trace');
+  const [noticeView, setNoticeView] = useState<'trace' | 'edit'>(saved?.noticeView ?? 'trace');
   /** 双向高亮：当前悬停的规则 ID（原文片段 ↔ 规则卡片）。 */
   const [hoveredChangeId, setHoveredChangeId] = useState<string | null>(null);
   const snippetRefs = useRef(new Map<string, HTMLElement>());
@@ -161,9 +179,18 @@ export function AffairsWorkspace({
   const secondStepRef = useRef<HTMLDivElement>(null);
   const [secondStepHighlight, setSecondStepHighlight] = useState(false);
 
-  const compiled = useMemo(() => compileNoticeLocally(noticeText, pack), [noticeText, pack]);
+  const compiled = useMemo(() => saved?.pack === pack && saved.noticeText === noticeText
+    ? saved.compiled : compileNoticeLocally(noticeText, pack), [saved, noticeText, pack]);
 
-  const changes: RuleChangeItem[] = useMemo(
+  // 仅在当前页面会话中保留草稿，不把通知、学生文件或截图写入浏览器存储。
+  useEffect(() => {
+    draftRef.current = noticeText || publisher ? {
+      noticeText, sampleIndex, publisher, disabledKeys, edits, omitted, noticeView, applyStatus,
+      pack, basePresetId, compiled,
+    } : null;
+  }, [draftRef, noticeText, sampleIndex, publisher, disabledKeys, edits, omitted, noticeView, applyStatus, pack, basePresetId, compiled]);
+
+  const patches: RuleChangeItem[] = useMemo(
     () =>
       compiled.changes.map((change) => ({
         ...change,
@@ -172,8 +199,11 @@ export function AffairsWorkspace({
     [compiled, disabledKeys],
   );
 
+  // 明确指定当前日期格式仍需锁定推断，但不属于可见的格式变更。
+  const changes = useMemo(() => patches.filter(change => change.beforeValue !== change.afterValue), [patches]);
   const collegeLabel = publisher ?? compiled.publisher;
-  const handleNotice = (value: string, label?: string): void => {
+  const handleNotice = (value: string, label?: string, index: number | null = null): void => {
+    setSampleIndex(index);
     setPublisher(label ?? null);
     setEdits({});
     setOmitted([]);
@@ -184,10 +214,10 @@ export function AffairsWorkspace({
     setNoticeView('edit');
   };
 
-  const handleSample = (text: string, label: string): void => {
+  const handleSample = (text: string, label: string, index?: number): void => {
     const scenario = detectNoticeScenario(cleanNotice(text));
     if (scenario && scenario.presetId !== basePresetId) onPresetChange(scenario.presetId);
-    handleNotice(text, label);
+    handleNotice(text, label, index);
   };
 
   /** 载入演示通知：直接进入「原文溯源高亮视图」，一眼看到命中片段。 */
@@ -248,25 +278,26 @@ export function AffairsWorkspace({
     const target = changes.find((change) => change.id === id);
     if (!target) return;
     const key = JSON.stringify(target.patch);
+    setApplyStatus(null);
     setDisabledKeys((prev) => (prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key]));
   };
 
   const enabledCount = changes.filter((change) => change.enabled).length;
 
   const compiledPack = useMemo(() => {
-    if (changes.length === 0) return { pack: null, error: null };
+    if (!patches.some(change => change.enabled)) return { pack: null, error: null };
     try {
-      return { pack: applyRuleChanges(pack, changes), error: null };
+      return { pack: applyRuleChanges(pack, patches), error: null };
     } catch (error) {
       return {
         pack: null,
         error: error instanceof Error ? error.message : '编译结果不是合法规则包',
       };
     }
-  }, [changes, pack]);
+  }, [patches, pack]);
 
   const handleApply = (): void => {
-    if (enabledCount && compiledPack.pack) onApplyPack(compiledPack.pack);
+    if (compiledPack.pack) onApplyPack(compiledPack.pack);
     setApplyStatus(`已确认 ${enabledCount} 条格式规则和 ${itemCount} 条核对提醒`);
     toast('已确认本院标准，可生成专属链接', 'success');
 
@@ -318,7 +349,6 @@ export function AffairsWorkspace({
     if (!shareUrl) return;
     const ok = await copyText(shareUrl);
     setShareStatus(ok ? '专属链接已复制到剪贴板' : '复制失败，请手动选中复制');
-    toast(ok ? '专属链接已复制' : '复制失败，请手动选中复制', ok ? 'success' : 'warning');
   };
 
   /* ---------------- 真实可扫二维码（按需生成，零外链） ---------------- */
@@ -539,7 +569,7 @@ export function AffairsWorkspace({
           </div>
 
           <NoticeImport onText={handleNotice} noticeText={noticeText} />
-          <NoticeSamples onLoad={handleSample} />
+          <NoticeSamples noticeText={noticeText} sampleIndex={sampleIndex} onLoad={handleSample} onClear={() => handleNotice('')} />
           <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
             <span className="text-xs font-medium text-ink">通知原文</span>
             <button
@@ -623,7 +653,7 @@ export function AffairsWorkspace({
                 : '没有需要改写的格式规则，沿用当前预设。'}
             </p>
           ) : (
-            <ul className="mt-3 space-y-2">
+            <ul aria-label="格式变更" className="mt-3 space-y-2">
               {changes.map((change) => {
                 const active = hoveredChangeId === change.id;
                 return (
@@ -695,10 +725,13 @@ export function AffairsWorkspace({
                       return (
                         <div key={id} className="mt-1.5 flex min-w-0 items-start gap-2">
                           <input type="checkbox" className="mt-2 shrink-0 accent-blue-600" aria-label={`分享${name}`} checked={!omitted.includes(id)}
-                            onChange={(event) => setOmitted(event.target.checked ? omitted.filter((item) => item !== id) : [...omitted, id])} />
+                            onChange={(event) => {
+                              setApplyStatus(null);
+                              setOmitted(event.target.checked ? omitted.filter((item) => item !== id) : [...omitted, id]);
+                            }} />
                           <textarea value={text} rows={Math.ceil(text.length / 25) || 1} maxLength={80} aria-label={name}
-                            onChange={(event) => setEdits({ ...edits, [id]: event.target.value })}
-                            className="min-w-0 flex-1 resize-y rounded-md border border-transparent bg-slate-50 px-2 py-1 text-xs leading-5 text-slate-700 hover:border-slate-200 focus:border-accent focus:bg-white" />
+                            onChange={(event) => { setApplyStatus(null); setEdits({ ...edits, [id]: event.target.value }); }}
+                            className="min-w-0 flex-1 resize-none [field-sizing:content] rounded-md border border-transparent bg-slate-50 px-2 py-1 text-xs leading-5 text-slate-700 hover:border-slate-200 focus:border-accent focus:bg-white" />
                         </div>
                       );
                     })}
@@ -717,7 +750,7 @@ export function AffairsWorkspace({
               写入本院标准（已选 {enabledCount + itemCount} 条）
             </Button>
             <Button
-              onClick={onResetToPreset}
+              onClick={() => { setApplyStatus(null); onResetToPreset(); }}
               icon={<RotateCcw className="h-4 w-4" strokeWidth={1.75} aria-hidden />}
             >
               恢复预设默认
@@ -880,7 +913,7 @@ export function AffairsWorkspace({
         <div className="flex flex-wrap items-center gap-2">
           <Users className="h-4 w-4 text-accent" strokeWidth={1.75} aria-hidden />
           <h2 className="text-sm font-semibold text-ink">第三步 · 院级批量终审与导出审核台账</h2>
-          <div className="ml-auto flex flex-wrap items-center gap-2">
+          <div className="ml-auto grid w-full grid-cols-1 items-center gap-2 max-sm:[&>button]:min-h-[42px] sm:flex sm:w-auto sm:flex-wrap">
             <Button
               size="sm"
               onClick={() => inputRef.current?.click()}

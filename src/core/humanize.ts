@@ -415,8 +415,8 @@ export function humanizeDiagnostic(diagnostic: Diagnostic, pack: RulePack): Huma
     case 'CHECKBOX_UNSELECTED':
       return build(
         '方框一个都没勾',
-        `这一格有 ${diagnostic.expected} 几个选项，但你一个都没勾，审核时会当成没选`,
-        '在下方选项胶囊里点一下要选的那项，系统会直接帮你勾上',
+        `请${diagnostic.expected}，否则审核时会被视为未填写。`,
+        diagnostic.location ? '点击下方符合实际情况的选项即可勾选' : '请在原文中勾选符合实际情况的一项',
       );
 
     case 'TIMELINE_INCONSISTENT':
@@ -495,7 +495,7 @@ export function humanizeDiagnostic(diagnostic: Diagnostic, pack: RulePack): Huma
       return build(
         '经费合计和分项对不上',
         `${diagnostic.message}，财务审核会直接退回`,
-        `点「一键修复」把合计改成 ${diagnostic.expected}，或回表里核对分项金额`,
+        `核对分项金额后，点「一键更正合计」把合计改成 ${diagnostic.expected}`,
       );
 
     /* ---------------- v1.5.1 · 场景深度校验 ---------------- */

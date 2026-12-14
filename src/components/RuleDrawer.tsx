@@ -375,7 +375,7 @@ export function RuleDrawer({
                 <p className="mt-1 text-2xs leading-relaxed text-muted">
                   表里所有「年月」都按这个写法统一；切换后立刻对已载入的文档重新检查。
                 </p>
-                <div className="mt-2">
+                <div className="mt-2 [&>div]:max-w-full [&>div]:flex-wrap max-sm:[&>div]:flex-col max-sm:[&_button]:min-h-[42px]">
                   <Segmented<DateTargetFormat>
                     size="sm"
                     ariaLabel="日期写法"

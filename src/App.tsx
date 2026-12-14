@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ShieldCheck, SlidersHorizontal, TriangleAlert, X } from 'lucide-react';
+import type { AffairsDraft } from './components/AffairsWorkspace';
 import type { ReviewMember } from './components/BatchWorkspace';
 import { LandingView } from './components/LandingView';
 import { SCENE_MODE_AUTO, sceneModeLabel, TopBar, type NavKey } from './components/TopBar';
@@ -114,6 +115,7 @@ export function App() {
 function AppShell() {
   const { toast } = useToast();
   const [nav, setNav] = useState<NavKey>('home');
+  const affairsDraft = useRef<AffairsDraft | null>(null);
   const [pack, setPack] = useState<RulePack>(() => getDefaultPreset().pack);
   const [activePresetId, setActivePresetId] = useState<string | null>(DEFAULT_PRESET_ID);
   /** 场景选择模式：默认「自动识别（推荐）」，也可手动锁定任意具体预设。 */
@@ -129,7 +131,7 @@ function AppShell() {
   const [baseline, setBaseline] = useState<TemplateBaseline>();
   const calibration = { baseline, onChange: setBaseline, onOpenLibrary: () => setChoosingBaseline(true) };
 
-  const [singleSource, setSingleSource] = useState<SourceFile | null>(null);
+  const [singleSource, setSource] = useState<SourceFile | null>(null);
   const [batchFiles, setBatchFiles] = useState<RawFile[]>([]);
   const [batchRoster, setBatchRoster] = useState('');
   const [batchSkipped, setBatchSkipped] = useState<string[]>([]);
@@ -156,8 +158,19 @@ function AppShell() {
 
   const mainRef = useRef<HTMLElement>(null);
 
+  // 新文档解析期间（含 PDF、损坏文件）不能沿用上一份的场景或切换建议。
+  const setSingleSource = useCallback((source: SourceFile | null) => {
+    setAutoNotice(null);
+    setSceneSuggestion(null);
+    setDetectedPresetId(null);
+    setSource(source);
+  }, []);
+
   /** A compiled pack no longer matches a preset, so the switcher shows 自定义标准. */
   const applyPack = useCallback((next: RulePack, presetId: string | null): void => {
+    setAutoNotice(null);
+    setSceneSuggestion(null);
+    setDetectedPresetId(null);
     setPack(next);
     setActivePresetId(presetId);
     if (presetId) setBasePresetId(presetId);
@@ -344,8 +357,6 @@ function AppShell() {
     try {
       const { practicePack, blindDemoTerms } = await import('./core/realDemos');
       const bytes = await fetchTemplate('real-demos', demo.fileName);
-      setAutoNotice(null);
-      setSceneSuggestion(null);
       setSingleSource({
         origin: 'demo', label: demo.source, fileName: demo.fileName, bytes,
         practice: { pack: practicePack(demo), blindTerms: demo.id === 'blind' ? [...blindDemoTerms] : [] },
@@ -370,8 +381,6 @@ function AppShell() {
         origin: 'demo',
         label: sample.label,
       });
-      // 盲审样表自动切到盲审脱敏预设，其余沿用当前预设。
-      if (index === 1) handlePresetChange('cn-uni-blind-review-v1');
     } catch (sampleError) {
       setError(sampleError instanceof Error ? sampleError.message : '演示样表生成失败');
     } finally {
@@ -536,11 +545,19 @@ function AppShell() {
   );
 
   const handleNavChange = useCallback((next: NavKey): void => {
+    // 学生自查可能已自动切到另一份表的预设，返回时沿用通知原先的编译基准。
+    const draft = affairsDraft.current;
+    if (next === 'affairs' && draft && draft.pack !== pack && !sharedNotice && sceneMode === SCENE_MODE_AUTO) {
+      const preset = getPresetById(draft.basePresetId);
+      applyPack(draft.pack, preset?.pack === draft.pack ? preset.id : null);
+      setBasePresetId(draft.basePresetId);
+      setDetectedPresetId(draft.basePresetId);
+    }
     setNav(next);
     setError(null);
     if (next !== 'student') setReview(null);
     mainRef.current?.scrollTo({ top: 0 });
-  }, []);
+  }, [applyPack, pack, sceneMode, sharedNotice]);
 
   const handlePickPreset = useCallback(
     (presetId: string): void => {
@@ -633,7 +650,7 @@ function AppShell() {
       )}
 
       {/* 流 1 / 流 2：自动识别状态条 */}
-      {nav === 'student' && autoNotice && !sharedNotice && (
+      {nav === 'student' && sceneMode === SCENE_MODE_AUTO && autoNotice && !sharedNotice && (
         <div role="status" className="border-b border-line bg-surface px-4 py-2 sm:px-6">
           <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-3 gap-y-1">
             <p className="flex items-center gap-2 text-xs text-ink">
@@ -654,7 +671,7 @@ function AppShell() {
       )}
 
       {/* 流 3：手动锁定时的非打断切换建议 */}
-      {nav === 'student' && sceneSuggestion && !sharedNotice && (
+      {nav === 'student' && sceneMode !== SCENE_MODE_AUTO && sceneSuggestion && !sharedNotice && (
         <div role="status" className="border-b border-line bg-surface px-4 py-2 sm:px-6">
           <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-3 gap-y-1">
             <p className="text-xs text-muted">
@@ -719,6 +736,7 @@ function AppShell() {
             />
           ) : nav === 'affairs' ? (
             <AffairsWorkspace
+              draftRef={affairsDraft}
               pack={pack}
               basePresetId={basePresetId}
               onApplyPack={(next) => applyPack(next, null)}
@@ -758,7 +776,7 @@ function AppShell() {
                 }}
               />
             ) : (
-              <UploadPanel calibration={calibration}
+              <UploadPanel calibration={calibration} dateFormat={pack.dates.targetFormat}
                 mode="batch"
                 onLoadClassDemo={() => void loadBatchSamples(true)}
                 busy={busy}
@@ -815,7 +833,7 @@ function AppShell() {
               />
             )
           ) : (
-            <UploadPanel calibration={calibration}
+            <UploadPanel calibration={calibration} dateFormat={pack.dates.targetFormat}
               mode="single"
               onLoadPractice={loadPractice}
               busy={busy}
