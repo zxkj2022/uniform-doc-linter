@@ -1,15 +1,24 @@
 /**
  * history.ts — 纯内存文档版本历史栈（撤销 / 重做）.
  *
- * 只保存 `ArrayBuffer` 快照与文件名，绝不写盘、绝不联网。
+ * 文档、标记和本次改动随同一帧撤销，绝不写盘、绝不联网。
  * 每次自动修复、卡片补填、照片贴入、表格双击改字、盲审脱敏之前都会先记一帧，
  * 上限 20 步，超出后丢弃最旧的一帧。
  */
+
+import type { AppliedFix, EditDiffEntry } from '../types';
+
+export function diffsOf(applied: AppliedFix[], source: EditDiffEntry['source'] = '自动修复'): EditDiffEntry[] {
+  return applied.map(({ title, coordinate, before, after }) => ({
+    field: title, coordinate, before, after, source,
+  }));
+}
 
 export interface DocumentSnapshot {
   fileName: string;
   bytes: Uint8Array;
   profileKeys?: string[];
+  change?: { diffs: EditDiffEntry[]; scoreBefore?: number };
 }
 
 export const HISTORY_LIMIT = 20;

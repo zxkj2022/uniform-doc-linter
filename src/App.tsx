@@ -11,8 +11,8 @@ import {
 import { GENERAL_FALLBACK_RULE_PACK } from './rules/generalFallbackRulePack';
 import type { RealDemo } from './core/realDemos';
 import { fetchTemplate } from './core/templateLibrary';
-import { expandZip, type RawFile } from './core/batch';
-import { isPdfDocument } from './core/pdfInspector';
+import type { RawFile } from './core/batch';
+import { inspectBinaryFormat } from './core/docxEngine';
 import { parseRuleShareHash } from './core/ruleShare';
 import { CHECKLIST_GROUPS, type NoticeChecklist } from './core/noticeChecklist';
 import { PrivacyMaskProvider } from './hooks/usePrivacyMask';
@@ -132,6 +132,7 @@ function AppShell() {
 
   const [singleSource, setSingleSource] = useState<SourceFile | null>(null);
   const [batchFiles, setBatchFiles] = useState<RawFile[]>([]);
+  const [batchRoster, setBatchRoster] = useState('');
   /** 批审「逐份键盘快审流」上下文。 */
   const [review, setReview] = useState<{
     members: ReviewMember[];
@@ -412,11 +413,18 @@ function AppShell() {
     ];
   }, []);
 
-  const loadBatchSamples = useCallback(async (): Promise<void> => {
+  const loadBatchSamples = useCallback(async (withRoster = false): Promise<void> => {
     setBusy(true);
     setError(null);
     try {
-      setBatchFiles(await buildDemoRawFiles());
+      if (withRoster) {
+        const { generateClassDemo } = await import('./core/demoGenerator');
+        const { files, roster } = await generateClassDemo();
+        setBatchRoster(roster);
+        setBatchFiles(files);
+      } else {
+        setBatchFiles(await buildDemoRawFiles());
+      }
     } catch (sampleError) {
       setError(sampleError instanceof Error ? sampleError.message : '演示样表生成失败');
     } finally {
@@ -460,6 +468,7 @@ function AppShell() {
             continue;
           }
           if (ZIP_PATTERN.test(file.name)) {
+            const { expandZip } = await import('./core/batch');
             collected.push(...(await expandZip(new Uint8Array(await file.arrayBuffer()))));
           }
         }
@@ -738,6 +747,7 @@ function AppShell() {
               <BatchWorkspace
                 calibration={calibration}
                 files={batchFiles}
+                initialRoster={batchRoster}
                 pack={pack}
                 onFilesChange={setBatchFiles}
                 onAutoDetect={handleBatchAutoDetect}
@@ -749,6 +759,7 @@ function AppShell() {
                 onStartReview={handleStartReview}
                 onReset={() => {
                   setBatchFiles([]);
+                  setBatchRoster('');
                   setReview(null);
                   setError(null);
                 }}
@@ -756,6 +767,7 @@ function AppShell() {
             ) : (
               <UploadPanel calibration={calibration}
                 mode="batch"
+                onLoadClassDemo={() => void loadBatchSamples(true)}
                 busy={busy}
                 error={error}
                 activePresetId={activePresetId}
@@ -771,7 +783,7 @@ function AppShell() {
               />
             )
           ) : singleSource ? (
-            isPdfDocument(singleSource.bytes, singleSource.fileName) ? (
+            PDF_PATTERN.test(singleSource.fileName) && inspectBinaryFormat(singleSource.bytes, singleSource.fileName).code === 'PDF_FORMAT' ? (
               <PdfWorkspaceView
                 source={singleSource}
                 pack={pack}

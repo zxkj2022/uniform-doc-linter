@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import { cleanProfile, extractProfile, loadProfile, PROFILE_FIELDS, PROFILE_KEY, profileCells, profileEdits, type StudentProfile } from '../core/studentProfile';
+import { cleanProfile, DEMO_PROFILE, extractProfile, loadProfile, PROFILE_FIELDS, PROFILE_KEY, profileCells, profileEdits, type StudentProfile } from '../core/studentProfile';
 import type { CellEditPatch, ParsedDocx } from '../types';
 import { useToast } from './Toast';
 import { Button } from './ui';
@@ -71,6 +71,11 @@ export function ProfileActions({ parsed, disabled, onFill }: ProfileProps) {
           <button type="button" aria-label="关闭个人档案卡" onClick={() => dialog.current?.close()} className="rounded-md p-2 hover:bg-canvas"><X className="h-4 w-4" /></button>
         </header>
         <div className="thin-scroll grid grid-cols-2 gap-3 overflow-y-auto px-4 py-4 sm:px-6">
+          <div className="col-span-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+            <button type="button" onClick={() => { setError(''); setDraft(DEMO_PROFILE); }}
+              className="rounded-md border border-line px-2.5 py-1.5 font-medium text-accent hover:bg-canvas">填入演示档案（陆知行）</button>
+            <span className="text-muted">虚拟资料，仅供试用，保存后生效</span>
+          </div>
           {PROFILE_FIELDS.map(([key, label]) => <label key={key} className={`min-w-0 text-xs font-medium ${key === 'idCard' ? 'col-span-2' : ''}`}>
             {label}
             <input type="text" autoComplete="off" spellCheck={false} maxLength={80} value={draft[key] ?? ''}
