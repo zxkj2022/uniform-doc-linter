@@ -1,11 +1,11 @@
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
-import { inspectBatch } from '../src/core/batch';
+import { auditBatchCrossFiles, batchFixToZip, expandZip, inspectBatch } from '../src/core/batch';
 import { buildClassArchive, buildClassSummaryCsv, buildPendingReminder, SUMMARY_FILE, summaryRows } from '../src/core/classSummary';
-import { buildDemoDocx, DEMO_SAMPLES, generateDemoSample } from '../src/core/demoGenerator';
+import { buildDemoDocx, CLASS_DEMO_ROSTER, DEMO_SAMPLES, generateClassDemo, generateDemoSample } from '../src/core/demoGenerator';
 import { reconstructLinesFromOcr } from '../src/lib/ocrLayout';
 import { buildRosterDiff, parseRosterText } from '../src/core/rosterDiff';
-import { parseDocx } from '../src/core/docxEngine';
+import { parseDocx, verifyPackage } from '../src/core/docxEngine';
 import { parseRosterFromOcrText } from '../src/core/rosterOcr';
 import { scholarshipRulePack as pack } from '../src/rules/scholarshipRulePack';
 
@@ -13,6 +13,77 @@ async function demo(index: number) {
   const { fileName, bytes } = await generateDemoSample(index);
   return { name: fileName, bytes };
 }
+
+describe('班委模拟包 · 国家奖学金', () => {
+  const names = ['林清扬', '陆知行', '周予安', '陈思远', '唐小禾', '王雨欣', '李明轩', '赵文博'];
+  const standardNames = names.map((name, i) => `${2024010101 + i}-${name}-国家奖学金申请表.docx`);
+
+  it('八人七交，初审仅两份合规，损坏件按文件名对账，无撞号或雷同', async () => {
+    const { files, roster } = await generateClassDemo();
+    expect(CLASS_DEMO_ROSTER).toBe(names.map((name, i) => `${2024010101 + i} ${name}`).join('\n'));
+    expect(roster).toBe(CLASS_DEMO_ROSTER);
+    expect(parseRosterFromOcrText(roster)).toBe(CLASS_DEMO_ROSTER);
+    expect(files).toHaveLength(7);
+    for (const file of files.slice(0, 6)) expect(await verifyPackage(file.bytes), file.name).toEqual([]);
+    const items = await inspectBatch(files, pack);
+    const diff = buildRosterDiff(items, parseRosterText(roster));
+    expect(diff).toMatchObject({ rosterSize: 8, duplicates: [], unexpected: [] });
+    expect(diff.submittedPassed.map(row => row.entry.name)).toEqual(['林清扬', '周予安']);
+    expect(diff.submittedNeedsFix.map(row => row.entry.name)).toEqual(['陆知行', '陈思远', '唐小禾', '王雨欣', '李明轩']);
+    expect(diff.missing.map(row => row.name)).toEqual(['赵文博']);
+    expect(auditBatchCrossFiles(items)).toEqual({ collisions: [], plagiarism: [] });
+
+    const fixable = ['DATE_IRREGULAR', 'ETHNIC_MISSING_SUFFIX', 'FILE_NAME_INVALID'];
+    expect(items.map(({ result }) => result!.diagnostics.filter(d => d.severity !== 'pass').map(d => d.code).sort()))
+      .toEqual([[], fixable, [], fixable, ['CROSS_BIRTH_MISMATCH'], ['FIELD_REQUIRED'], ['INVALID_OOXML_ARCHIVE']]);
+    expect(items.map(item => item.result?.autoFixableCount)).toEqual([0, 3, 0, 3, 0, 0, 0]);
+    for (const i of [1, 3]) expect(items[i].result?.fields.birthYearMonth.value).toContain('/');
+    expect(items[5].result?.fields.reason.value).toBe('');
+    expect(items[6]).toMatchObject({ fileName: standardNames[6], parsed: null, formatIssue: { magic: 'unknown' } });
+  });
+
+  it('仅代修两份未改名材料，解包复检民族和年月均已规范', async () => {
+    const { files } = await generateClassDemo();
+    const input = await inspectBatch(files, pack);
+    const { zipBytes } = await batchFixToZip(input);
+    const fixed = await expandZip(zipBytes);
+    expect(fixed.map(file => file.name)).toEqual([standardNames[1], standardNames[3]]);
+    for (const file of fixed) expect(await verifyPackage(file.bytes), file.name).toEqual([]);
+    const items = await inspectBatch(fixed, pack);
+    expect(items.map(({ result }) => [result?.score, result?.fields.ethnic.value, result?.fields.birthYearMonth.value]))
+      .toEqual([[100, '汉族', '2005.09'], [100, '回族', '2004.11']]);
+  });
+
+  it('全班归档含六份合法文档与七行汇总，修后四人通过，只催余下四人', async () => {
+    const { files, roster } = await generateClassDemo();
+    const archive = await buildClassArchive(await inspectBatch(files, pack), pack);
+    expect(archive.count).toBe(6);
+    const zip = await JSZip.loadAsync(archive.zipBytes);
+    expect(Object.keys(zip.files).sort()).toEqual([...standardNames.slice(0, 6), SUMMARY_FILE].sort());
+    for (const name of standardNames.slice(0, 6)) {
+      expect(await verifyPackage(await zip.file(name)!.async('uint8array')), name).toEqual([]);
+    }
+    const csv = await zip.file(SUMMARY_FILE)!.async('string');
+    expect(csv).toBe(archive.csv);
+    const rows = csv.trimEnd().split('\r\n').slice(1);
+    expect(rows).toHaveLength(7);
+    for (const i of [1, 3]) {
+      expect(rows[i]).toContain(`${files[i].name},${standardNames[i]},${names[i]},`);
+      expect(rows[i]).toContain(',64,100,3,通过,');
+    }
+    expect(rows[4]).toContain('需处理,出生年月与身份证号矛盾');
+    expect(rows[5]).toContain('需处理,「申请理由」未填写');
+    expect(rows[6]).toContain('需补交,假 .docx');
+
+    const diff = buildRosterDiff(archive.items, parseRosterText(roster));
+    expect(diff.submittedPassed.map(row => row.entry.name)).toEqual(names.slice(0, 4));
+    expect(diff.submittedNeedsFix.map(row => row.entry.name)).toEqual(names.slice(4, 7));
+    expect(diff.missing.map(row => row.name)).toEqual(['赵文博']);
+    const reminder = buildPendingReminder(archive.items, diff.missing);
+    expect(reminder.count).toBe(4);
+    for (const name of names.slice(4)) expect(reminder.message).toContain(`@${name}`);
+  });
+});
 
 describe('全班上报与规范归档', () => {
   it('19 列、BOM、RFC 4180 转义及文本数字保护，普通外部公式不可执行', async () => {

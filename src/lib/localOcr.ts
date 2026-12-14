@@ -11,6 +11,33 @@ type Progress = (stage: OcrStage, detail: string, current?: number, total?: numb
 let worker: Worker | undefined;
 let running = false;
 
+/** 仅在点击试用后绘制。与用户截图相同，识别输入只有 PNG 像素。 */
+export async function drawDemoScreenshot(roster?: string): Promise<File> {
+  const rows = roster
+    ? [['学号', '姓名'], ...roster.trim().split('\n').map(row => row.trim().split(/\s+/))]
+    : [
+        ['信息学院国家奖学金评选通知'],
+        ['请于10月19日17时前提交申请表。'],
+        ['申报条件：专业排名前10%，无挂科。'],
+        ['文件命名：学号-姓名-表名。'],
+        ['纸质材料：申请表、成绩单。'],
+        ['电子版材料：申请表、汇总表。'],
+      ];
+  const canvas = document.createElement('canvas');
+  canvas.width = roster ? 530 : 800;
+  canvas.height = 48 + rows.length * 72;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('无法处理样图，请选择本机截图重试。');
+  ctx.fillStyle = 'white';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = 'black';
+  ctx.font = '34px "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif';
+  rows.forEach((row, i) => row.forEach((value, j) => ctx.fillText(value, 48 + 290 * j, 72 + i * 72)));
+  const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'));
+  if (!blob) throw new Error('无法处理样图，请选择本机截图重试。');
+  return new File([blob], roster ? '脱敏花名册.png' : '脱敏通知.png', { type: blob.type });
+}
+
 // 只在主动识图时注册。浏览器禁用站点存储或安装缓慢时，不阻止本次识别。
 async function enableOffline() {
   if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return false;

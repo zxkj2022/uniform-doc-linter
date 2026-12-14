@@ -28,7 +28,7 @@ import {
   getDraftStore,
   type DraftSnapshot,
 } from '../core/draftStorage';
-import { DocumentHistory } from '../core/history';
+import { diffsOf, DocumentHistory, type DocumentSnapshot } from '../core/history';
 import { buildCellFixPreview, fixableCellKeys } from '../core/fixPreview';
 import { detectRecommendedPreset, type DetectResult } from '../core/autoDetectPreset';
 import { humanizeCoordinate } from '../core/humanize';
@@ -38,7 +38,6 @@ import { maskFreeText, maskName, maskValidationResult } from '../core/privacyMas
 import { useInspection } from '../hooks/useInspection';
 import { usePrivacyMask } from '../hooks/usePrivacyMask';
 import type {
-  AppliedFix,
   ParsedDocx,
   CellEditPatch,
   Diagnostic,
@@ -96,17 +95,6 @@ function isTextEntry(target: EventTarget | null): boolean {
   return !['checkbox', 'radio', 'button', 'submit', 'file', 'range'].includes(type);
 }
 
-/** 自动修复的 `AppliedFix` 与原地修改的 `EditDiffEntry` 统一成一份对照历史。 */
-function diffsOf(applied: AppliedFix[]): EditDiffEntry[] {
-  return applied.map((item) => ({
-    field: item.title,
-    coordinate: item.coordinate,
-    before: item.before,
-    after: item.after,
-    source: '自动修复' as const,
-  }));
-}
-
 export function SingleWorkspace({ source, pack, calibration, onSourceChange, review, onAutoDetect }: SingleWorkspaceProps) {
   const { toast } = useToast();
   const [blindTerms, setBlindTerms] = useState<string[]>(() => source.practice?.blindTerms ?? []);
@@ -125,10 +113,9 @@ export function SingleWorkspace({ source, pack, calibration, onSourceChange, rev
   const [flashNonce, setFlashNonce] = useState(0);
   const [fixing, setFixing] = useState(false);
   const [editing, setEditing] = useState(false);
-  const [applied, setApplied] = useState<AppliedFix[]>([]);
-  const [diffs, setDiffs] = useState<EditDiffEntry[]>([]);
+  const [change, setChange] = useState<DocumentSnapshot['change']>();
+  const { diffs = [], scoreBefore } = change ?? {};
   const [diffOpen, setDiffOpen] = useState(false);
-  const [scoreBefore, setScoreBefore] = useState<number | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [mobileTab, setMobileTab] = useState<MobileTab>('preview');
   const [draft, setDraft] = useState<DraftSnapshot | null>(null);
@@ -168,7 +155,7 @@ export function SingleWorkspace({ source, pack, calibration, onSourceChange, rev
 
   const fixableCount = result?.autoFixableCount ?? 0;
   /** Discovery → fix → export is closed: hand the primary CTA to the download. */
-  const fixCompleted = applied.length > 0 && fixableCount === 0;
+  const fixCompleted = diffs.some(item => item.source === '自动修复') && fixableCount === 0;
   const [scanNonce, setScanNonce] = useState(0);
   useEffect(() => setScanNonce((value) => value + 1), [source]);
 
@@ -186,8 +173,11 @@ export function SingleWorkspace({ source, pack, calibration, onSourceChange, rev
 
   /** 记录撤销帧 + 本地暂存 + 通知外部（连审流 / 列表同步）。 */
   const publish = useCallback(
-    (next: SourceFile, label: string): void => {
-      history.current.record({ fileName: sourceRef.current.fileName, bytes: sourceRef.current.bytes, profileKeys: sourceRef.current.profileKeys });
+    (next: SourceFile, label: string, entries: EditDiffEntry[], expand = false): void => {
+      const { fileName, bytes, profileKeys } = sourceRef.current;
+      history.current.record({ fileName, bytes, profileKeys, change });
+      setChange({ diffs: entries, scoreBefore: result?.score });
+      setDiffOpen(expand);
       setHistoryVersion((value) => value + 1);
       onSourceChange(next);
       if (next.practice || next.profileKeys) return;
@@ -200,7 +190,7 @@ export function SingleWorkspace({ source, pack, calibration, onSourceChange, rev
         })
         .catch(() => undefined);
     },
-    [draftStore, onSourceChange],
+    [change, draftStore, onSourceChange, result?.score],
   );
 
   const runFix = async (): Promise<{ blob: Blob; fileName: string } | null> => {
@@ -211,9 +201,7 @@ export function SingleWorkspace({ source, pack, calibration, onSourceChange, rev
       const outcome = source.practice
         ? await (await import('../core/realDemos')).fixPractice(parsed, result)
         : await fixDocument(parsed, result);
-      setScoreBefore(result.score);
-      setApplied(outcome.applied);
-      setDiffs(diffsOf(outcome.applied));
+      if (sourceRef.current.bytes !== source.bytes) return null;
       setPreviewDiagnostics(null);
       setConfirm({ nonce: Date.now(), keys: confirmKeys });
       setFadeNonce((value) => value + 1);
@@ -223,7 +211,7 @@ export function SingleWorkspace({ source, pack, calibration, onSourceChange, rev
           fileName: outcome.fileName,
           bytes: outcome.bytes,
         },
-        '一键无损修复',
+        '一键无损修复', diffsOf(outcome.applied),
       );
       setStatus(`已无损修复 ${outcome.applied.length} 项 · 输出 ${outcome.fileName}`);
       toast(`一键无损修复完成 · ${outcome.applied.length} 项`, 'success');
@@ -249,9 +237,6 @@ export function SingleWorkspace({ source, pack, calibration, onSourceChange, rev
         setStatus(toggle ? '方框已变化，请在当前预览中重新点选' : '这一格已经是目标内容，无需改写');
         return;
       }
-      setScoreBefore(result?.score ?? null);
-      setDiffs((prev) => [...prev, ...outcome.diffs]);
-      setDiffOpen(!prefill);
       const changed = new Set(outcome.diffs.map(diff => diff.coordinate));
       const keys = edits.flatMap(edit => 'tableIndex' in edit && changed.has(coordinateLabel(edit.tableIndex, edit.row, edit.col))
         ? [cellKey(edit.tableIndex, edit.row, edit.col)] : []);
@@ -260,7 +245,7 @@ export function SingleWorkspace({ source, pack, calibration, onSourceChange, rev
         : source.profileKeys?.filter(key => !keys.includes(key));
       publish(
         { ...source, profileKeys, bytes: new Uint8Array(outcome.buffer) },
-        prefill ? '档案预填' : toggle ? '勾选点选' : '原地补填',
+        prefill ? '档案预填' : toggle ? '勾选点选' : '原地补填', outcome.diffs, !prefill,
       );
       if (prefill) setMobileTab('preview');
       setStatus(prefill ? `已预填 ${outcome.diffs.length} 处，请核对浅青色单元格 · 本次文档仅留在内存，记得下载` : `已原地写回 ${outcome.diffs.length} 处 · 包结构校验通过`);
@@ -281,25 +266,8 @@ export function SingleWorkspace({ source, pack, calibration, onSourceChange, rev
         setStatus('文档里没有需要处理的内容');
         return;
       }
-      setScoreBefore(result?.score ?? null);
-      setDiffs((prev) => [
-        ...prev,
-        ...outcome.applied.map((item) => ({
-          field: item.title,
-          coordinate: item.coordinate,
-          before: item.before,
-          after: item.after,
-          source: (ops[0].kind === 'blindDesensitize' ? '盲审脱敏' : '净表清理') as EditDiffEntry['source'],
-        })),
-      ]);
-      setDiffOpen(true);
-      publish(
-        {
-          ...source,
-          bytes: new Uint8Array(outcome.buffer),
-        },
-        '净表清理',
-      );
+      const label = ops[0].kind === 'blindDesensitize' ? '盲审脱敏' : '净表清理';
+      publish({ ...source, bytes: new Uint8Array(outcome.buffer) }, label, diffsOf(outcome.applied, label), true);
       setStatus(`已执行 ${outcome.applied.length} 项无损操作 · 包结构校验通过`);
     } catch (operationError) {
       setStatus(operationError instanceof Error ? operationError.message : '操作失败');
@@ -324,25 +292,7 @@ export function SingleWorkspace({ source, pack, calibration, onSourceChange, rev
         pixelWidth: photo.width,
         pixelHeight: photo.height,
       });
-      setScoreBefore(result?.score ?? null);
-      setDiffs((prev) => [
-        ...prev,
-        ...outcome.applied.map((item) => ({
-          field: item.title,
-          coordinate: item.coordinate,
-          before: item.before,
-          after: item.after,
-          source: '照片贴入' as const,
-        })),
-      ]);
-      setDiffOpen(true);
-      publish(
-        {
-          ...source,
-          bytes: new Uint8Array(outcome.buffer),
-        },
-        '照片贴入',
-      );
+      publish({ ...source, bytes: new Uint8Array(outcome.buffer) }, '照片贴入', diffsOf(outcome.applied, '照片贴入'), true);
       setStatus('已按 5:7 裁剪贴入证件照 · 包结构校验通过');
     } catch (photoError) {
       setStatus(photoError instanceof Error ? photoError.message : '照片贴入失败');
@@ -354,20 +304,20 @@ export function SingleWorkspace({ source, pack, calibration, onSourceChange, rev
   /** 撤销 / 重做：纯内存版本栈，最多 20 步。 */
   const stepHistory = useCallback(
     (direction: 'undo' | 'redo'): void => {
-      const current = { fileName: sourceRef.current.fileName, bytes: sourceRef.current.bytes, profileKeys: sourceRef.current.profileKeys };
+      const { fileName, bytes, profileKeys } = sourceRef.current;
+      const current = { fileName, bytes, profileKeys, change };
       const snapshot =
         direction === 'undo' ? history.current.undo(current) : history.current.redo(current);
       if (!snapshot) return;
       setHistoryVersion((value) => value + 1);
-      if (sourceRef.current.profileKeys || snapshot.profileKeys) {
-        setDiffs([]);
-        setApplied([]);
-      }
-      onSourceChange({ ...sourceRef.current, ...snapshot });
+      const { change: restored, ...document } = snapshot;
+      setChange(restored);
+      setDiffOpen(false);
+      onSourceChange({ ...sourceRef.current, ...document });
       setStatus(direction === 'undo' ? '已撤销上一步' : '已重做上一步');
       toast(direction === 'undo' ? '已撤销上一步' : '已重做上一步');
     },
-    [onSourceChange, toast],
+    [change, onSourceChange, toast],
   );
 
   const canUndo = historyVersion >= 0 && history.current.canUndo;
@@ -695,11 +645,11 @@ export function SingleWorkspace({ source, pack, calibration, onSourceChange, rev
               strokeWidth={1.75}
               aria-hidden
             />
-            本次修改明细对照（共 {diffs.length} 处） · XML 差异
+            查看本次逐格改动明细（{diffs.length} 处）
           </button>
 
           {diffOpen && (
-            <ul id="edit-diff-body" aria-label="XML 原地写回差异" className="technical-card mt-2 space-y-2 p-3">
+            <ul id="edit-diff-body" aria-label="XML 原地写回差异" tabIndex={0} className="technical-card mt-2 max-h-64 space-y-2 overflow-y-auto p-3">
               {diffs.map((item, index) => (
                 <li
                   key={`${item.coordinate}-${index}`}
@@ -708,10 +658,10 @@ export function SingleWorkspace({ source, pack, calibration, onSourceChange, rev
                   <span className="rounded-md border border-white/10 px-2 py-0.5 text-2xs text-slate-300">
                     {item.source}
                   </span>
-                  <span className="font-medium text-technical-ink">{item.field}</span>
+                  <span className="break-all font-medium text-technical-ink">{item.field}</span>
                   {item.coordinate && (
-                    <span className="break-all font-mono text-2xs text-slate-300" title={humanizeCoordinate(item.coordinate, item.field)}>
-                      {item.coordinate}
+                    <span className="break-all font-mono text-2xs text-slate-300" title={item.coordinate}>
+                      {humanizeCoordinate(item.coordinate, item.field)}：
                     </span>
                   )}
                   <span className="break-all font-mono text-slate-300"><span className="sr-only">原文：</span>{displayText(item.before) || '（空）'}</span>

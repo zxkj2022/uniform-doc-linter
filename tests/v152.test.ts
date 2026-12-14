@@ -211,6 +211,90 @@ describe('v1.5.2 · GENERAL_FALLBACK_RULE_PACK', () => {
   });
 });
 
+describe('入学与毕业年份核对', () => {
+  const graduate = getPresetById('cn-uni-graduate-v1')!.pack;
+  function warnings(doc: ParsedDocx, pack = GENERAL_FALLBACK_RULE_PACK) {
+    return validateDocument(doc, pack).diagnostics.filter((item) => item.code.startsWith('STUDY_SPAN_'));
+  }
+
+  it('9 套预设和通用包缺少出生年月、身份证、学制时仍只提醒一次，定位毕业栏且不自动改', async () => {
+    const doc = await buildColdForm('登记表', [['入学年月', '2024年9月', '预计毕业年月', '2031.06']]);
+    for (const pack of [...SCENARIO_PRESETS.map((item) => item.pack), GENERAL_FALLBACK_RULE_PACK]) {
+      const issues = warnings(doc, pack);
+      expect(issues, pack.id).toHaveLength(1);
+      expect(issues[0]).toMatchObject({
+        code: 'STUDY_SPAN_OUT_OF_RANGE', layer: 'cross', severity: 'warning', autoFixable: false,
+        location: { tableIndex: 1, row: 1, col: 4 }, coordinate: 'Table 1 · R1C4',
+        originalValue: '入学 2024年9月 → 毕业 2031.06',
+      });
+      expect(issues[0].message).toContain('2–6 年');
+      expect(issues[0].fix).toBeUndefined();
+    }
+  });
+
+  it('并列表头只取正下方的值，单格内联日期定位到所在单元格', async () => {
+    const stacked = await buildColdForm('登记表', [
+      ['入学时间', '毕业年月', '学制'], ['2024.09', '2025.06', '4年'],
+    ]);
+    expect(warnings(stacked)[0]?.coordinate).toBe('Table 1 · R2C2');
+    const inline = await buildColdForm('登记表', [['入学年月：2024年', '预计毕业时间：2031年6月']]);
+    expect(warnings(inline)[0]?.coordinate).toBe('Table 1 · R1C2');
+  });
+
+  it.each([
+    ['入学时间', '2024', '毕业时间', '2024年'],
+    ['入学年月', '2024.09', '毕业年月', '2023.06'],
+    ['入校时间', '2024年2月29日', '预计毕业时间', '2025-12-31'],
+    ['入 学 时 间：', '2024/9/1', '预计毕业年月', '2031年6月'],
+  ])('%s %s 到 %s %s 超出范围', async (label, start, other, end) => {
+    const doc = await buildColdForm('登记表', [[label, start], [other, end]]);
+    expect(warnings(doc)).toHaveLength(1);
+  });
+
+  it.each([
+    ['2024.12', '2026.01'], ['2024年', '2028'], ['2024-01-01', '2030-12-31'],
+  ])('%s 到 %s 按年份差判断，含 2 和 6 两端', async (start, end) => {
+    const doc = await buildColdForm('登记表', [['入学时间', start], ['毕业时间', end]]);
+    expect(warnings(doc)).toEqual([]);
+  });
+
+  it.each<[string, string, string | null]>([
+    ['2027年09月', '4年', null], // 恰差 12 个月
+    ['2027年08月', '4年', 'STUDY_SPAN_MISMATCH'],
+    ['2025年06月', '4年', 'STUDY_SPAN_MISMATCH'], // 两项同时命中
+    ['2031年06月', '7年', 'STUDY_SPAN_OUT_OF_RANGE'],
+    ['2031年06月', '', 'STUDY_SPAN_OUT_OF_RANGE'],
+    ['2028年06月', '如：2年', null],
+  ])('毕业登记预设保留按月的学制核对并去重，毕业 %s，学制「%s」', async (end, length, code) => {
+    const doc = await buildColdForm('毕业登记表', [
+      ['入学时间', '2024年09月'], ['毕业时间', end], ['学制', length],
+    ]);
+    const issues = warnings(doc, graduate);
+    expect(issues.map((issue) => issue.code)).toEqual(code ? [code] : []);
+    if (code === 'STUDY_SPAN_MISMATCH') {
+      expect(issues[0]).toMatchObject({ expected: '学制 4 年', severity: 'warning', autoFixable: false });
+    }
+  });
+
+  it.each([
+    ['', '2034'], ['2024.09', '____年__月'], ['2024年__月', '2034年'], ['2024', '202_年'],
+    ['如：2024年9月', '2034'], ['2024', '请填写2034年毕业时间'], ['2024', '2034年级'],
+    ['2024.13', '2034'], ['2024', '2034-02-29'], ['2024', '2034.06 至 2035.07'],
+  ])('空白、占位或非明确日期不推断年份「%s」「%s」', async (start, end) => {
+    const doc = await buildColdForm('登记表', [['入学年月', start], ['毕业年月', end], ['学制', '4年']]);
+    expect(warnings(doc, graduate)).toEqual([]);
+  });
+
+  it.each([
+    ['入学时间', '高中毕业时间'], ['小学入学年月', '毕业年月'], ['入学时间', '毕业答辩时间'],
+    ['出生年月', '预计毕业时间'], ['入学时间', '填表日期'],
+  ])('不混用其他日期「%s」「%s」', async (first, second) => {
+    const doc = await buildColdForm('登记表', [[first, '2010.09'], [second, '2028.06'], ['学制', '4年']]);
+    expect(warnings(doc, graduate)).toEqual([]);
+    expect(warnings(doc)).toEqual([]);
+  });
+});
+
 /* ------------------------------------------------------------------ */
 /* 2. 自动识别分类器                                                    */
 /* ------------------------------------------------------------------ */

@@ -21,6 +21,13 @@ export const PROFILE_FIELDS = [
 type ProfileKey = typeof PROFILE_FIELDS[number][0];
 export type StudentProfile = Partial<Record<ProfileKey, string>>;
 
+export const DEMO_PROFILE = {
+  name: '陆知行', gender: '男', ethnic: '汉族', political: '共青团员',
+  studentId: '2024010102', idCard: '110108200509151310', phone: '13711223344',
+  birthYearMonth: '2005.09', enrollmentDate: '2024.09',
+  college: '计算机科学与技术学院', className: '计算机科学与技术2402班',
+} satisfies Required<StudentProfile>;
+
 export function cleanProfile(input: StudentProfile): StudentProfile {
   const profile: StudentProfile = {};
   for (const [key] of PROFILE_FIELDS) {

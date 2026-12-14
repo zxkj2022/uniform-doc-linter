@@ -122,17 +122,20 @@ export function NoticeImport({ onText, noticeText }: { onText: (text: string) =>
     active.current = null;
   }, []);
 
-  async function recognizeLocally() {
-    if (!preview || active.current) return;
+  async function recognizeLocally(source: File | 'demo') {
+    if (active.current) return;
+    if (source === 'demo') clearPreview();
     const task = new AbortController();
     active.current = task;
     setExpanded(false);
     const start = performance.now();
     setFeedback({ kind: 'ocr', text: '加载本地引擎…' });
     try {
-      const { recognizeLocalScreenshot } = await import('../lib/localOcr');
+      const { drawDemoScreenshot, recognizeLocalScreenshot } = await import('../lib/localOcr');
+      const file = source === 'demo' ? await drawDemoScreenshot() : source;
       if (task.signal.aborted) return;
-      const result = await recognizeLocalScreenshot(preview.file, (stage, text, progress, total) => {
+      if (source === 'demo') setPreview({ file, url: URL.createObjectURL(file) });
+      const result = await recognizeLocalScreenshot(file, (stage, text, progress, total) => {
         if (stage !== 'done' && !task.signal.aborted) setFeedback({ kind: 'ocr', text, progress, total });
       }, task.signal);
       if (task.signal.aborted) return;
@@ -225,6 +228,8 @@ export function NoticeImport({ onText, noticeText }: { onText: (text: string) =>
           <ImagePlus className="h-4 w-4" aria-hidden />选择截图
         </button>
         <span className="text-2xs">PNG / JPG · Ctrl+V 粘贴 · 支持长截图</span>
+        <button type="button" disabled={sending || feedback?.kind === 'local'} onClick={() => void recognizeLocally('demo')}
+          className="rounded-md border border-line px-2 py-1 font-medium text-accent hover:bg-canvas disabled:opacity-60">用内置脱敏截图试用离线 OCR</button>
       </div>
       {preview && (
         <div className="space-y-2 rounded-lg border border-line p-2.5" aria-busy={sending}>
@@ -244,7 +249,7 @@ export function NoticeImport({ onText, noticeText }: { onText: (text: string) =>
               <X className="h-4 w-4" aria-hidden />
             </button>
           </div>
-          <button type="button" id="notice-local-ocr" disabled={sending} onClick={() => void recognizeLocally()}
+          <button type="button" id="notice-local-ocr" disabled={sending} onClick={() => void recognizeLocally(preview.file)}
             className="inline-flex w-full items-center justify-center gap-1 rounded-md bg-accent px-2 py-2.5 font-medium text-white hover:bg-accent-hover disabled:opacity-60">
             <ScanText className="h-4 w-4 shrink-0" aria-hidden />本地开源 OCR 识别（免 Key · 零上传）
           </button>

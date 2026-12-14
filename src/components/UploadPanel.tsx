@@ -20,6 +20,7 @@ interface UploadPanelProps {
   onSceneModeChange: (mode: string) => void;
   onFiles: (files: File[]) => void;
   onLoadDemo: () => void;
+  onLoadClassDemo?: () => void;
   onLoadSample: (index: number) => void;
   onLoadPractice?: (demo: RealDemo) => void;
   /** 载入 v1.4 隐形雷区样表。 */
@@ -103,6 +104,7 @@ export function UploadPanel({
   onSceneModeChange,
   onFiles,
   onLoadDemo,
+  onLoadClassDemo,
   onLoadSample,
   onLoadPractice,
   onLoadV14Sample,
@@ -310,6 +312,13 @@ export function UploadPanel({
             />
           </div>
 
+          {isBatch && onLoadClassDemo && (
+            <button type="button" onClick={onLoadClassDemo} disabled={busy}
+              className="mt-3 inline-flex max-w-full items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-left text-xs font-medium leading-5 text-accent hover:border-accent/40 hover:bg-canvas disabled:opacity-60">
+              <FolderArchive className="h-4 w-4 shrink-0" aria-hidden />
+              载入模拟全班样表包（含花名册与典型翻车表，零准备体验）
+            </button>
+          )}
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <TemplateCalibration {...calibration} />
             {!isBatch && <ProfileActions />}

@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import JSZip from 'jszip';
 import { chromium } from 'playwright';
-import { generateDemoSample } from '../src/core/demoGenerator.ts';
+import { CLASS_DEMO_ROSTER, generateDemoSample } from '../src/core/demoGenerator.ts';
 
 const base = process.env.BASE_URL ?? 'http://127.0.0.1:4173/';
 const output = process.env.QA_OUTPUT;
@@ -47,6 +47,41 @@ async function fits() {
 }
 
 try {
+  await open('班委批审');
+  const demoPack = button('载入模拟全班样表包（含花名册与典型翻车表，零准备体验）');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await demoPack.waitFor();
+  await fits();
+  await demoPack.click();
+  await page.getByRole('region', { name: '全班成员核验明细' }).getByText(/林清扬/).first().waitFor();
+  await page.getByRole('listitem').filter({ hasText: '赵文博' }).first().waitFor();
+  assert.equal(await page.locator('#roster-paste').inputValue(), CLASS_DEMO_ROSTER);
+  await fits();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const rosterCount = label => page.getByText(label, { exact: true }).locator('..').locator('p').innerText();
+  assert.equal(await rosterCount('已交且通过'), '2');
+  assert.equal(await rosterCount('已交需修改'), '5');
+  assert.equal(await rosterCount('未提交（缺交）'), '1');
+  const archive = await JSZip.loadAsync(await download('一键无损代修并打包（.zip）', '规范归档.zip'));
+  const docsInArchive = Object.keys(archive.files).filter(name => name.endsWith('.docx'));
+  assert.equal(docsInArchive.length, 6);
+  for (const [name, ethnic, birth] of [['2024010102-陆知行', '汉族', '2005.09'], ['2024010104-陈思远', '回族', '2004.11']]) {
+    const doc = await JSZip.loadAsync(await archive.file(`${name}-国家奖学金申请表.docx`).async('nodebuffer'));
+    const xml = await doc.file('word/document.xml').async('string');
+    assert(xml.includes(ethnic) && xml.includes(birth));
+  }
+  await page.getByText('已无损代修并归档 6 份，仅剩 4 人需本人补填或补交').waitFor();
+  await page.getByText('花名册对账', { exact: true }).click();
+  assert.equal(await rosterCount('已交且通过'), '4');
+  const summary = await download('导出全班上报汇总表（.csv）', '全班审核与上报汇总表.csv');
+  assert.deepEqual(summary, await archive.file('全班审核与上报汇总表.csv').async('nodebuffer'));
+  assert.equal(summary.toString('hex', 0, 3), 'efbbbf');
+  assert.equal(summary.toString().trimEnd().split('\r\n').length, 8);
+  assert.match(summary.toString(), /"=""110108200509151310"""/);
+  assert.equal(summary.toString().match(/,64,100,3,通过,/g)?.length, 2);
+  assert.deepEqual(unexpected, []);
+  console.log('PASS 模拟全班包 8 人 7 交，2 → 4 通过，复核代修 ZIP、7 行 CSV 和 18 位身份证文本保护');
+
   await open('班委批审');
   const testPack = new JSZip();
   const sample = await generateDemoSample(1);
@@ -153,6 +188,39 @@ try {
   assert.deepEqual(unexpected, []);
   console.log('PASS 通知导入、规则横幅与四维清单、自备表预填、清空档案，零 OCR 请求和上传');
 
+  await open('学生自查');
+  await button('个人档案卡').click();
+  await button('填入演示档案（陆知行）').click();
+  assert.equal(await card.getByRole('textbox').evaluateAll(inputs => inputs.filter(input => input.value.trim()).length), 11);
+  assert.equal(await card.getByLabel('姓名', { exact: true }).inputValue(), '陆知行');
+  assert.equal(await page.evaluate(() => localStorage.getItem('uniform.student-profile.v1')), null);
+  await button('保存本机档案').click();
+  await card.waitFor({ state: 'hidden' });
+  await page.locator('input[accept=".docx,.doc,.pdf"]').setInputFiles('public/template-library/06_毕业实习与大创/东华理工大学_毕业实习鉴定表.docx');
+  await prefill.click();
+  const details = button('查看本次逐格改动明细（2 处）');
+  const changedCells = page.locator('#edit-diff-body li');
+  await details.waitFor();
+  assert.equal(await details.getAttribute('aria-expanded'), 'false');
+  await details.click();
+  const changes = await changedCells.allTextContents();
+  assert.equal(changes.length, 2);
+  assert.match(changes[0], /档案预填.*姓名.*原文：（空）→写回：陆知行/);
+  assert.match(changes[1], /学号.*原文：（空）→写回：2024010102/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fits();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button(/撤销上一步/).click();
+  await prefill.waitFor();
+  assert.equal(await details.count(), 0);
+  assert.equal(await page.locator('td[data-prefilled]').count(), 0);
+  await button(/重做上一步/).click();
+  await details.click();
+  assert.deepEqual(await changedCells.allTextContents(), changes);
+  await page.locator('td[data-prefilled]').filter({ hasText: '陆知行' }).first().waitFor();
+  assert.deepEqual(unexpected, []);
+  console.log('PASS 演示档案仅保存后生效，真实空表逐格明细展开、撤销和重做');
+
   await open('班委批审');
   await page.locator('input[accept=".docx,.doc,.pdf,.zip"]').setInputFiles({ name: sample.fileName, mimeType: 'application/octet-stream', buffer: Buffer.from(sample.bytes) });
   await page.getByText('花名册对账', { exact: true }).click();
@@ -191,6 +259,13 @@ try {
   assert.equal(ocrWorkers.length, 1);
   assert.deepEqual(unexpected, []);
   console.log('PASS 名单截图导入、断网 Ctrl+V、花名册缺交与单个 Worker 复用');
+  await roster.fill('');
+  await button('用内置脱敏截图试用离线 OCR').click();
+  await done.waitFor({ timeout: 120000 });
+  assert.equal(await roster.inputValue(), CLASS_DEMO_ROSTER);
+  assert.equal(ocrWorkers.length, 1);
+  assert.deepEqual(unexpected, []);
+  console.log('PASS 断网试用 Canvas 名单截图，真实 OCR 回填 8 人学号和姓名');
 } finally {
   await browser.close();
 }

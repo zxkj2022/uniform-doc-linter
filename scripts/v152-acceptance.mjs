@@ -884,7 +884,22 @@ async function checkScenarioGrid(page, width) {
     };
   });
   check(`${width} 场景网格等高、与三端卡片边缘重合且含提示条`, grid.aligned && grid.warnings);
-  check(`${width} 下半屏标题、分段条和三枚工程徽章`, grid.heading && grid.filters && grid.footer === '纯本地零上传|原地无损 XML 写回|90 份高校与省标验证');
+  check(`${width} 下半屏标题、分段条和三枚工程徽章`, grid.heading && grid.filters && grid.footer === '文档外发 0 B|端侧离线引擎就绪|90 份真表 + 26 份通知验证');
+  const capabilities = page.getByRole('region', { name: '6 项高校专属硬核细节' });
+  const matrix = await capabilities.evaluate(root => {
+    const boxes = [...root.querySelectorAll('li')].map(li => li.getBoundingClientRect());
+    const cols = innerWidth >= 1024 ? 3 : innerWidth >= 640 ? 2 : 1;
+    return {
+      titles: [...root.querySelectorAll('h3')].map(h => h.lastChild.textContent),
+      fits: boxes.length === 6 && boxes.every((box, i) => box.right <= innerWidth && box.left >= 0 &&
+        box.top === boxes[i - i % cols].top && Math.abs(box.width - boxes[0].width) < 0.5 &&
+        (i < cols || box.top > boxes[i - cols].bottom)) &&
+        root.previousElementSibling.getAttribute('aria-label') === '三端协同' &&
+        root.nextElementSibling.getAttribute('aria-label') === '大一到大四表格索引',
+    };
+  });
+  check(`${width} 六项能力矩阵顺序、布局和文案`, matrix.fits && matrix.titles.join('|') ===
+    'OOXML 原地无损写回|端侧离线 ONNX OCR|本地档案卡一键预填|原版空表基准校准|批量代修 + 防乱码汇总|隐形暗雷与方框打勾');
   await section.screenshot({ path: `${OUT}/stage2-${width}-grid.png` });
   const filters = section.getByRole('group', { name: '按场景筛选' });
   for (const [label, digits] of [['评优资助', '1234'], ['毕业实践', '567'], ['学业深造', '89'], ['全部 9 类', '123456789']]) {
@@ -1074,6 +1089,14 @@ for (const [width, height] of [[1440, 900], [1280, 800], [390, 844], [1024, 900]
   await diffButton.click();
   await page.waitForFunction(() => document.querySelector('#edit-diff-body.technical-card li'));
   await checkStage2Dark(page.locator('#edit-diff-body'), 'stage2 写回 XML diff');
+  const changes = await page.locator('#edit-diff-body li').allTextContents();
+  check('一键修复展开本次 4 处明细，含原值、写回值和文件名',
+    (await diffButton.textContent()).trim() === '查看本次逐格改动明细（4 处）' &&
+    changes.length === 4 && changes.every(text => text.includes('自动修复')) &&
+    changes.some(text => /民族.*原文：汉→写回：汉族/.test(text)) &&
+    changes.some(text => /政治面貌.*原文：团员→写回：共青团员/.test(text)) &&
+    changes.some(text => /出生年月.*原文：2005\/9\/15→写回：2005年09月/.test(text)) &&
+    changes.some(text => /原文：新建 Word 文档\.docx→写回：2024010102-陆知行-国家奖学金申请表\.docx/.test(text)));
   await page.screenshot({ path: `${OUT}/stage2-1440-fixed-diff.png`, fullPage: false });
   const editableCell = preview.locator('td[title="双击或按 Enter 可原地改字"]').first();
   await editableCell.focus();

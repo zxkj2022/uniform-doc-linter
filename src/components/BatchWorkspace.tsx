@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   Check,
@@ -25,7 +25,7 @@ import { buildClassArchive, buildClassSummaryCsv, buildPendingReminder, SUMMARY_
 import { parseRosterFromOcrText } from '../core/rosterOcr';
 import { SENSITIVE_ID_LABEL } from '../core/crossFileAudit';
 import { detectBatchMajorityPreset, type BatchMajorityResult } from '../core/autoDetectPreset';
-import { DEMO_SAMPLES } from '../core/demoGenerator';
+import { CLASS_DEMO_ROSTER, DEMO_SAMPLES } from '../core/demoGenerator';
 import {
   maskFileName,
   maskName,
@@ -52,6 +52,7 @@ import { TemplateCalibration, type CalibrationProps } from './TemplateCalibratio
 interface BatchWorkspaceProps {
   calibration: CalibrationProps;
   files: RawFile[];
+  initialRoster?: string;
   pack: RulePack;
   onFilesChange: (files: RawFile[]) => void;
   onInspect: (source: SourceFile) => void;
@@ -93,6 +94,7 @@ async function copyText(text: string): Promise<boolean> {
 export function BatchWorkspace({
   calibration,
   files,
+  initialRoster = '',
   pack,
   onFilesChange,
   onInspect,
@@ -118,10 +120,10 @@ export function BatchWorkspace({
     onAutoDetect(detectBatchMajorityPreset(docs));
   }, [items, onAutoDetect]);
   const [filter, setFilter] = useState<Filter>('all');
-  const [batchTab, setBatchTab] = useState<BatchTab>('risk');
+  const [batchTab, setBatchTab] = useState<BatchTab>(initialRoster ? 'roster' : 'risk');
   const [status, setStatus] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
-  const [rosterText, setRosterText] = useState('');
+  const [rosterText, setRosterText] = useState(initialRoster);
   const [rosterStatus, setRosterStatus] = useState<string | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const { toast } = useToast();
@@ -242,7 +244,7 @@ export function BatchWorkspace({
    * 让评委一眼看到「缺交 + 重交」两类预警。真实材料不会被改动。
    */
   const handleFillDemoRoster = (): void => {
-    setRosterText(DEMO_ROSTER_TEXT);
+    setRosterText(initialRoster || DEMO_ROSTER_TEXT);
     const allDemo =
       files.length > 0 && files.every((file) => DEMO_SAMPLES.some((s) => s.fileName === file.name));
     const hasDuplicate = rosterDiff.duplicates.length > 0;
@@ -258,45 +260,51 @@ export function BatchWorkspace({
 
   const screenshot = useRef<HTMLInputElement>(null);
   const [recognizing, setRecognizing] = useState(false);
+  const activeOcr = useRef<AbortController | null>(null);
+  const recognize = useCallback(async (image: File | 'demo') => {
+    if (activeOcr.current || (image !== 'demo' && !image.type.startsWith('image/'))) return;
+    const controller = new AbortController();
+    activeOcr.current = controller;
+    setRecognizing(true);
+    setRosterStatus('正在准备本地识别…');
+    try {
+      const { drawDemoScreenshot, recognizeLocalScreenshot } = await import('../lib/localOcr');
+      const file = image === 'demo' ? await drawDemoScreenshot(CLASS_DEMO_ROSTER) : image;
+      if (controller.signal.aborted) return;
+      const result = await recognizeLocalScreenshot(file, (_, detail) => setRosterStatus(detail), controller.signal, 'roster');
+      if (controller.signal.aborted) return;
+      const text = parseRosterFromOcrText(result.text);
+      if (text) setRosterText(text);
+      setRosterStatus(text ? '已本地识别并比对，请核对学号和姓名' : '未识别到名单，请裁剪表格后重试');
+    } catch (error) {
+      if (!controller.signal.aborted) setRosterStatus(error instanceof Error ? error.message : '截图识别失败');
+    } finally {
+      if (activeOcr.current === controller) {
+        activeOcr.current = null;
+        setRecognizing(false);
+      }
+    }
+  }, []);
   useEffect(() => {
     if (batchTab !== 'roster') return;
-    const controller = new AbortController();
     const input = screenshot.current!;
-    const recognize = async (image: File) => {
-      if (!image.type.startsWith('image/')) return;
-      setRecognizing(true);
-      setRosterStatus('正在准备本地识别…');
-      try {
-        const { recognizeLocalScreenshot } = await import('../lib/localOcr');
-        const result = await recognizeLocalScreenshot(image, (_, detail) => setRosterStatus(detail), controller.signal, 'roster');
-        const text = parseRosterFromOcrText(result.text);
-        if (controller.signal.aborted) return;
-        if (text) setRosterText(text);
-        setRosterStatus(text ? '已本地识别并比对，请核对学号和姓名' : '未识别到名单，请裁剪表格后重试');
-      } catch (error) {
-        if (!controller.signal.aborted) setRosterStatus(error instanceof Error ? error.message : '截图识别失败');
-      } finally {
-        if (!controller.signal.aborted) setRecognizing(false);
-      }
-    };
     const paste = (event: ClipboardEvent) => {
       const image = Array.from(event.clipboardData?.files ?? []).find(file => file.type.startsWith('image/'));
       if (!image || input.disabled || document.querySelector('[aria-modal="true"]')) return;
       event.preventDefault();
       void recognize(image);
     };
-    input.onchange = () => {
-      if (input.files?.[0]) void recognize(input.files[0]);
-      input.value = '';
-    };
     window.addEventListener('paste', paste);
     return () => {
-      controller.abort();
-      input.onchange = null;
       window.removeEventListener('paste', paste);
-      setRecognizing(false);
+      if (activeOcr.current) {
+        activeOcr.current.abort();
+        activeOcr.current = null;
+        setRecognizing(false);
+        setRosterStatus(null);
+      }
     };
-  }, [batchTab]);
+  }, [batchTab, recognize]);
 
   const handleBatchFix = async (): Promise<void> => {
     setWorking(true);
@@ -529,7 +537,7 @@ export function BatchWorkspace({
                 size="sm"
                 className="ml-auto"
                 onClick={handleFillDemoRoster}
-                disabled={busy}
+                disabled={busy || recognizing}
                 icon={<Users className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden />}
               >
                 一键填入演示全班名单
@@ -537,8 +545,13 @@ export function BatchWorkspace({
             </div>
 
             <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted">
-              <input ref={screenshot} type="file" hidden accept="image/*" disabled={recognizing} aria-label="花名册截图" />
+              <input ref={screenshot} type="file" hidden accept="image/*" disabled={recognizing} aria-label="花名册截图"
+                onChange={({ target }) => {
+                  if (target.files?.[0]) void recognize(target.files[0]);
+                  target.value = '';
+                }} />
               <Button size="sm" disabled={recognizing} onClick={() => screenshot.current?.click()}>截图导入</Button>
+              <Button size="sm" disabled={recognizing} onClick={() => void recognize('demo')}>用内置脱敏截图试用离线 OCR</Button>
               也可按 Ctrl+V 粘贴截图 · 本地离线识别
             </div>
             <label htmlFor="roster-paste" className="mt-3 block text-2xs text-muted">

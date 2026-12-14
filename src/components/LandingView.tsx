@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { getOutboundBytes, subscribeOutbound } from '../core/noticeTraffic';
 import {
   ArrowRight,
   Check,
@@ -241,6 +242,29 @@ const SCENARIO_FILTERS = [
   ...SCENARIO_GROUPS,
 ];
 const VERIFIED_TEMPLATE_COUNT = 90;
+const CAPABILITIES = [
+  ['OOXML 原地无损写回', '只改错格的 XML，框线、字体与手签留白保持原样。'],
+  ['端侧离线 ONNX OCR', 'Web Worker 独立推理，模型缓存后断网也能识别通知与花名册截图，零上传。'],
+  ['本地档案卡一键预填', `11 项基础信息仅存本机。${VERIFIED_TEMPLATE_COUNT} 份真表和自备空表，只填高置信度的空格。`],
+  ['原版空表基准校准', '上传本校原表，自动豁免固有行高与字体，专查表格结构改动。'],
+  ['批量代修 + 防乱码汇总', '全班一键代修、重命名、打包 ZIP。18 位身份证号按文本保护，避免变成 E+17。'],
+  ['隐形暗雷与方框打勾', '自动扫描未接受的修订、批注与作者属性。在预览区点 □ 就能变成 ☑。'],
+];
+
+function TrustBadges() {
+  const bytes = useSyncExternalStore(subscribeOutbound, getOutboundBytes);
+  const ready = typeof DOMParser !== 'undefined' && typeof Worker !== 'undefined' && typeof WebAssembly !== 'undefined';
+  return (
+    <ul aria-label="本页隐私与引擎状态" aria-live="polite" className="flex max-w-full flex-wrap gap-2 font-mono text-xs tabular-nums text-slate-600">
+      <li className="rounded-lg border border-slate-200/80 bg-white px-2.5 py-1" title="本页主动请求在线解析的通知内容字节数，学生表格始终在本机处理">文档外发 {bytes} B</li>
+      <li className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200/80 bg-white px-2.5 py-1" title="本地运行环境，OCR 模型在首次使用时按需加载">
+        <span className={`h-1.5 w-1.5 rounded-full ${ready ? 'bg-pass' : 'bg-warning'}`} aria-hidden />
+        端侧离线引擎{ready ? '就绪' : '环境不完整'}
+      </li>
+      <li className="rounded-lg border border-slate-200/80 bg-white px-2.5 py-1">{VERIFIED_TEMPLATE_COUNT} 份真表 + 26 份通知验证</li>
+    </ul>
+  );
+}
 
 export function LandingView({
   onEnterStudent,
@@ -258,21 +282,24 @@ export function LandingView({
     {
       key: 'student',
       title: '学生自查',
-      body: <>上传 Word 表格，逐格查看错误提示。<br />一键修正格式，保留原有排版。</>,
+      body: `从 ${VERIFIED_TEMPLATE_COUNT} 份真表中选一份，或用本校空表。本地档案卡一键预填，点方框打勾。`,
+      tag: '修订 / 批注暗雷清理',
       cta: '进入自查',
       action: onEnterStudent,
     },
     {
       key: 'monitor',
       title: '班委批审',
-      body: <>批量检查全班文件，按花名册查缺交。<br />复制催改清单，直接发到班级群。</>,
+      body: '截图 OCR 导入花名册，核对缺交和重交。一键批量无损代修，重命名后打包 ZIP。',
+      tag: '防科学计数法 CSV 汇总表',
       cta: '批量批审',
       action: onEnterMonitor,
     },
     {
       key: 'affairs',
       title: '学工部 / 辅导员',
-      body: <>粘贴通知，生成全院统一的检查标准。<br />分享专属链接，导出审核台账。</>,
+      body: '拖入通知原件或用截图离线 OCR，一键生成 #rule= 链接与装袋清单。',
+      tag: '四维规则编译',
       cta: '配置标准',
       action: onEnterAffairs,
     },
@@ -330,7 +357,7 @@ export function LandingView({
 
       <section aria-label="三端协同" className="pb-10 sm:pb-12">
         <h2 className="text-xl font-semibold tracking-tight text-ink sm:text-2xl">三端各干各的活</h2>
-        <ul className="mt-4 grid gap-3 sm:mt-5 sm:gap-5 md:grid-cols-3">
+        <ul className="mt-4 grid auto-rows-fr gap-3 sm:mt-5 sm:gap-5 md:grid-cols-3">
           {roles.map((role, index) => (
             <li key={role.key}>
               <button
@@ -344,12 +371,13 @@ export function LandingView({
                   </span>
                   {role.title}
                 </span>
-                <span className="mt-3 flex-1 text-balance text-sm leading-6 text-muted md:max-lg:[&_br]:hidden">
-                  {role.body}
-                </span>
-                <span className="mt-4 inline-flex items-center gap-1.5 self-end text-[13px] font-medium text-accent">
-                  {role.cta}
-                  <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
+                <span className="mt-3 flex-1 text-pretty text-sm leading-6 text-muted">{role.body}</span>
+                <span className="mt-4 flex w-full flex-wrap items-center justify-between gap-2">
+                  <span className="rounded-md bg-slate-100 px-2 py-1 text-2xs text-slate-600">{role.tag}</span>
+                  <span className="ml-auto inline-flex items-center gap-1.5 text-[13px] font-medium text-accent">
+                    {role.cta}
+                    <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
+                  </span>
                 </span>
               </button>
             </li>
@@ -357,7 +385,20 @@ export function LandingView({
         </ul>
       </section>
 
-      {/* ---------------- 第 3 屏：9 类高频表格 ---------------- */}
+      <section aria-labelledby="capabilities-title" className="pb-10 sm:pb-12">
+        <h2 id="capabilities-title" className="text-xl font-semibold tracking-tight text-ink sm:text-2xl">6 项高校专属硬核细节</h2>
+        <ol className="mt-4 grid gap-3 sm:mt-5 sm:grid-cols-2 sm:gap-5 md:auto-rows-fr lg:grid-cols-3">
+          {CAPABILITIES.map(([title, detail], index) => (
+            <li key={title} className="rounded-2xl border border-slate-200/85 bg-white p-4">
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">
+                <span aria-hidden className="rounded-full bg-slate-100 px-2 py-0.5 font-mono text-xs tabular-nums text-slate-600">0{index + 1}</span>
+                {title}
+              </h3>
+              <p className="mt-2 text-pretty text-[13px] leading-5 text-slate-600">{detail}</p>
+            </li>
+          ))}
+        </ol>
+      </section>
       <section aria-label="大一到大四表格索引" className="border-t border-slate-200/80 py-10 sm:py-12">
         <div className="flex flex-col items-start justify-between gap-4 md:flex-row">
           <div className="min-w-0">
@@ -452,13 +493,7 @@ export function LandingView({
             学生表格只在本机浏览器中检查和修复，姓名、学号等个人信息不会上传。
           </p>
         </div>
-        <ul className="grid w-fit max-w-full grid-cols-1 gap-2 text-center font-mono text-2xs tabular-nums text-slate-600 min-[340px]:grid-cols-2 min-[500px]:grid-cols-3">
-          {['纯本地零上传', '原地无损 XML 写回', `${VERIFIED_TEMPLATE_COUNT} 份高校与省标验证`].map((label) => (
-            <li key={label} className="rounded-[7px] border border-slate-200/80 bg-white px-2.5 py-1">
-              {label}
-            </li>
-          ))}
-        </ul>
+        <TrustBadges />
       </footer>
     </div>
   );

@@ -129,6 +129,18 @@ try {
   assert.equal(modelRequests().length, 3);
   assert.equal(workers.length, 2);
 
+  await area.getByRole('button', { name: '用内置脱敏截图试用离线 OCR' }).click();
+  await area.getByRole('progressbar').waitFor();
+  await area.getByText(/本地 OCR 完成/).waitFor({ timeout: 120000 });
+  const demo = await input.inputValue();
+  assert.match(demo, /国家奖学金/);
+  assert.match(demo, /10月19日/);
+  assert.match(demo, /成绩单/);
+  assert((await reminders('关键时间节点')).some(line => line.includes('10月19日')));
+  assert.equal(modelRequests().length, 3);
+  assert.equal(workers.length, 2);
+  console.log('PASS 断网试用 Canvas 通知截图，复用原 Worker 识别并编译时间节点');
+
   // 仅破坏此临时浏览器上下文中的缓存。服务端也返回损坏的模型时，必须保留原文且允许恢复。
   await context.setOffline(false);
   await page.reload();
