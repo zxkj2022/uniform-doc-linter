@@ -338,7 +338,7 @@ export type DocxOperation =
   | { kind: 'stripComments' }
   /** 只清空 core.xml 的创建者和最后修改者，不替换正文。 */
   | { kind: 'clearAuthorMetadata' }
-  | { kind: 'cleanBlindLayer'; part: string; layer: 'header' | 'footer' | 'textbox' | 'app' | 'custom'; terms: string[] }
+  | { kind: 'cleanBlindLayer'; part: string; layer: 'header' | 'footer' | 'textbox' | 'app' | 'custom'; terms: string[]; includeIdentities?: boolean }
   | { kind: 'protectRow'; tableIndex: number; row: number; flag: 'tblHeader' | 'cantSplit' }
   | { kind: 'cleanPaste'; tableIndex: number; row: number; col: number; numeric: boolean; keep: string[] }
   /** 清理模板红字填表说明 / 占位提示。 */
