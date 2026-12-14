@@ -1055,8 +1055,8 @@ const CLASS_DEMO_SUBMISSIONS = [
   { studentId: '2024010107', name: '李明轩', damaged: true },
 ];
 
-/** 全班花名册，含缺交的赵一凡，供模拟包与名单 OCR 复用。 */
-export const CLASS_DEMO_ROSTER: string = [...CLASS_DEMO_SUBMISSIONS, { studentId: '2024010108', name: '赵一凡' }]
+/** 全班花名册，含缺交的赵文博，供模拟包与名单 OCR 复用。 */
+export const CLASS_DEMO_ROSTER: string = [...CLASS_DEMO_SUBMISSIONS, { studentId: '2024010108', name: '赵文博' }]
   .map(({ studentId, name }) => `${studentId} ${name}`)
   .join('\n');
 

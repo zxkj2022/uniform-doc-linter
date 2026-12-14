@@ -15,7 +15,7 @@ async function demo(index: number) {
 }
 
 describe('班委模拟包 · 国家奖学金', () => {
-  const names = ['林清扬', '陆知行', '周予安', '陈思远', '唐小禾', '王雨欣', '李明轩', '赵一凡'];
+  const names = ['林清扬', '陆知行', '周予安', '陈思远', '唐小禾', '王雨欣', '李明轩', '赵文博'];
   const standardNames = names.map((name, i) => `${2024010101 + i}-${name}-国家奖学金申请表.docx`);
 
   it('八人七交，初审仅两份合规，损坏件按文件名对账，无撞号或雷同', async () => {
@@ -30,7 +30,7 @@ describe('班委模拟包 · 国家奖学金', () => {
     expect(diff).toMatchObject({ rosterSize: 8, duplicates: [], unexpected: [] });
     expect(diff.submittedPassed.map(row => row.entry.name)).toEqual(['林清扬', '周予安']);
     expect(diff.submittedNeedsFix.map(row => row.entry.name)).toEqual(['陆知行', '陈思远', '唐小禾', '王雨欣', '李明轩']);
-    expect(diff.missing.map(row => row.name)).toEqual(['赵一凡']);
+    expect(diff.missing.map(row => row.name)).toEqual(['赵文博']);
     expect(auditBatchCrossFiles(items)).toEqual({ collisions: [], plagiarism: [] });
 
     const fixable = ['DATE_IRREGULAR', 'ETHNIC_MISSING_SUFFIX', 'FILE_NAME_INVALID'];
@@ -78,7 +78,7 @@ describe('班委模拟包 · 国家奖学金', () => {
     const diff = buildRosterDiff(archive.items, parseRosterText(roster));
     expect(diff.submittedPassed.map(row => row.entry.name)).toEqual(names.slice(0, 4));
     expect(diff.submittedNeedsFix.map(row => row.entry.name)).toEqual(names.slice(4, 7));
-    expect(diff.missing.map(row => row.name)).toEqual(['赵一凡']);
+    expect(diff.missing.map(row => row.name)).toEqual(['赵文博']);
     const reminder = buildPendingReminder(archive.items, diff.missing);
     expect(reminder.count).toBe(4);
     for (const name of names.slice(4)) expect(reminder.message).toContain(`@${name}`);

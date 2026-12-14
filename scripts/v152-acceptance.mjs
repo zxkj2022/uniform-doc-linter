@@ -1089,6 +1089,14 @@ for (const [width, height] of [[1440, 900], [1280, 800], [390, 844], [1024, 900]
   await diffButton.click();
   await page.waitForFunction(() => document.querySelector('#edit-diff-body.technical-card li'));
   await checkStage2Dark(page.locator('#edit-diff-body'), 'stage2 写回 XML diff');
+  const changes = await page.locator('#edit-diff-body li').allTextContents();
+  check('一键修复展开本次 4 处明细，含原值、写回值和文件名',
+    (await diffButton.textContent()).trim() === '查看本次逐格改动明细（4 处）' &&
+    changes.length === 4 && changes.every(text => text.includes('自动修复')) &&
+    changes.some(text => /民族.*原文：汉→写回：汉族/.test(text)) &&
+    changes.some(text => /政治面貌.*原文：团员→写回：共青团员/.test(text)) &&
+    changes.some(text => /出生年月.*原文：2005\/9\/15→写回：2005年09月/.test(text)) &&
+    changes.some(text => /原文：新建 Word 文档\.docx→写回：2024010102-陆知行-国家奖学金申请表\.docx/.test(text)));
   await page.screenshot({ path: `${OUT}/stage2-1440-fixed-diff.png`, fullPage: false });
   const editableCell = preview.locator('td[title="双击或按 Enter 可原地改字"]').first();
   await editableCell.focus();

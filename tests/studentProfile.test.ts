@@ -3,8 +3,11 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { generateDemoSample } from '../src/core/demoGenerator';
 import { applyCellEditsLosslessDetailed, parseDocx, rebuildDocx, setCellText, verifyPackage } from '../src/core/docxEngine';
-import { DocumentHistory } from '../src/core/history';
-import { cleanProfile, extractProfile, profileCells, profileEdits, type StudentProfile } from '../src/core/studentProfile';
+import { diffsOf, DocumentHistory } from '../src/core/history';
+import { fixDocument, inspectBytes } from '../src/core/pipeline';
+import { checkIdCard } from '../src/core/ruleEngine';
+import { cleanProfile, DEMO_PROFILE, extractProfile, profileCells, profileEdits, type StudentProfile } from '../src/core/studentProfile';
+import { scholarshipRulePack as pack } from '../src/rules/scholarshipRulePack';
 
 const profile: StudentProfile = {
   name: '叶清禾', gender: '女', ethnic: '汉族', political: '共青团员', studentId: '001234567890',
@@ -21,6 +24,41 @@ const samples = [
   '06_毕业实习与大创/大连民族大学_大学生创新创业训练计划项目申报书.docx',
 ];
 const read = (file: string) => new Uint8Array(readFileSync(join('public/template-library', file)));
+
+describe('本次逐格改动明细', () => {
+  it('自动修复记录三格原文和坐标及一次改名，复检后无重复改动', async () => {
+    const { bytes, fileName } = await generateDemoSample(1);
+    const { parsed, result } = await inspectBytes(bytes, fileName, pack);
+    const fixed = await fixDocument(parsed, result);
+    const after = await inspectBytes(fixed.bytes, fixed.fileName, pack);
+    expect([result.score, after.result.score]).toEqual([60, 100]);
+    expect(diffsOf(fixed.applied)).toEqual([
+      { source: '自动修复', field: '民族', coordinate: 'Table 1 · R1C8', before: '汉', after: '汉族' },
+      { source: '自动修复', field: '政治面貌', coordinate: 'Table 1 · R2C4', before: '团员', after: '共青团员' },
+      { source: '自动修复', field: '出生年月', coordinate: 'Table 1 · R1C6', before: '2005/9/15', after: '2005年09月' },
+      { source: '自动修复', field: '文件命名', coordinate: '', before: fileName, after: fixed.fileName },
+    ]);
+    expect(diffsOf((await fixDocument(after.parsed, after.result)).applied)).toEqual([]);
+  });
+
+  it('演示档案 11 项有效，分次预填只记本次空格，撤销与重做同步切换明细', async () => {
+    expect(Object.keys(cleanProfile(DEMO_PROFILE))).toHaveLength(11);
+    expect(checkIdCard(DEMO_PROFILE.idCard, pack)).toMatchObject({ valid: true, gender: DEMO_PROFILE.gender, birth: DEMO_PROFILE.birthYearMonth });
+    const fileName = samples[2];
+    const bytes = read(fileName);
+    const cells = profileCells(await parseDocx(bytes, fileName));
+    const first = await applyCellEditsLosslessDetailed(bytes.buffer, profileEdits(cells, { name: DEMO_PROFILE.name }));
+    const second = await applyCellEditsLosslessDetailed(first.buffer, profileEdits(cells, DEMO_PROFILE));
+    expect(first.diffs).toEqual([{ source: '档案预填', field: '姓名', coordinate: 'Table 1 · R1C2', before: '', after: '陆知行' }]);
+    expect(second.diffs).toEqual([{ source: '档案预填', field: '学号', coordinate: 'Table 1 · R1C9', before: '', after: '2024010102' }]);
+    const history = new DocumentHistory();
+    history.record({ fileName, bytes });
+    history.record({ fileName, bytes: new Uint8Array(first.buffer), change: { diffs: first.diffs } });
+    const previous = history.undo({ fileName, bytes: new Uint8Array(second.buffer), change: { diffs: second.diffs } })!;
+    expect(previous.change?.diffs).toEqual(first.diffs);
+    expect(history.redo(previous)?.change?.diffs).toEqual(second.diffs);
+  });
+});
 
 describe('仅本机个人档案', () => {
   it('只保留 11 个允许的字段，过滤申请理由与非法控制字符', () => {
