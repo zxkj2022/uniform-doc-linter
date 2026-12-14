@@ -231,6 +231,8 @@ export interface PageBreakMark {
 
 /** Real page geometry read from `<w:sectPr>` — never assume A4 portrait. */
 export interface PageGeometry {
+  sizeDeclared?: boolean;
+  marginsDeclared?: boolean;
   widthTwips: number;
   heightTwips: number;
   orientation: 'portrait' | 'landscape';
@@ -295,6 +297,8 @@ export interface TemplateBaseline {
     rowCount: number;
     columnCount: number;
     mergeLayout: string[];
+    pageStatus?: string;
+    nativeMarks?: Record<string, string[]>;
     headers: { row: number; col: number; text: string }[];
     exactRows: { row: number; twips: number; requiredTwips: number }[];
   }[];
@@ -334,6 +338,9 @@ export type DocxOperation =
   | { kind: 'stripComments' }
   /** 只清空 core.xml 的创建者和最后修改者，不替换正文。 */
   | { kind: 'clearAuthorMetadata' }
+  | { kind: 'cleanBlindLayer'; part: string; layer: 'header' | 'footer' | 'textbox' | 'app' | 'custom'; terms: string[] }
+  | { kind: 'protectRow'; tableIndex: number; row: number; flag: 'tblHeader' | 'cantSplit' }
+  | { kind: 'cleanPaste'; tableIndex: number; row: number; col: number; numeric: boolean; keep: string[] }
   /** 清理模板红字填表说明 / 占位提示。 */
   | { kind: 'clearRedTemplateHints' }
   /** 盲审脱敏：正文 / 表格 / 页眉页脚命中词替换为 `***`，并清空 core.xml 作者痕迹。 */
@@ -416,8 +423,14 @@ export interface EditDiffEntry {
   source: EditSource;
 }
 
+export type EvidenceLayer = 'header' | 'footer' | 'textbox' | 'core' | 'app' | 'custom' | 'body' | 'link' | 'comment' | 'table';
+export type DiagnosticEvidence =
+  | { type: 'formula' | 'timeline'; text: string }
+  | { type: 'layer'; layer: EvidenceLayer; text: string; count?: number };
+
 export interface Diagnostic {
   id: string;
+  evidence?: DiagnosticEvidence;
   code: string;
   layer: DiagnosticLayer;
   severity: Severity;

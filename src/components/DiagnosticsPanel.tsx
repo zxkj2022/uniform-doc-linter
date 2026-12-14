@@ -14,7 +14,7 @@ import {
   SquareCheckBig,
   Wrench,
 } from 'lucide-react';
-import { sortDiagnostics } from '../core/diagnostics';
+import { categories, categoryOf, sortDiagnostics, type IssueCategory } from '../core/diagnostics';
 import { inlineDiffOf } from '../core/fixPreview';
 import { formatPassSummary, humanizeDiagnostic } from '../core/humanize';
 import { CircularProgress } from './CircularProgress';
@@ -42,6 +42,7 @@ interface DiagnosticsPanelProps {
   pack: RulePack;
   numbers: Map<string, number>;
   activeId: string | null;
+  selectionNonce?: number;
   onSelect: (diagnostic: Diagnostic) => void;
   /** 原地无损写回；缺省时卡片只展示说明，不提供补填控件。 */
   onApplyEdits?: (edits: CellEditPatch[]) => Promise<void>;
@@ -90,6 +91,8 @@ const OPERATION_LABEL: Record<string, string> = {
   acceptRevisions: '一键接受全部修订',
   stripComments: '一键剥离全部批注',
   clearAuthorMetadata: '一键清空作者信息',
+  cleanPaste: '一键清洗此格',
+  cleanBlindLayer: '仅清理这一层',
   clearRedTemplateHints: '一键清理红字说明',
   blindDesensitize: '一键无损全文档盲审脱敏',
 };
@@ -424,7 +427,8 @@ function DiagnosticActions({
             )
           }
         >
-          {OPERATION_LABEL[op.kind] ?? '一键无损修复'}
+          {op.kind === 'protectRow' ? (op.flag === 'tblHeader' ? '启用跨页重复表头' : '保持此行不跨页')
+            : OPERATION_LABEL[op.kind] ?? '一键无损修复'}
         </Button>
       </div>
     );
@@ -567,6 +571,7 @@ export function DiagnosticsPanel({
   pack,
   numbers,
   activeId,
+  selectionNonce,
   onSelect,
   onApplyEdits,
   onApplyOperations,
@@ -595,12 +600,11 @@ export function DiagnosticsPanel({
     [sorted],
   );
   const passed = useMemo(() => sorted.filter((item) => item.severity === 'pass'), [sorted]);
-  const visible = useMemo(() => {
-    if (filter === 'all') return issues;
-    // 「已通过」走下方折叠汇总条，不在上方重复渲染一遍。
-    if (filter === 'pass') return [];
-    return sorted.filter((item) => item.severity === filter);
-  }, [sorted, issues, filter]);
+  const [category, setCategory] = useState<IssueCategory | '全部'>('全部');
+  const matches = filter === 'all' ? issues : issues.filter(item => item.severity === filter);
+  const groups = categories.filter(group => matches.some(item => categoryOf(item) === group));
+  const selected = category !== '全部' && groups.length > 1 && groups.includes(category) ? category : '全部';
+  const visible = selected === '全部' ? matches : matches.filter(item => categoryOf(item) === selected);
   /** 切到「已通过」筛选时直接展开，切回其他筛选时保持用户的手动选择。 */
   const passExpanded = filter === 'pass' || passOpen;
 
@@ -622,12 +626,16 @@ export function DiagnosticsPanel({
   // 反向联动：点击左侧标红 / 标黄单元格后，右侧对应诊断卡片平滑滚动入视口。
   useEffect(() => {
     if (!activeId) return;
-    const node = cardRefs.current.get(activeId);
-    node?.scrollIntoView({
+    if (!cardRefs.current.has(activeId)) {
+      setFilter('all');
+      setCategory('全部');
+    }
+    const frame = requestAnimationFrame(() => cardRefs.current.get(activeId)?.scrollIntoView({
       behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
       block: 'nearest',
-    });
-  }, [activeId]);
+    }));
+    return () => cancelAnimationFrame(frame);
+  }, [activeId, selectionNonce]);
 
   const previewDiagnostics = (diagnostic: Diagnostic): void => {
     if (!onPreviewChange || !diagnostic.autoFixable) return;
@@ -723,7 +731,7 @@ export function DiagnosticsPanel({
           size="sm"
           ariaLabel="按严重级别筛选"
           value={filter}
-          onChange={setFilter}
+          onChange={value => { setFilter(value); setCategory('全部'); }}
           options={[
             { value: 'all', label: '全部', count: result.diagnostics.length },
             { value: 'error', label: '必须改', count: result.errorCount },
@@ -731,6 +739,17 @@ export function DiagnosticsPanel({
             { value: 'pass', label: '已通过', count: result.passCount },
           ]}
         />
+        {groups.length > 1 && (
+          <div role="group" aria-label="按问题分类筛选" className="mt-2 flex flex-wrap gap-1">
+            {(['全部', ...groups] as const).map(group => (
+              <button key={group} type="button" aria-pressed={selected === group}
+                onClick={() => setCategory(group)}
+                className="rounded-full border border-transparent px-2 py-1 text-2xs font-medium text-muted transition-colors hover:bg-canvas aria-pressed:border-accent/20 aria-pressed:bg-accent/[0.07] aria-pressed:text-accent">
+                {group}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       <ul className="thin-scroll flex-1 divide-y divide-line overflow-y-auto">
@@ -784,6 +803,7 @@ export function DiagnosticsPanel({
           return (
             <li
               key={`${diagnostic.id}-${diagnostic.originalValue}`}
+              aria-current={active ? 'true' : undefined}
               ref={(node) => {
                 if (node) cardRefs.current.set(diagnostic.id, node);
                 else cardRefs.current.delete(diagnostic.id);
@@ -824,6 +844,13 @@ export function DiagnosticsPanel({
                   </div>
 
                   <p className="mt-2 text-xs leading-relaxed text-muted">{displayText(human.explanation)}</p>
+
+                  {diagnostic.evidence && (
+                    <span data-evidence={diagnostic.evidence.type}
+                      className="mt-1.5 block break-words rounded border-l-2 border-accent/30 bg-accent/[0.045] px-2 py-1.5 font-mono text-2xs leading-relaxed tabular-nums text-ink [overflow-wrap:anywhere]">
+                      {displayText(diagnostic.evidence.text)}
+                    </span>
+                  )}
 
                   {/* 行内 Diff：改前删除线与改后值。 */}
                   {diff && (
@@ -913,7 +940,7 @@ export function DiagnosticsPanel({
         })}
 
         {/* ---------------- 已通过项：默认折叠成单行汇总条 ---------------- */}
-        {passed.length > 0 && filter !== 'error' && filter !== 'warning' && (
+        {passed.length > 0 && selected === '全部' && filter !== 'error' && filter !== 'warning' && (
           <li className="border-t border-line">
             <button
               type="button"

@@ -1192,7 +1192,7 @@ async function buildV151DeepDocx(): Promise<Uint8Array> {
       valueCell(run('学习委员'), resumeGrid[2], { width: resumeGrid[2] }),
     ]),
     row([
-      valueCell(run('2024.06-2025.01'), resumeGrid[0], { width: resumeGrid[0] }),
+      valueCell(run('2024.08-2025.01'), resumeGrid[0], { width: resumeGrid[0] }),
       valueCell(run('公共管理学院'), resumeGrid[1], { width: resumeGrid[1] }),
       valueCell('', resumeGrid[2], { width: resumeGrid[2] }),
     ]),

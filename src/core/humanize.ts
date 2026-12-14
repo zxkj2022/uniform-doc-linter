@@ -48,6 +48,10 @@ export const HUMANIZED_CODES: readonly string[] = [
   'STUDENT_ID_LENGTH_OUTLIER',
   'GENDER_INVALID',
   'ETHNIC_MISSING_SUFFIX',
+  'ETHNIC_ALIAS',
+  'PASTE_SHADING',
+  'PASTE_CHARACTERS',
+  'FLOATING_TEXTBOX',
   'ETHNIC_UNKNOWN',
   'POLITICAL_ALIAS',
   'POLITICAL_INVALID',
@@ -244,6 +248,9 @@ export function humanizeDiagnostic(diagnostic: Diagnostic, pack: RulePack): Huma
         '把它改成「男」或「女」',
       );
 
+    case 'ETHNIC_ALIAS':
+      return build('民族要写全称', diagnostic.message, `点「一键修复」改为「${diagnostic.expected}」`);
+
     case 'ETHNIC_MISSING_SUFFIX':
       return build(
         '民族少写了一个「族」字',
@@ -268,8 +275,8 @@ export function humanizeDiagnostic(diagnostic: Diagnostic, pack: RulePack): Huma
     case 'POLITICAL_INVALID':
       return build(
         '政治面貌不在允许范围内',
-        `${quoted(diagnostic.originalValue)}不是规范的政治面貌`,
-        `改成下列之一：${diagnostic.expected}`,
+        diagnostic.message,
+        diagnostic.expected.startsWith('请') ? diagnostic.expected : `改成下列之一：${diagnostic.expected}`,
       );
 
     case 'DATE_STYLE_MISMATCH':
@@ -480,7 +487,7 @@ export function humanizeDiagnostic(diagnostic: Diagnostic, pack: RulePack): Huma
     case 'TIMELINE_GAP_WARNING':
       return build(
         '简历时间线断档太久',
-        `${diagnostic.message}，评审会怀疑这段经历被刻意隐去`,
+        diagnostic.message,
         '核对这两行的时间；如果确实有间隔，在下一行补一句说明或把经历写全',
       );
 

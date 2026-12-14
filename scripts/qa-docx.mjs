@@ -17,7 +17,7 @@ const form = (header, value = '') => table(`<w:tr><w:trPr><w:trHeight w:val="100
   <w:tc><w:p><w:r><w:rPr><w:rFonts w:eastAsia="本校专用字体"/></w:rPr><w:t>${header}</w:t></w:r></w:p></w:tc>
   <w:tc><w:p>${run(value)}</w:p></w:tc></w:tr>`);
 
-async function docx(body, { hidden = false, photo = false } = {}) {
+async function docx(body, { hidden = false, photo = false, page = false } = {}) {
   const zip = new JSZip();
   let types = `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
     <Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="${mime}.document.main+xml"/>`;
@@ -39,6 +39,7 @@ async function docx(body, { hidden = false, photo = false } = {}) {
     zip.file('word/media/photo.png', Buffer.alloc(1024 * 1024 + 1));
     body += `<w:p><w:r><w:drawing><wp:inline><wp:extent cx="3600000" cy="720000"/><a:blip r:embed="rId4"/></wp:inline></w:drawing></w:r></w:p>`;
   }
+  if (page) body += '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:left="1440" w:right="1440" w:top="1440" w:bottom="1440"/></w:sectPr>';
   zip.file('[Content_Types].xml', `<Types xmlns="${opc}/content-types">${types}</Types>`);
   zip.file('_rels/.rels', `<Relationships xmlns="${opc}/relationships">${root}</Relationships>`);
   if (rels) zip.file('word/_rels/document.xml.rels', `<Relationships xmlns="${opc}/relationships">${rels}</Relationships>`);
@@ -146,6 +147,51 @@ try {
   assert.match(edited, /□甲 ☑乙/);
   assert.match(edited, /☑住宿 □走读/);
   console.log('PASS 表格与段落点选、重评分、撤销重做、导出字形');
+
+  const pasted = '<w:tr><w:tc><w:p>' + run('申请理由') + '</w:p></w:tc><w:tc><w:p><w:r><w:rPr><w:b/><w:shd w:fill="EAEAEA"/></w:rPr><w:t>社区\u200b服务</w:t></w:r></w:p></w:tc></w:tr>';
+  const layered = await docx(`<w:p>${run('国家奖学金申请表')}</w:p>` + table(row('姓名', '陈文') + row('成绩排名', '5/49') + pasted) +
+    `<w:p>${run('个人简历')}</w:p>` + table(row('起止时间', '学校') + row('2020.09-2022.06', '中学') + row('2023.09-2025.06', '大学')), { hidden: true, page: true });
+  await upload(layered);
+  const filters = issues.getByRole('group', { name: '按问题分类筛选' });
+  const category = (name) => filters.getByRole('button', { name, exact: true });
+  const strip = page.getByRole('group', { name: '文档透视' });
+  const core = strip.getByRole('button', { name: /core.xml/ });
+  const preview = page.getByLabel('文档表格预览');
+  await preview.getByText('A4 · 版心正常', { exact: true }).first().waitFor();
+  const shade = preview.getByTitle('含网页/AI 复制底纹，打印发灰');
+  await shade.hover();
+  assert.match(await shade.evaluate(el => getComputedStyle(el).backgroundImage), /repeating-linear-gradient/);
+  assert.equal(await shade.evaluate(el => getComputedStyle(el, '::before').width), '5px');
+  await category('逻辑算术').click();
+  await issue('5 ÷ 49 = 10.20% > 10.00%').waitFor();
+  await issue('2022.06 ── 断档 15 个月 ── 2023.09').waitFor();
+  assert.equal(await issues.locator('[data-evidence="layer"]').count(), 0);
+  await core.click();
+  await issues.locator('li[aria-current="true"] [data-evidence="layer"]').filter({ hasText: 'core.xml' }).waitFor();
+  assert.equal(await category('全部').getAttribute('aria-pressed'), 'true');
+  await category('隐形暗雷').click();
+  assert.equal(await issues.locator('[data-evidence="formula"]').count(), 0);
+  await button('一键清洗此格').click();
+  await shade.waitFor({ state: 'detached' });
+  const cleanCell = preview.getByRole('cell', { name: /R3C2，社区服务，/ });
+  await cleanCell.waitFor();
+  assert.equal(await cleanCell.evaluate(el => getComputedStyle(el).backgroundImage), 'none');
+  const diff = page.getByLabel('XML 原地写回差异');
+  if (!await diff.isVisible()) await button(/查看本次逐格改动明细/).click();
+  assert.match(await diff.textContent(), /原文：社区\u200b服务（底纹 #EAEAEA、零宽字符）→写回：社区服务/);
+  await core.waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('tab', { name: '表格预览' }).click();
+  await core.click();
+  await issues.locator('li[aria-current="true"] [data-evidence="layer"]').waitFor();
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await button('一键清空作者信息').click();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await strip.waitFor({ state: 'detached' });
+  const cleanBody = await (await download()).file('word/document.xml').async('string');
+  assert.match(cleanBody, /<w:b\s*\/>.*社区服务/);
+  assert.doesNotMatch(cleanBody, /<w:shd|\u200b/);
+  console.log('PASS 分类、精确算式和时间轴、桌面与手机透视联动、版心、底纹清洗及下载');
 
   const baseline = file('本校空表.docx', await docx(form('所在院系')));
   await upload(await docx(form('所在院系', '中文系')));

@@ -46,8 +46,11 @@ describe('全国高校与省级空表逐份解析', () => {
     expect(doc.tables.length).toBeGreaterThan(0);
     expect(doc.tables).toHaveLength(item.tables);
     for (const { pack } of SCENARIO_PRESETS) {
-      const issues = validateDocument(doc, pack).diagnostics.filter((d) => d.code.startsWith('STUDY_SPAN_'));
-      expect(issues, pack.id).toEqual([]);
+      const issues = validateDocument(doc, pack).diagnostics.filter((d) =>
+        /^(?:STUDY_SPAN_|RANK_|COURSE_|BANK_CARD_|FAMILY_INCOME_|PARTY_APPLICATION_|TIMELINE_(?:GAP|REVERSED)|PASTE_|FLOATING_TEXTBOX|PLACEHOLDER_RESIDUAL|PAGE_NOT_A4|TABLE_WIDTH_OVERFLOW|TABLE_HEADER_MISSING|ROW_CANT_SPLIT_MISSING|ETHNIC_ALIAS)/.test(d.code)
+        || (d.code === 'POLITICAL_INVALID' && /积极分子|发展对象|^预备$/.test(d.originalValue)),
+      );
+      expect(issues, `${pack.id} ${issues.map((d) => `${d.code}: ${d.originalValue.slice(0, 70)}`).join(' / ')}`).toEqual([]);
     }
     const body = firstElement(doc.document.documentElement, 'body')!;
     const paragraphs = childElements(body, 'p').map((node) => paragraphText(node).replace(/\u00a0/g, ' ').trim()).filter(Boolean);

@@ -12,6 +12,8 @@
  *    re-serialised with an XML declaration, UTF-8, no BOM.
  */
 import JSZip from 'jszip';
+import { nativeMarks, cleanPaste } from './pasteChecks';
+import { pageStatus, protectRow } from './pageChecks';
 import {
   childElements,
   closestElement,
@@ -224,7 +226,7 @@ const SYM_CHECKBOX: Record<string, SymCheckboxSpec> = {
   },
   wingdings: {
     unchecked: ['00A8', 'F0A8', '006F', 'F06F'],
-    checked: ['00FE', 'F0FE'],
+    checked: ['00FE', 'F0FE', '00FC', 'F0FC', '00FD', 'F0FD'],
     low: ['00A8', '00FE'],
     high: ['F0A8', 'F0FE'],
   },
@@ -245,9 +247,11 @@ function symSpecOf(sym: Element): SymCheckboxSpec | null {
 
 /** `checked` / `unchecked` / `null`（不是勾选框符号）。 */
 function symCheckboxState(sym: Element): 'checked' | 'unchecked' | null {
+  const char = normalizeCharCode(wAttr(sym, 'char'));
+  if (/^(?:2611|2612|2713|2714)$/.test(char)) return 'checked';
+  if (/^(?:2610|25A1)$/.test(char)) return 'unchecked';
   const spec = symSpecOf(sym);
   if (!spec) return null;
-  const char = normalizeCharCode(wAttr(sym, 'char'));
   if (spec.checked.includes(char)) return 'checked';
   if (spec.unchecked.includes(char)) return 'unchecked';
   return null;
@@ -276,7 +280,7 @@ function onOffValue(el: Element | null): boolean {
   if (!el) return false;
   const raw = attrByLocalName(el, 'val');
   if (raw === null) return true; // 缺省 val 视为 true
-  return raw === '1' || raw.toLowerCase() === 'true';
+  return /^(?:1|true|on)$/i.test(raw);
 }
 
 /** 旧式表单域 `<w:ffData><w:checkBox>` 的勾选状态。 */
@@ -338,7 +342,7 @@ function collectText(node: Node, out: string[]): void {
       if (state) out.push(glyphOf(state === 'checked'));
       continue;
     }
-    if (name === 'fldChar' || name === 'fldSimple') {
+    if (name === 'fldChar' || name === 'fldSimple' || name === 'ffData') {
       const box = descendantElements(child, 'checkBox')[0];
       if (box) out.push(glyphOf(legacyCheckboxState(box)));
       continue;
@@ -410,6 +414,11 @@ export function cellParagraphs(tc: Element): Element[] {
 /** Cell text: paragraphs joined by `\n`, each line trimmed, edges cleaned. */
 export function cellText(tc: Element): string {
   const lines = cellParagraphs(tc).map((p) => paragraphText(p).replace(/\u00a0/g, ' ').trim());
+  for (const sdt of childElements(tc, 'sdt')) {
+    const pr = firstElement(sdt, 'sdtPr');
+    const box = pr && descendantElements(pr, 'checkbox')[0];
+    if (box && sdtCheckboxState(box)) lines.unshift('☑');
+  }
   while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
   return lines.join('\n');
 }
@@ -799,8 +808,9 @@ function geometryOfSectPr(sectPr: Element | null): PageGeometry {
     [widthTwips, heightTwips] = [heightTwips, widthTwips];
   }
 
-  const marginLeft = pgMar ? intAttr(pgMar, 'left') || DEFAULT_PAGE_MARGIN : DEFAULT_PAGE_MARGIN;
-  const marginRight = pgMar ? intAttr(pgMar, 'right') || DEFAULT_PAGE_MARGIN : DEFAULT_PAGE_MARGIN;
+  const sideMargin = (name: string) => /^\d+$/.test(wAttr(pgMar, name) ?? '') ? intAttr(pgMar, name) : DEFAULT_PAGE_MARGIN;
+  const marginLeft = sideMargin('left');
+  const marginRight = sideMargin('right');
   const marginTop = pgMar ? intAttr(pgMar, 'top') || DEFAULT_PAGE_MARGIN : DEFAULT_PAGE_MARGIN;
   const marginBottom = pgMar
     ? intAttr(pgMar, 'bottom') || DEFAULT_PAGE_MARGIN
@@ -809,6 +819,8 @@ function geometryOfSectPr(sectPr: Element | null): PageGeometry {
   return {
     widthTwips,
     heightTwips,
+    sizeDeclared: intAttr(pgSz, 'w') > 0 && intAttr(pgSz, 'h') > 0,
+    marginsDeclared: ['left', 'right'].every((side) => /^\d+$/.test(wAttr(pgMar, side) ?? '')),
     orientation: landscape ? 'landscape' : 'portrait',
     marginLeft,
     marginRight,
@@ -1113,7 +1125,8 @@ export function extractTemplateBaseline(doc: ParsedDocx): TemplateBaseline {
         }
         return cells.map((c) => `${c.col}:${c.colSpan}:${c.continuation ? 0 : c.rowSpan}`).join('|');
       });
-      return { rowCount: rows.length, columnCount: table.columnCount, mergeLayout, headers, exactRows };
+      return { rowCount: rows.length, columnCount: table.columnCount, mergeLayout, headers, exactRows,
+        pageStatus: pageStatus(table).label, nativeMarks: nativeMarks(table) };
     }),
   };
 }
@@ -1507,7 +1520,7 @@ function writeTextNode(t: Element, value: string): void {
   if (needsSpacePreserve(clean)) {
     t.setAttributeNS(XML_NS, 'xml:space', 'preserve');
   } else {
-    t.removeAttributeNS(XML_NS, 'xml:space');
+    t.removeAttributeNS(XML_NS, 'space');
   }
 }
 
@@ -1558,7 +1571,7 @@ export function setCellText(tc: Element, text: string): void {
   }
 
   const first = paragraphs[0];
-  const textNodes = descendantElements(first, 't');
+  const textNodes = descendantElements(first, 't', ['txbxContent', 'drawing', 'pict', 'del']);
 
   if (textNodes.length > 0) {
     const lines = stripInvalidXmlChars(text).split('\n');
@@ -1591,7 +1604,7 @@ export function setCellText(tc: Element, text: string): void {
 
   // The cell's remaining paragraphs keep their structure but lose stale text.
   for (const paragraph of paragraphs.slice(1)) {
-    for (const t of descendantElements(paragraph, 't')) writeTextNode(t, '');
+    for (const t of descendantElements(paragraph, 't', ['txbxContent', 'drawing', 'pict', 'del'])) writeTextNode(t, '');
   }
 }
 
@@ -2104,11 +2117,11 @@ export async function writeDocxPackage(pkg: DocxPackage, originalXml?: string): 
   });
 }
 
-/** 正文之外、可能携带正文级内容的部件（页眉 / 页脚 / 脚注 / 批注）。 */
+/** 正文之外的页眉、页脚和批注，Word 部件名并不要求数字后缀。 */
 function textPartNames(zip: JSZip): string[] {
   return Object.keys(zip.files)
     .filter((name) => !zip.files[name].dir)
-    .filter((name) => /^word\/(header|footer)\d*\.xml$/.test(name) || name === 'word/comments.xml')
+    .filter((name) => /^word\/(?:header|footer)[^/]*\.xml$/i.test(name) || name === 'word/comments.xml')
     .sort();
 }
 
@@ -2449,10 +2462,34 @@ export async function applyDocxOperations(
     : await openDocxPackage(input);
   // 仅清理作者或附属部件时，不重写原始正文 XML。
   const originalXml = bodyEdited ? undefined : serializeDocumentXml(pkg.document);
+  const operationTables = descendantElements(pkg.body, 'tbl');
   const applied: AppliedFix[] = [];
 
   for (const op of ops) {
     switch (op.kind) {
+      case 'protectRow':
+      case 'cleanPaste': {
+        const tbl = operationTables[op.tableIndex - 1];
+        if (!tbl) break;
+        if (op.kind === 'protectRow') {
+          const edit = protectRow(tbl, op.row, op.flag, op.tableIndex);
+          if (edit) applied.push(edit);
+          break;
+        }
+        const tr = childElements(tbl, 'tr')[op.row - 1];
+        if (!tr) break;
+        let column = 1 + childInt(firstElement(tr, 'trPr'), 'gridBefore');
+        for (const tc of childElements(tr, 'tc')) {
+          if (column === op.col) {
+            const edit = cleanPaste(tc, op, writeTextNode);
+            if (edit) applied.push(edit);
+            break;
+          }
+          column += Math.max(1, childInt(cellProperties(tc), 'gridSpan'));
+        }
+        break;
+      }
+
       case 'compressTrailingEmptyParagraphs': {
         const { paragraphs } = probeTrailingEmptyParagraphs(pkg.body);
         if (paragraphs.length === 0) break;
@@ -2544,16 +2581,26 @@ export async function applyDocxOperations(
         break;
       }
 
+      case 'cleanBlindLayer': {
+        const count = await cleanBlindParts(pkg, op.terms, op);
+        if (count) applied.push({
+          code: 'BLIND_LAYER_LEAK',
+          title: `${BLIND_LABEL[op.layer]}盲审脱敏`,
+          coordinate: op.part,
+          before: `${count} 处身份信息`,
+          after: op.layer === 'app' ? '已清空单位或负责人' : op.layer === 'custom' ? '已清理敏感属性值' : '仅命中内容替换为 ***',
+        });
+        break;
+      }
+
       case 'blindDesensitize': {
-        const terms = normalizeBlindTerms(op.terms);
-        if (terms.length === 0) break;
-        const count = await blindDesensitizePackage(pkg, terms);
-        applied.push({
+        const count = await cleanBlindParts(pkg, op.terms);
+        if (count) applied.push({
           code: 'BLIND_REVIEW_LEAK',
           title: '盲审脱敏',
           coordinate: '',
-          before: `${terms.length} 个敏感词`,
-          after: `正文 / 表格 / 页眉页脚替换为 ***（${count} 处），作者元数据已清空`,
+          before: `${count} 处身份信息`,
+          after: '已替换命中文字并清理敏感文档属性',
         });
         break;
       }
@@ -2600,7 +2647,7 @@ export function bodyParagraphs(body: Element): Element[] {
 export function setParagraphText(p: Element, text: string): void {
   const document = p.ownerDocument;
   if (!document) throw new Error('段落缺少所属文档，无法写回');
-  const textNodes = descendantElements(p, 't');
+  const textNodes = descendantElements(p, 't').filter((t) => closestElement(t, 'p') === p && isWordElement(t));
   if (textNodes.length > 0) {
     writeTextNode(textNodes[0], text);
     for (const extra of textNodes.slice(1)) writeTextNode(extra, '');
@@ -2814,7 +2861,12 @@ export function findDetailTables(parsed: ParsedDocx): DetailTableInfo[] {
 /* 盲审脱敏                                                            */
 /* ------------------------------------------------------------------ */
 
-export type BlindLeakWhere = 'body' | 'table' | 'header' | 'footer' | 'comment' | 'core';
+import {
+  BLIND_LABEL, blindPropertyHits, blindSection, blindLink, identityHints, paragraphMatches,
+  replaceMatches, type BlindLayerOp, type BlindTextLayer,
+} from './blindLayers';
+
+export type BlindLeakWhere = BlindTextLayer | 'core' | 'app' | 'custom';
 
 export interface BlindLeak {
   part: string;
@@ -2829,40 +2881,11 @@ export function normalizeBlindTerms(terms: readonly string[]): string[] {
   const out: string[] = [];
   for (const raw of terms) {
     const term = raw.trim();
-    if (term.length < 2) continue;
+    if (term.length < 2 || /^[*＊×]+$/.test(term)) continue;
     if (out.includes(term)) continue;
     out.push(term);
   }
   return out;
-}
-
-function maskText(text: string, terms: readonly string[]): string {
-  let out = text;
-  for (const term of terms) out = out.split(term).join('***');
-  return out;
-}
-
-function maskParagraph(p: Element, terms: readonly string[]): number {
-  const nodes = descendantElements(p, 't');
-  if (nodes.length === 0) return 0;
-  const full = nodes.map((node) => node.textContent ?? '').join('');
-  if (!terms.some((term) => full.includes(term))) return 0;
-
-  const perNode = nodes.map((node) => maskText(node.textContent ?? '', terms));
-  if (!terms.some((term) => perNode.join('').includes(term))) {
-    let changed = 0;
-    nodes.forEach((node, index) => {
-      if (perNode[index] === (node.textContent ?? '')) return;
-      writeTextNode(node, perNode[index]);
-      changed += 1;
-    });
-    return changed;
-  }
-
-  // 敏感词被 Word 拆到了多个 run：按技能规范合并进第一个 <w:t>，保留首 run 格式。
-  writeTextNode(nodes[0], maskText(full, terms));
-  for (const extra of nodes.slice(1)) writeTextNode(extra, '');
-  return 1;
 }
 
 const CORE_PART = 'docProps/core.xml';
@@ -2891,105 +2914,177 @@ async function clearAuthorMetadata(zip: JSZip): Promise<number> {
   return nodes.length;
 }
 
-function whereOfPart(name: string): BlindLeakWhere {
-  if (name.startsWith('word/header')) return 'header';
-  if (name.startsWith('word/footer')) return 'footer';
-  if (name === 'word/comments.xml') return 'comment';
-  if (name === 'docProps/core.xml') return 'core';
-  return 'body';
+const APP_PART = 'docProps/app.xml';
+const CUSTOM_PART = 'docProps/custom.xml';
+type BlindDiagnostic = Omit<Diagnostic, 'id'>;
+
+/** 只访问允许的部件。正文必须复用当前 DOM，避免覆盖同一批次中已完成的编辑。 */
+async function* blindParts(zip: JSZip, document: Document, scope?: BlindLayerOp) {
+  for (const part of [DOCUMENT_PART, ...textPartNames(zip), APP_PART, CUSTOM_PART]) {
+    if (scope && scope.part !== part) continue;
+    const file = zip.file(part);
+    if (!file) continue;
+    const doc = part === DOCUMENT_PART ? document : parseXml(await file.async('string'));
+    const property = part === APP_PART ? 'app' : part === CUSTOM_PART ? 'custom' : undefined;
+    yield { part, doc, root: doc.documentElement, property } as const;
+  }
 }
 
-/** 全文档盲审泄露扫描：正文 / 表格 / 页眉页脚 / 批注 / core.xml 作者痕迹。 */
+function* blindParagraphs(root: Element, part: string, terms: string[], hints?: Set<string>, scope?: BlindLayerOp) {
+  const story = /^word\/header/i.test(part) ? 'header' : /^word\/footer/i.test(part) ? 'footer'
+    : part === 'word/comments.xml' ? 'comment' : 'body';
+  const tables = new Map<Element, number>();
+  if (story === 'body') descendantElements(root, 'tbl').forEach((tbl, i) => tables.set(tbl, i + 1));
+  const localHints = new Map<Element, Set<string>>();
+  let index = 0;
+  for (const p of descendantElements(root, 'p')) {
+    if (!isWordElement(p)) continue;
+    const box = story !== 'comment' && closestElement(p, 'txbxContent');
+    const table = !box && story === 'body' && closestElement(p, 'tbl');
+    const where: BlindTextLayer = box ? 'textbox' : table ? 'table' : story;
+    const coordinate = table ? `Table ${tables.get(table)}` : '';
+    const auxiliary = where === 'header' || where === 'footer' || where === 'textbox';
+    if (scope && (!auxiliary || where !== scope.layer)) continue;
+    // 独立文本框/页眉表格内的姓名学号不传播到其他部件。改写前先收齐同层的标记值。
+    const container = box || root;
+    if (hints && auxiliary && !localHints.has(container)) {
+      localHints.set(container, new Set([...hints, ...identityHints(container)]));
+    }
+    const match = paragraphMatches(p, terms, localHints.get(container));
+    yield { p, where, coordinate, match, index: ++index };
+  }
+}
+
+function manualReview(layer: 'link' | 'body', title: string, coordinate: string): BlindDiagnostic {
+  const link = layer === 'link';
+  return {
+    code: link ? 'BLIND_LINK_REVIEW' : 'BLIND_SECTION_REVIEW', layer: 'field', severity: 'warning',
+    title: `盲审复核 · ${title}`, coordinate, originalValue: title, autoFixable: false,
+    evidence: { type: 'layer', layer, text: `${title} · ${coordinate}` },
+    expected: '按学校盲审要求手工确认是否保留',
+    message: link ? '链接目标可能暴露个人账号，请手工核对链接地址' : '请手工核对本节是否包含作者、导师或单位信息',
+  };
+}
+
+async function collectBlindLeaks(zip: JSZip, document: Document, terms: string[], review?: BlindDiagnostic[]) {
+  const leaks: (BlindLeak & { where: Exclude<BlindLeakWhere, 'core'> })[] = [];
+  // 整包扫描同时核对正文明确标注的身份。定点修复有指定词时严格限于这些词。
+  const hints = review && terms.length ? undefined : identityHints(document.documentElement);
+  for await (const { part, root, property } of blindParts(zip, document)) {
+    if (property) {
+      for (const hit of blindPropertyHits(root, property, terms)) {
+        for (const term of hit.terms.length ? hit.terms : ['']) {
+          leaks.push({ part, where: property, term, snippet: hit.label, coordinate: '' });
+        }
+      }
+      continue;
+    }
+    for (const { p, where, coordinate, match, index } of blindParagraphs(root, part, terms, hints)) {
+      const { text, spans } = match;
+      if (review && where === 'body') {
+        const title = blindSection(p, text);
+        if (title) review.push(manualReview('body', title, `正文第 ${index} 段`));
+      }
+      if (!spans.length) continue;
+      const found = terms.filter((term) => text.includes(term));
+      // 保留旧接口逐段、逐词的命中粒度，不返回自动提取的身份或相邻原文。
+      for (const term of found.length ? found : ['']) {
+        leaks.push({ part, where, term, snippet: `第 ${index} 段`, coordinate });
+      }
+    }
+    if (!review) continue;
+    const rels = zip.file(`word/_rels/${part.slice(5)}.rels`);
+    if (!rels) continue;
+    const doc = parseXml(await rels.async('string'));
+    for (const rel of childElements(doc.documentElement, 'Relationship')) {
+      if (!rel.getAttribute('Type')?.endsWith('/hyperlink') || rel.getAttribute('TargetMode') !== 'External') continue;
+      const title = blindLink((rel.getAttribute('Target') ?? '').trim());
+      if (title) review.push(manualReview('link', title, `${part} · ${rel.getAttribute('Id')}`));
+    }
+  }
+  return leaks;
+}
+
+/** 保留旧扫描接口的 core 逐字段匹配，深度审计则由 AUTHOR_METADATA_RESIDUAL 独立报告。 */
 export async function scanBlindLeaks(
   input: ArrayBuffer | Uint8Array | JSZip,
   terms: readonly string[],
 ): Promise<BlindLeak[]> {
   const clean = normalizeBlindTerms(terms);
-  if (clean.length === 0) return [];
-
   const zip = input instanceof JSZip ? input : await JSZip.loadAsync(input);
-  const leaks: BlindLeak[] = [];
-
-  const parts = [
-    DOCUMENT_PART,
-    ...textPartNames(zip),
-    ...(zip.file('docProps/core.xml') ? ['docProps/core.xml'] : []),
-  ];
-
-  for (const name of parts) {
-    const file = zip.file(name);
-    if (!file) continue;
-    let doc: Document;
-    try {
-      doc = parseXml(await file.async('string'));
-    } catch {
-      continue;
-    }
-    const root = doc.documentElement;
-    if (!root) continue;
-
-    if (name === 'docProps/core.xml') {
-      for (const node of coreAuthorNodes(doc)) {
-        const value = (node.textContent ?? '').trim();
-        const hit = clean.find((term) => value.includes(term));
-        if (!hit) continue;
-        leaks.push({ part: name, where: 'core', term: hit, snippet: value, coordinate: '' });
-      }
-      continue;
-    }
-
-    const tableIndexByEl = new Map<Element, number>();
-    if (name === DOCUMENT_PART) {
-      const body = descendantElements(root, 'body')[0];
-      if (body) descendantElements(body, 'tbl').forEach((tbl, i) => tableIndexByEl.set(tbl, i + 1));
-    }
-
-    for (const p of descendantElements(root, 'p')) {
-      const text = paragraphText(p);
-      if (!text) continue;
-      for (const term of clean) {
-        if (!text.includes(term)) continue;
-        const tbl = name === DOCUMENT_PART ? closestElement(p.parentNode, 'tbl') : null;
-        const index = tbl ? tableIndexByEl.get(tbl) : undefined;
-        leaks.push({
-          part: name,
-          where: tbl ? 'table' : whereOfPart(name),
-          term,
-          snippet: text.length > 60 ? `${text.slice(0, 60)}…` : text,
-          coordinate: index ? `Table ${index}` : '',
-        });
-      }
-    }
+  const file = zip.file(DOCUMENT_PART);
+  if (!file) return [];
+  const leaks: BlindLeak[] = await collectBlindLeaks(zip, parseXml(await file.async('string')), clean);
+  for (const node of await probeCoreAuthors(zip)) {
+    const term = clean.find((term) => node.textContent?.includes(term));
+    if (term) leaks.push({ part: CORE_PART, where: 'core', term, snippet: localNameOf(node), coordinate: '' });
   }
-
   return leaks;
 }
 
-async function blindDesensitizePackage(pkg: DocxPackage, terms: string[]): Promise<number> {
-  let count = 0;
-
-  const maskIn = (root: Element): number => {
-    let changed = 0;
-    for (const p of descendantElements(root, 'p')) changed += maskParagraph(p, terms);
-    return changed;
-  };
-
-  count += maskIn(pkg.body);
-
-  for (const name of textPartNames(pkg.zip)) {
-    const file = pkg.zip.file(name);
-    if (!file) continue;
-    const doc = parseXml(await file.async('string'));
-    if (maskIn(doc.documentElement) === 0) continue;
-    pkg.zip.file(
-      name,
-      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n${serializeXml(doc)}`,
-    );
-    count += 1;
+export async function auditBlindLayers(parsed: ParsedDocx, terms: readonly string[]): Promise<Omit<Diagnostic, 'id'>[]> {
+  const clean = normalizeBlindTerms(terms);
+  const review: BlindDiagnostic[] = [];
+  const leaks = await collectBlindLeaks(parsed.zip, parsed.document, clean, review);
+  const issues: BlindDiagnostic[] = [];
+  const groups = new Map<string, BlindLayerOp & { details: Set<string>; count: number }>();
+  for (const hit of leaks) {
+    const { part, where, coordinate, snippet } = hit;
+    if (where === 'body' || where === 'table' || where === 'comment') {
+      issues.push({
+        code: 'BLIND_REVIEW_LEAK', layer: 'field', severity: 'error', autoFixable: false,
+        title: `盲审泄露 · ${BLIND_LABEL[where]}`, coordinate, originalValue: '命中敏感词',
+        evidence: { type: 'layer', layer: where, text: `${BLIND_LABEL[where]} · ${snippet}` },
+        expected: '盲审材料中不得出现个人身份信息', message: `${BLIND_LABEL[where]}包含敏感词，全文替换前请确认授权`,
+      });
+      continue;
+    }
+    const key = `${part}:${where}`;
+    let group = groups.get(key);
+    if (!group) {
+      group = { kind: 'cleanBlindLayer', part, layer: where, terms: [], details: new Set(), count: 0 };
+      groups.set(key, group);
+    }
+    if (hit.term && !group.terms.includes(hit.term)) group.terms.push(hit.term);
+    group.details.add(snippet);
+    group.count++;
   }
+  for (const { count, details, ...op } of groups.values()) {
+    const { layer, part } = op;
+    const metadata = layer === 'app' || layer === 'custom';
+    const label = BLIND_LABEL[layer];
+    issues.push({
+      code: 'BLIND_LAYER_LEAK', layer: metadata ? 'file' : 'field', severity: 'error',
+      title: `盲审泄露 · ${label}`, coordinate: part, originalValue: `${count} 项命中`,
+      expected: `${label}不含身份信息`, message: `${label}中发现身份信息，可单独清理`,
+      evidence: { type: 'layer', layer, count, text: `${part} · ${[...details].join('、')}` },
+      autoFixable: true, fix: { type: 'docxOp', op },
+    });
+  }
+  return issues.concat(review);
+}
 
-  count += await clearAuthorMetadata(pkg.zip);
-  return count;
+async function cleanBlindParts(pkg: DocxPackage, terms: readonly string[], scope?: BlindLayerOp): Promise<number> {
+  const clean = normalizeBlindTerms(terms);
+  const hints = scope && (clean.length || scope.layer === 'app' || scope.layer === 'custom')
+    ? undefined : identityHints(pkg.body);
+  let total = 0;
+  for await (const { part, doc, root, property } of blindParts(pkg.zip, pkg.document, scope)) {
+    let count = 0;
+    if (property) {
+      if (scope && property !== scope.layer) continue;
+      for (const { node, replacement } of blindPropertyHits(root, property, clean)) {
+        node.textContent = replacement;
+        count++;
+      }
+    } else {
+      for (const { match } of blindParagraphs(root, part, clean, hints, scope)) count += replaceMatches(match);
+    }
+    if (count && part !== DOCUMENT_PART) pkg.zip.file(part, serializeDocumentXml(doc));
+    total += count;
+  }
+  if (!scope) total += await clearAuthorMetadata(pkg.zip);
+  return total;
 }
 
 /* ------------------------------------------------------------------ */

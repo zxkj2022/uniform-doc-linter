@@ -266,7 +266,7 @@ export function SingleWorkspace({ source, pack, calibration, onSourceChange, rev
         setStatus('文档里没有需要处理的内容');
         return;
       }
-      const label = ops[0].kind === 'blindDesensitize' ? '盲审脱敏' : '净表清理';
+      const label = ops[0].kind === 'blindDesensitize' || ops[0].kind === 'cleanBlindLayer' ? '盲审脱敏' : '净表清理';
       publish({ ...source, bytes: new Uint8Array(outcome.buffer) }, label, diffsOf(outcome.applied, label), true);
       setStatus(`已执行 ${outcome.applied.length} 项无损操作 · 包结构校验通过`);
     } catch (operationError) {
@@ -732,7 +732,10 @@ export function SingleWorkspace({ source, pack, calibration, onSourceChange, rev
               numbers={numbers}
               activeId={activeId}
               flashNonce={flashNonce}
-              onSelect={handleSelect}
+              onSelect={diagnostic => {
+                handleSelect(diagnostic);
+                if (diagnostic.evidence?.type === 'layer') setMobileTab('diagnostics');
+              }}
               onCommitCellEdit={(patch) => applyEdits([patch])}
               onToggleCheckbox={(edit) => applyEdits([edit])}
               checkboxDisabled={busy || editing || fixing}
@@ -760,6 +763,7 @@ export function SingleWorkspace({ source, pack, calibration, onSourceChange, rev
               pack={pack}
               numbers={numbers}
               activeId={activeId}
+              selectionNonce={flashNonce}
               onSelect={handleSelect}
               onApplyEdits={applyEdits}
               onApplyOperations={applyOperations}
