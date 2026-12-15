@@ -22,7 +22,7 @@ export function BrandLogo({ size = 28, variant = 'light' }: BrandLogoProps) {
       <defs>
         <linearGradient id={gradId} x1="58" y1="42" x2="90" y2="12" gradientUnits="userSpaceOnUse">
           <stop offset="0%" stopColor="#2563EB" />
-          <stop offset="100%" stopColor="#06B6D4" />
+          <stop offset="100%" stopColor="#60A5FA" />
         </linearGradient>
       </defs>
       <path d="M19 18H46V44A8 8 0 0 1 38 52H12V25A7 7 0 0 1 19 18Z" fill={gridColor} />

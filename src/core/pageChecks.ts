@@ -29,9 +29,15 @@ function measure(table: TableModel) {
   return { paper, width, nonA4, grid, usable, excess, overflow, known };
 }
 
+export function tablePageInfo(table: TableModel) {
+  const { paper, width, grid, nonA4, overflow } = measure(table);
+  const label = table.pageGeometry.sizeDeclared ? `${paper} · ${width}` : paper;
+  return { label, abnormal: !!nonA4 || overflow, grid, overflow, paper };
+}
+
 export function pageStatus(table: TableModel): { label: string; abnormal: boolean } {
-  const { paper, width, nonA4, overflow } = measure(table);
-  return { label: table.pageGeometry.sizeDeclared ? `${paper} · ${width}` : paper, abnormal: !!nonA4 || overflow };
+  const { label, abnormal } = tablePageInfo(table);
+  return { label, abnormal };
 }
 
 const compact = (cell: CellModel) => cell.text.replace(/[\s\u200b\ufeff]/g, '');

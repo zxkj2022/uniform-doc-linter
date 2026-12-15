@@ -370,8 +370,9 @@ const CLIPPED = `(() => {
   const diffCount = await page.evaluate(() =>
     [...document.querySelectorAll('[aria-label="问题清单"] li')].filter((item) => {
       const before = item.querySelector('.line-through');
-      const after = before?.parentElement?.querySelector('.font-mono');
-      return before?.textContent?.trim() && after?.textContent?.trim();
+      const after = before?.parentElement?.querySelector('.text-pass');
+      return before?.textContent?.trim() && after?.textContent?.trim() &&
+        [before, after].every(value => /mono/i.test(getComputedStyle(value).fontFamily));
     }).length,
   );
   check('报错卡呈现修改前后文本', diffCount > 0, `命中 ${diffCount} 条`);
@@ -810,7 +811,7 @@ async function inspectStage2Surface(locator) {
       const values = [luminance(front), luminance(back)].sort((a, b) => b - a);
       return (values[0] + 0.05) / (values[1] + 0.05);
     };
-    const darkText = [];
+    const visibleText = [];
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
       const node = walker.currentNode;
@@ -823,10 +824,9 @@ async function inspectStage2Surface(locator) {
       const bounds = range.getBoundingClientRect();
       if (bounds.width <= 1 || bounds.height <= 1) continue;
       const bg = background(element);
-      if (luminance(bg) >= 0.15) continue;
       const fg = rgba(style.color);
       for (let parent = element; parent; parent = parent.parentElement) fg[3] *= Number(getComputedStyle(parent).opacity);
-      darkText.push({ text: node.textContent.trim().slice(0, 60), ratio: ratio(over(fg, bg), bg), bg: bg.slice(0, 3) });
+      visibleText.push({ text: node.textContent.trim().slice(0, 60), ratio: ratio(over(fg, bg), bg), bg: bg.slice(0, 3) });
     }
     const style = getComputedStyle(root);
     const outline = rgba(style.outlineColor);
@@ -834,9 +834,10 @@ async function inspectStage2Surface(locator) {
       technical: root.classList.contains('technical-card'),
       background: style.backgroundColor,
       paintedBackground: background(root).slice(0, 3),
-      darkTextCount: darkText.length,
-      minimum: darkText.length ? Math.min(...darkText.map((item) => item.ratio)) : 0,
-      failures: darkText.filter((item) => item.ratio < 4.5),
+      bottomBorder: style.borderBottom,
+      textCount: visibleText.length,
+      minimum: visibleText.length ? Math.min(...visibleText.map((item) => item.ratio)) : 0,
+      failures: visibleText.filter((item) => item.ratio < 4.5),
       focusVisible: root === document.activeElement && root.matches(':focus-visible'),
       outlineColor: style.outlineColor,
       outlineWidth: parseFloat(style.outlineWidth),
@@ -846,10 +847,11 @@ async function inspectStage2Surface(locator) {
   });
 }
 
-async function checkStage2Dark(locator, name) {
+async function checkTechnicalSurface(locator, name) {
   const surface = await inspectStage2Surface(locator);
-  check(`${name}：实际背景为 rgb(11,18,32)`, surface.technical && surface.background === 'rgb(11, 18, 32)' && surface.paintedBackground.join(',') === '11,18,32', surface.background);
-  check(`${name}：暗底可见文本对比度 ≥ 4.5`, surface.darkTextCount > 0 && surface.failures.length === 0, `文本 ${surface.darkTextCount}，最低 ${surface.minimum.toFixed(2)}；${JSON.stringify(surface.failures)}`);
+  check(`${name}：冷灰背景和 1px 边框`, surface.technical && surface.background === 'rgb(248, 250, 252)' &&
+    surface.paintedBackground.join(',') === '248,250,252' && surface.bottomBorder === '1px solid rgb(226, 232, 240)', surface.background);
+  check(`${name}：可见文本对比度 ≥ 4.5`, surface.textCount > 0 && surface.failures.length === 0, `文本 ${surface.textCount}，最低 ${surface.minimum.toFixed(2)}；${JSON.stringify(surface.failures)}`);
 }
 
 async function checkStage2Focus(page, locator, name) {
@@ -919,6 +921,12 @@ async function checkLandingLayout(page, width) {
     const cards = Array.from(document.querySelectorAll('[aria-label="三端协同"] button'));
     const aligned = (a, b) => ['x', 'y', 'width', 'height'].every((key) => Math.abs(rect(a)[key] - rect(b)[key]) < 0.5);
     const textFits = (el, left, right) => {
+      if (el.title.endsWith('.docx')) {
+        const [prefix, suffix] = el.children;
+        return el.title === el.textContent && getComputedStyle(prefix).textOverflow === 'ellipsis' &&
+          getComputedStyle(prefix).overflow === 'hidden' && prefix.clientWidth > 0 && suffix.textContent.endsWith('.docx') &&
+          rect(prefix).left >= left && rect(suffix).right <= right && rect(prefix).right <= rect(suffix).left;
+      }
       const range = document.createRange();
       range.selectNodeContents(el);
       const bounds = range.getBoundingClientRect();
@@ -948,7 +956,8 @@ async function checkLandingLayout(page, width) {
         const newValue = other.lastElementChild.firstElementChild;
         return aligned(row, other) && aligned(row.firstElementChild, other.firstElementChild) &&
           aligned(row.lastElementChild, other.lastElementChild) && getComputedStyle(oldValue).fontSize === getComputedStyle(newValue).fontSize &&
-          textFits(oldValue, rect(row).left, center - 1) && textFits(newValue, center + 1, rect(other).right) &&
+          textFits(oldValue, rect(row).left, center - 1) && textFits(newValue, center + 1, rect(other.lastElementChild.lastElementChild).left - 8) &&
+          (i === 0 || i === rows.length - 1 || (rect(oldValue).right <= center - 28 && rect(newValue).left >= center + 28)) &&
           rect(oldValue).height <= rect(row).height && rect(newValue).height <= rect(other).height;
       }),
       cards: cards.length === 3 && cards.every((card, i) => fits(card) &&
@@ -1017,8 +1026,13 @@ async function checkScenarioGrid(page, width) {
           box.top === boxes[i - column].top && (!column || box.left > boxes[i - 1].right) &&
           (i < columns || box.top > boxes[i - columns].bottom) && Math.abs(box.height - boxes[0].height) < 0.5;
       }),
-      warnings: cards.every((card) => card.innerText.includes('最易踩坑') && card.scrollWidth <= card.clientWidth &&
-        card.lastElementChild.firstElementChild.getBoundingClientRect().width === 6),
+      warnings: cards.every((card) => {
+        const hint = getComputedStyle(card.lastElementChild);
+        const heading = getComputedStyle(card.firstElementChild.children[1]);
+        return card.innerText.includes('最易踩坑') && card.scrollWidth <= card.clientWidth && !/^0[1-9]/.test(card.innerText) &&
+          heading.fontSize === '18px' && heading.fontWeight === '700' && hint.borderLeftWidth === '2px' &&
+          hint.borderLeftColor === 'rgba(251, 191, 36, 0.7)' && hint.paddingLeft === '8px' && hint.backgroundColor === 'rgba(0, 0, 0, 0)';
+      }),
       footer: badges.map((li) => li.innerText).join('|'),
     };
   });
@@ -1041,14 +1055,19 @@ async function checkScenarioGrid(page, width) {
     'OOXML 原地无损写回|端侧离线 ONNX OCR|本地档案卡一键预填|原版空表基准校准|批量代修 + 防乱码汇总|隐形暗雷与方框打勾');
   await section.screenshot({ path: `${OUT}/stage2-${width}-grid.png` });
   const filters = section.getByRole('group', { name: '按场景筛选' });
-  for (const [label, digits] of [['评优资助', '1234'], ['毕业实践', '567'], ['学业深造', '89'], ['全部 9 类', '123456789']]) {
+  const groups = [
+    ['评优资助', ['aid', 'scholarship', 'merit', 'party']],
+    ['毕业实践', ['internship', 'graduate', 'thesis']],
+    ['学业深造', ['blind-review', 'academic']],
+  ];
+  for (const [label, names] of [...groups, ['全部 9 类', groups.flatMap(([, ids]) => ids)]]) {
     const filter = filters.getByRole('button', { name: label });
     await filter.click();
-    const numbers = await section.locator('[data-preset-id] .tabular-nums').allTextContents();
+    const presets = await section.locator('[data-preset-id]').evaluateAll(cards => cards.map(card => card.dataset.presetId));
     const active = await filter.evaluate((node) => node.getAttribute('aria-pressed') === 'true' &&
       getComputedStyle(node).borderRadius === '7px' && getComputedStyle(node).backgroundColor === 'rgb(255, 255, 255)' &&
       document.documentElement.scrollWidth <= innerWidth);
-    check(`${width} 筛选 ${label} 保留原编号、无横向溢出`, active && numbers.join('') === [...digits].map((n) => '0' + n).join(''));
+    check(`${width} 筛选 ${label} 保留预设顺序、无横向溢出`, active && presets.join('|') === names.map(name => `cn-uni-${name}-v1`).join('|'));
   }
 }
 
@@ -1140,15 +1159,16 @@ for (const [width, height] of [[1440, 900], [1280, 800], [390, 844], [1024, 900]
     const style = getComputedStyle(document.documentElement);
     return Object.fromEntries(['--bg', '--ink', '--accent', '--signal'].map((name) => [name, style.getPropertyValue(name).trim().toUpperCase()]));
   });
-  check('stage2 root 冷白 / 墨色 / 蓝 / 青色 tokens', tokens['--bg'] === '#F4F7FB' && tokens['--ink'] === '#0F172A' && tokens['--accent'] === '#2563EB' && tokens['--signal'] === '#06B6D4', JSON.stringify(tokens));
+  check('stage2 root 冷白 / 墨色 / 电光蓝 tokens', tokens['--bg'] === '#F7F9FC' && tokens['--ink'] === '#0F172A' && tokens['--accent'] === '#2563EB' && tokens['--signal'] === tokens['--accent'], JSON.stringify(tokens));
   const faviconHref = await page.locator('link[rel~="icon"]').first().getAttribute('href');
   const favicon = faviconHref ? await context.request.get(new URL(faviconHref, BASE).href) : null;
   check('stage2 favicon 为可访问的 /favicon.svg', Boolean(favicon && favicon.ok()) && new URL(faviconHref, BASE).pathname === '/favicon.svg' && /<svg\b/.test(await favicon.text()), faviconHref ?? '缺少 favicon');
   const figure = page.locator('[aria-label="首屏"] figure');
   const panel = await inspectStage2Surface(figure);
   const titleBar = await inspectStage2Surface(figure.locator(':scope > div').first());
-  check('Hero 对比卡白色外壳与石墨色标题栏', panel.background === 'rgb(255, 255, 255)' && titleBar.background === 'rgb(15, 23, 42)');
-  check('Hero 标题栏文字对比度 ≥ 4.5', titleBar.darkTextCount > 0 && titleBar.failures.length === 0, `最低 ${titleBar.minimum.toFixed(2)}`);
+  check('Hero 对比卡白色外壳与冷灰标题栏', panel.background === 'rgb(255, 255, 255)' && titleBar.background === 'rgb(248, 250, 252)' &&
+    titleBar.bottomBorder === '1px solid rgb(226, 232, 240)');
+  check('Hero 标题栏文字对比度 ≥ 4.5', titleBar.textCount > 0 && titleBar.failures.length === 0, `最低 ${titleBar.minimum.toFixed(2)}`);
   await page.getByRole('button', { name: /先用翻车样表试一把/ }).click();
   await waitStage2Diagnosis(page);
 
@@ -1177,13 +1197,13 @@ for (const [width, height] of [[1440, 900], [1280, 800], [390, 844], [1024, 900]
   const details = detailsButton.locator('xpath=../following-sibling::dl[1]');
   await page.waitForFunction(() => Array.from(document.querySelectorAll('[aria-label="问题清单"] button')).some((button) => button.textContent.trim() === '技术详情' && button.parentElement?.nextElementSibling?.matches('dl.technical-card')));
   check('stage2 技术详情按钮展开相邻 dl.technical-card', (await details.evaluate((node) => node.matches('dl.technical-card'))) && await details.isVisible() && await detailsButton.getAttribute('aria-expanded') === 'true');
-  await checkStage2Dark(details, 'stage2 技术详情');
+  await checkTechnicalSurface(details, 'stage2 技术详情');
   await checkStage2Focus(page, detailsButton, 'stage2 技术详情按钮键盘焦点清晰');
 
   const preview = page.locator('[aria-label="文档表格预览"]');
   await preview.locator('table').first().scrollIntoViewIfNeeded();
   const paper = await preview.evaluate((root) => {
-    const sheet = root.querySelector('.card-surface');
+    const sheet = root.querySelector('article');
     let tableBackground = '';
     for (let node = root.querySelector('table'); node; node = node.parentElement) {
       const background = getComputedStyle(node).backgroundColor;
@@ -1240,7 +1260,7 @@ for (const [width, height] of [[1440, 900], [1280, 800], [390, 844], [1024, 900]
   const diffButton = page.locator('button[aria-controls="edit-diff-body"]');
   await diffButton.click();
   await page.waitForFunction(() => document.querySelector('#edit-diff-body.technical-card li'));
-  await checkStage2Dark(page.locator('#edit-diff-body'), 'stage2 写回 XML diff');
+  await checkTechnicalSurface(page.locator('#edit-diff-body'), 'stage2 写回 XML diff');
   const changes = await page.locator('#edit-diff-body li').allTextContents();
   check('一键修复展开本次 4 处明细，含原值、写回值和文件名',
     (await diffButton.textContent()).trim() === '查看本次逐格改动明细（4 处）' &&
@@ -1320,7 +1340,7 @@ for (const [width, height] of [[1440, 900], [1280, 800], [390, 844], [1024, 900]
   check('stage2 reduce 修复后扫描隐藏、确认 / 得分动画均停用', reduceEffects.scanDisplay === 'none' && reduceEffects.starts.length === 0 && reduceEffects.running === 0, JSON.stringify(reduceEffects));
   await page.locator('button[aria-controls="edit-diff-body"]').click();
   await page.waitForFunction(() => document.querySelector('#edit-diff-body.technical-card li'));
-  await checkStage2Dark(page.locator('#edit-diff-body'), 'stage2 reduce 写回 XML diff');
+  await checkTechnicalSurface(page.locator('#edit-diff-body'), 'stage2 reduce 写回 XML diff');
   await page.screenshot({ path: `${OUT}/stage2-reduce-fixed-diff.png`, fullPage: false });
   await context.close();
 }

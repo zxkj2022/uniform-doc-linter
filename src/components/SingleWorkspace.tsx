@@ -9,7 +9,6 @@ import {
   FilePlus2,
   Loader2,
   Redo2,
-  ShieldCheck,
   Trash2,
   Undo2,
   Wrench,
@@ -201,14 +200,16 @@ export function SingleWorkspace({ source, pack, calibration, scene, sceneHint, o
     [change, draftStore, onSourceChange, result?.score],
   );
 
-  const runFix = async (): Promise<{ blob: Blob; fileName: string } | null> => {
+  const runFix = async (id?: string): Promise<{ blob: Blob; fileName: string } | null> => {
     if (!parsed || !result) return null;
+    // 按原始诊断 ID 取补丁，避免把界面打码后的值写回文档。
+    const target = id ? { ...result, diagnostics: result.diagnostics.filter(item => item.id === id) } : result;
     setFixing(true);
     try {
-      const confirmKeys = fixableCellKeys(result);
+      const confirmKeys = fixableCellKeys(target);
       const outcome = source.practice
-        ? await (await import('../core/realDemos')).fixPractice(parsed, result)
-        : await fixDocument(parsed, result);
+        ? await (await import('../core/realDemos')).fixPractice(parsed, target)
+        : await fixDocument(parsed, target);
       if (sourceRef.current.bytes !== source.bytes) return null;
       setPreviewDiagnostics(null);
       setConfirm({ nonce: Date.now(), keys: confirmKeys });
@@ -219,10 +220,9 @@ export function SingleWorkspace({ source, pack, calibration, scene, sceneHint, o
           fileName: outcome.fileName,
           bytes: outcome.bytes,
         },
-        '一键无损修复', diffsOf(outcome.applied),
+        id ? '修复此项' : '一键无损修复', diffsOf(outcome.applied),
       );
-      setStatus(`已无损修复 ${outcome.applied.length} 项 · 输出 ${outcome.fileName}`);
-      toast(`一键无损修复完成 · ${outcome.applied.length} 项`, 'success');
+      setStatus(null);
       return { blob: outcome.blob, fileName: outcome.fileName };
     } catch (fixError) {
       setStatus(fixError instanceof Error ? fixError.message : '修复失败');
@@ -256,7 +256,7 @@ export function SingleWorkspace({ source, pack, calibration, scene, sceneHint, o
         prefill ? '档案预填' : toggle ? '勾选点选' : '原地补填', outcome.diffs, !prefill,
       );
       if (prefill) setMobileTab('preview');
-      setStatus(prefill ? `已预填 ${outcome.diffs.length} 处，请核对浅青色单元格 · 本次文档仅留在内存，记得下载` : `已原地写回 ${outcome.diffs.length} 处 · 包结构校验通过`);
+      setStatus(prefill ? `已预填 ${outcome.diffs.length} 处，请核对浅蓝色单元格 · 本次文档仅留在内存，记得下载` : `已原地写回 ${outcome.diffs.length} 处 · 包结构校验通过`);
     } catch (editError) {
       setStatus(editError instanceof Error ? editError.message : '原地写回失败');
     } finally {
@@ -322,7 +322,7 @@ export function SingleWorkspace({ source, pack, calibration, scene, sceneHint, o
       setChange(restored);
       setDiffOpen(false);
       onSourceChange({ ...sourceRef.current, ...document });
-      setStatus(direction === 'undo' ? '已撤销上一步' : '已重做上一步');
+      setStatus(null);
       toast(direction === 'undo' ? '已撤销上一步' : '已重做上一步');
     },
     [change, onSourceChange, toast],
@@ -447,6 +447,39 @@ export function SingleWorkspace({ source, pack, calibration, scene, sceneHint, o
       </div>
     );
   }
+
+  const changeDetails = diffs.length > 0 && (
+    <div className="px-4 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-2">
+        <button type="button" onClick={() => setDiffOpen(open => !open)}
+          aria-expanded={diffOpen} aria-controls="edit-diff-body"
+          className="inline-flex min-h-9 items-center gap-1 text-xs font-medium text-ink hover:text-accent">
+          <ChevronDown className={`h-3.5 w-3.5 motion-safe:transition-transform ${diffOpen ? '' : '-rotate-90'}`} aria-hidden />
+          查看本次逐格改动明细（{diffs.length} 处）
+        </button>
+        {scoreBefore !== undefined && result && scoreBefore !== result.score && (
+          <span className="score-pop font-mono text-xs text-muted">{scoreBefore} → {result.score} 分</span>
+        )}
+      </div>
+      {diffOpen && (
+        <ul id="edit-diff-body" aria-label="XML 原地写回差异" tabIndex={0}
+          className="technical-card thin-scroll mb-1 max-h-72 divide-y divide-slate-200 overflow-y-auto px-3 font-mono text-xs leading-5">
+          {diffs.map((item, index) => (
+            <li key={`${item.coordinate}-${index}`} className="break-words py-2">
+              <div className="flex flex-wrap items-baseline gap-x-2 text-2xs text-muted">
+                <span>{item.source}</span>
+                <span className="font-semibold text-ink">{item.field}</span>
+                {item.coordinate && <span title={item.coordinate}>{humanizeCoordinate(item.coordinate, item.field)}：</span>}
+              </div>
+              <span className="text-slate-500"><span className="sr-only">原文：</span>{displayText(item.before) || '（空）'}</span>
+              <span className="mx-1.5 text-muted" aria-hidden>→</span>
+              <span className="font-medium text-pass"><span className="sr-only">写回：</span>{displayText(item.after) || '（空）'}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
 
   return (
     <div className="flex flex-col">
@@ -601,86 +634,9 @@ export function SingleWorkspace({ source, pack, calibration, scene, sceneHint, o
         </div>
       )}
 
-      {diffs.length > 0 && (
-        <div className="border-b border-pass/30 bg-pass/[0.06] px-4 py-3 sm:px-6">
-          <div className="flex flex-wrap items-center gap-3">
-            <p className="score-pop font-mono text-sm font-semibold tabular-nums text-pass sm:text-base">
-              合规评分{' '}
-              <span className="tabular">
-                {scoreBefore ?? result?.score ?? 0} → {result?.score ?? 0} 分
-              </span>
-              <span className="text-ink"> · 已无损修改 {diffs.length} 处</span>
-            </p>
-            {result?.passed && (
-              <span className="badge-pop inline-flex items-center gap-1.5 rounded-full bg-pass px-3 py-1 text-2xs font-semibold text-white">
-                <ShieldCheck className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
-                合规通关 · Word 打开零乱版
-              </span>
-            )}
-            <span className="text-2xs text-muted">双击左侧表格任意单元格可继续原地改字</span>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setDiffOpen((open) => !open)}
-            aria-expanded={diffOpen}
-            aria-controls="edit-diff-body"
-            className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-2xs font-medium text-ink transition-colors duration-150 hover:border-accent/40"
-          >
-            <ChevronDown
-              className={`h-3.5 w-3.5 text-muted transition-transform duration-150 ${
-                diffOpen ? '' : '-rotate-90'
-              }`}
-              strokeWidth={1.75}
-              aria-hidden
-            />
-            查看本次逐格改动明细（{diffs.length} 处）
-          </button>
-
-          {diffOpen && (
-            <ul id="edit-diff-body" aria-label="XML 原地写回差异" tabIndex={0} className="technical-card mt-2 max-h-64 space-y-2 overflow-y-auto p-3">
-              {diffs.map((item, index) => (
-                <li
-                  key={`${item.coordinate}-${index}`}
-                  className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 rounded-md border border-white/10 px-2.5 py-2 text-xs"
-                >
-                  <span className="rounded-md border border-white/10 px-2 py-0.5 text-2xs text-slate-300">
-                    {item.source}
-                  </span>
-                  <span className="break-all font-medium text-technical-ink">{item.field}</span>
-                  {item.coordinate && (
-                    <span className="break-all font-mono text-2xs text-slate-300" title={item.coordinate}>
-                      {humanizeCoordinate(item.coordinate, item.field)}：
-                    </span>
-                  )}
-                  <span className="break-all font-mono text-slate-300"><span className="sr-only">原文：</span>{displayText(item.before) || '（空）'}</span>
-                  <span className="text-slate-300" aria-hidden>
-                    →
-                  </span>
-                  <span className="break-all font-mono font-medium text-technical-signal">
-                    <span className="sr-only">写回：</span>{displayText(item.after) || '（空）'}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-
-          {status && <p className="mt-2 font-mono text-2xs text-muted">{status}</p>}
-        </div>
-      )}
-
-      {diffs.length === 0 && result?.passed && !busy && (
-        <div className="border-b border-pass/25 bg-pass/[0.05] px-4 py-2.5 sm:px-6">
-          <p className="flex items-center gap-2 text-xs font-medium text-pass">
-            <Check className="h-4 w-4" strokeWidth={2} aria-hidden />
-            这份表已经合规，可以直接下载提交。
-          </p>
-        </div>
-      )}
-
-      {diffs.length === 0 && status && (
-        <div className="border-b border-line bg-canvas px-4 py-2 sm:px-6">
-          <p className="font-mono text-2xs text-ink">{status}</p>
+      {status && (
+        <div role="status" className="border-b border-line bg-canvas px-4 py-2 sm:px-6">
+          <p className="break-words font-mono text-2xs text-ink">{displayText(status)}</p>
         </div>
       )}
 
@@ -760,7 +716,10 @@ export function SingleWorkspace({ source, pack, calibration, scene, sceneHint, o
               onEmbedPhoto={handleEmbedPhoto}
               blindTerms={blindTerms}
               onBlindTermsChange={setBlindTerms}
-              editing={editing}
+              editing={editing || busy || fixing}
+              onFix={id => void runFix(id)}
+              onDownload={() => void handleDownload()}
+              changeDetails={changeDetails}
               onPreviewChange={setPreviewDiagnostics}
               fadeNonce={fadeNonce}
               displayText={displayText}
