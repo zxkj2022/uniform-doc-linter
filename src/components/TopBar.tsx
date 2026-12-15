@@ -1,4 +1,5 @@
-import { SlidersHorizontal } from 'lucide-react';
+import { Moon, SlidersHorizontal, Sun } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { SCENARIO_PRESETS } from '../rules/presets';
 import { BrandLogo } from './BrandLogo';
 
