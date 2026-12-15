@@ -163,8 +163,6 @@ export function SingleWorkspace({ source, pack, calibration, scene, sceneHint, o
   const fixableCount = result?.autoFixableCount ?? 0;
   /** Discovery → fix → export is closed: hand the primary CTA to the download. */
   const fixCompleted = diffs.some(item => item.source === '自动修复') && fixableCount === 0;
-  const [scanNonce, setScanNonce] = useState(0);
-  useEffect(() => setScanNonce((value) => value + 1), [source]);
 
   /** 悬停预演：把命中的诊断换成「修复后文本」映射交给左侧表格。 */
   const previewMap = useMemo(() => {
@@ -463,7 +461,7 @@ export function SingleWorkspace({ source, pack, calibration, scene, sceneHint, o
       </div>
       {diffOpen && (
         <ul id="edit-diff-body" aria-label="XML 原地写回差异" tabIndex={0}
-          className="technical-card thin-scroll mb-1 max-h-72 divide-y divide-slate-200 overflow-y-auto px-3 font-mono text-xs leading-5">
+          className="technical-card thin-scroll mb-1 max-h-72 divide-y divide-line-strong overflow-y-auto px-3 font-mono text-xs leading-5">
           {diffs.map((item, index) => (
             <li key={`${item.coordinate}-${index}`} className="break-words py-2">
               <div className="flex flex-wrap items-baseline gap-x-2 text-2xs text-muted">
@@ -471,7 +469,7 @@ export function SingleWorkspace({ source, pack, calibration, scene, sceneHint, o
                 <span className="font-semibold text-ink">{item.field}</span>
                 {item.coordinate && <span title={item.coordinate}>{humanizeCoordinate(item.coordinate, item.field)}：</span>}
               </div>
-              <span className="text-slate-500"><span className="sr-only">原文：</span>{displayText(item.before) || '（空）'}</span>
+              <span className="text-muted"><span className="sr-only">原文：</span>{displayText(item.before) || '（空）'}</span>
               <span className="mx-1.5 text-muted" aria-hidden>→</span>
               <span className="font-medium text-pass"><span className="sr-only">写回：</span>{displayText(item.after) || '（空）'}</span>
             </li>
@@ -487,11 +485,11 @@ export function SingleWorkspace({ source, pack, calibration, scene, sceneHint, o
         <div className="col-span-2 flex min-w-0 items-center gap-1.5 sm:col-span-1">
           <p className="truncate font-medium text-ink lg:text-sm" title={displayText(source.fileName)}>{displayText(source.fileName)}</p>
           <button type="button" aria-label="更换文件" title="更换文件" onClick={() => onSourceChange(null)}
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-slate-100 hover:text-ink">
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-instrument hover:text-ink">
             <FilePlus2 className="h-4 w-4" aria-hidden />
           </button>
           {!source.practice && <button type="button" onClick={onOpenRules} aria-label={`改选场景 · ${sceneHint}`} title={`${sceneHint} · 改选场景`}
-            className="inline-flex max-w-[55%] shrink-0 items-center gap-1 rounded-full bg-blue-50 px-2.5 py-1 text-accent hover:bg-blue-100 max-sm:ml-auto">
+            className="inline-flex max-w-[55%] shrink-0 items-center gap-1 rounded-full bg-accent/5 px-2.5 py-1 text-accent hover:bg-accent/10 max-sm:ml-auto">
             <span className="truncate">{scene}</span><ChevronDown className="h-3 w-3 shrink-0" aria-hidden />
           </button>}
         </div>
@@ -502,17 +500,17 @@ export function SingleWorkspace({ source, pack, calibration, scene, sceneHint, o
           }
         }}>
           <button type="button" aria-expanded={toolsOpen} aria-controls="document-tools" onClick={() => setToolsOpen(!toolsOpen)}
-            className="flex min-h-9 items-center gap-1 rounded-lg px-1 font-medium text-slate-700 hover:bg-slate-100 sm:hidden">
+            className="flex min-h-9 items-center gap-1 rounded-lg px-1 font-medium text-ink hover:bg-instrument sm:hidden">
             更多工具 <Ellipsis className="h-4 w-4" aria-hidden />
           </button>
-          <div id="document-tools" className={`${toolsOpen ? 'grid' : 'hidden'} items-center text-slate-700 max-sm:absolute max-sm:left-0 max-sm:top-full max-sm:z-20 max-sm:mt-1 max-sm:w-64 max-sm:grid-cols-2 max-sm:gap-2 max-sm:rounded-xl max-sm:border max-sm:border-line max-sm:bg-white max-sm:p-3 max-sm:shadow-lg sm:flex sm:border-x sm:border-line sm:px-1 lg:px-3`}>
+          <div id="document-tools" className={`${toolsOpen ? 'grid' : 'hidden'} items-center text-ink max-sm:absolute max-sm:left-0 max-sm:top-full max-sm:z-20 max-sm:mt-1 max-sm:w-64 max-sm:grid-cols-2 max-sm:gap-2 max-sm:rounded-xl max-sm:border max-sm:border-line max-sm:bg-surface max-sm:p-3 max-sm:shadow-lg sm:flex sm:border-x sm:border-line sm:px-1 lg:px-3`}>
             {(['undo', 'redo'] as const).map(direction => {
               const undo = direction === 'undo';
               const label = undo ? '撤销上一步（Ctrl+Z）' : '重做上一步（Ctrl+Y）';
               const Icon = undo ? Undo2 : Redo2;
               return <button key={direction} type="button" aria-label={label} title={label} onClick={() => stepHistory(direction)}
                 disabled={!(undo ? canUndo : canRedo) || busy || fixing || editing}
-                className="inline-flex min-h-8 items-center justify-center gap-1.5 rounded-lg px-2 hover:bg-slate-100 disabled:text-slate-300">
+                className="inline-flex min-h-8 items-center justify-center gap-1.5 rounded-lg px-2 hover:bg-instrument disabled:text-muted/60">
                 <Icon className="h-4 w-4" aria-hidden /><span className="sm:max-xl:sr-only">{undo ? '撤销' : '重做'}</span>
               </button>;
             })}
@@ -522,7 +520,7 @@ export function SingleWorkspace({ source, pack, calibration, scene, sceneHint, o
             )}
             <TemplateCalibration {...calibration} compact />
             {!source.practice && <button type="button" onClick={handleDiscardDraft} aria-label="清空本地暂存" title="清空本地暂存（IndexedDB，只在本机）"
-              className="inline-flex min-h-8 items-center justify-center gap-1.5 rounded-lg px-2 text-muted hover:bg-slate-100 hover:text-error">
+              className="inline-flex min-h-8 items-center justify-center gap-1.5 rounded-lg px-2 text-muted hover:bg-instrument hover:text-error">
               <Trash2 className="h-4 w-4" aria-hidden /><span className="sm:hidden">清空暂存</span>
             </button>}
           </div>
@@ -668,7 +666,6 @@ export function SingleWorkspace({ source, pack, calibration, scene, sceneHint, o
             mobileTab === 'preview' ? 'flex' : 'hidden'
           } lg:flex`}
         >
-          <div key={scanNonce} className="inspection-scan" aria-hidden="true" />
           <div ref={setPrefillTarget} className="shrink-0 empty:hidden" />
           {parsed && displayResult ? (
             <TablePreview

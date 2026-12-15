@@ -126,7 +126,7 @@ export function TemplateHubModal({
       onCancel={onClose}
       aria-modal="true"
       aria-label="标准空表与避坑指南"
-      className="fixed inset-0 m-0 flex h-dvh max-h-none w-full max-w-none items-end justify-center bg-ink/40 p-0 backdrop:bg-transparent sm:items-center sm:p-4"
+      className="fixed inset-0 m-0 flex h-dvh max-h-none w-full max-w-none items-end justify-center bg-scrim/40 p-0 backdrop:bg-transparent sm:items-center sm:p-4"
     >
       <div className="card-surface flex max-h-[92dvh] w-full max-w-[1040px] flex-col overflow-hidden">
         <header className="flex items-center gap-2 border-b border-line px-4 py-3">
@@ -276,7 +276,7 @@ export function TemplateHubModal({
                   className="rounded-lg border border-line bg-surface px-3.5 py-3"
                 >
                   <div className="flex items-start gap-2">
-                    <span className="tabular mt-0.5 inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full bg-warning px-1 font-mono text-2xs font-medium text-white">
+                    <span className="tabular mt-0.5 inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full bg-warning px-1 font-mono text-2xs font-medium text-ink dark:text-surface">
                       {index + 1}
                     </span>
                     <div className="min-w-0">

@@ -62,11 +62,11 @@ export function ProfileActions({ dateFormat, parsed, disabled, onFill, prefillTa
   const ready = Object.keys(profile).length > 0;
   return <>
     <button type="button" aria-label="个人档案卡" title={`本地档案卡 · ${ready ? '已就绪' : '未填写'}`}
-      className="inline-flex min-h-8 items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-medium text-slate-700 hover:bg-slate-100"
+      className="inline-flex min-h-8 items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-medium text-ink hover:bg-instrument"
       onClick={() => { setError(''); setDraft(profile); }}>
       <ContactRound aria-hidden className="h-4 w-4 shrink-0" />
       {onFill ? <span className="sm:max-xl:sr-only">档案卡</span> : <span className="flex flex-wrap items-center gap-x-2">本地档案卡
-        <span className="inline-flex items-center gap-1 text-2xs font-normal text-muted"><span className={`h-1.5 w-1.5 rounded-full ${ready ? 'bg-pass' : 'bg-slate-300'}`} />{ready ? '已就绪' : '未填写'}</span>
+        <span className="inline-flex items-center gap-1 text-2xs font-normal text-muted"><span className={`h-1.5 w-1.5 rounded-full ${ready ? 'bg-pass' : 'bg-line-strong'}`} />{ready ? '已就绪' : '未填写'}</span>
       </span>}
     </button>
     {prefillTarget && onFill && edits.length > 0 && createPortal(
@@ -76,14 +76,14 @@ export function ProfileActions({ dateFormat, parsed, disabled, onFill, prefillTa
           一键无损预填基础信息（可撤销）
         </button>
       </div>, prefillTarget)}
-    {draft && <dialog ref={dialog} aria-labelledby="student-profile-title" className="fixed inset-x-0 bottom-0 top-auto m-0 max-h-none w-full max-w-none overflow-hidden rounded-t-2xl bg-surface p-0 text-ink shadow-drawer backdrop:bg-ink/25 sm:inset-0 sm:m-auto sm:max-w-[560px] sm:rounded-xl sm:border sm:border-line" onClose={() => setDraft(null)}>
+    {draft && <dialog ref={dialog} aria-labelledby="student-profile-title" className="fixed inset-x-0 bottom-0 top-auto m-0 max-h-none w-full max-w-none overflow-hidden rounded-t-2xl bg-surface p-0 text-ink shadow-drawer backdrop:bg-scrim/25 sm:inset-0 sm:m-auto sm:max-w-[560px] sm:rounded-xl sm:border sm:border-line" onClose={() => setDraft(null)}>
       <form autoComplete="off" className="flex max-h-[92dvh] flex-col" onSubmit={event => { event.preventDefault(); save(draft); }}>
         <header className="shrink-0 px-4 pt-3 sm:px-6 sm:pt-4">
           <div className="flex items-center justify-between">
             <h2 id="student-profile-title" className="text-base font-semibold">个人档案卡</h2>
             <button type="button" aria-label="关闭个人档案卡" onClick={() => dialog.current?.close()} className="rounded-md p-2 hover:bg-canvas"><X className="h-4 w-4" aria-hidden /></button>
           </div>
-          <p className="mt-2 flex items-center gap-2 rounded-lg border border-teal-100 bg-teal-50 px-3 py-2 text-xs font-medium text-teal-800">
+          <p className="mt-2 flex items-center gap-2 rounded-lg border border-pass/20 bg-pass/5 px-3 py-2 text-xs font-medium text-pass">
             <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden />仅存本机浏览器，零上传
           </p>
         </header>

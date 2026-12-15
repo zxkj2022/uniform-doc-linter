@@ -581,7 +581,7 @@ export function AffairsWorkspace({
             </div>
           </div>
           {(inputMode === 'file' || noticeText) && <>
-          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">
             <span className="text-xs font-medium text-ink">通知原文</span>
             <button
               type="button"
@@ -644,13 +644,13 @@ export function AffairsWorkspace({
           <div className="flex items-center gap-2">
             <SlidersHorizontal className="h-4 w-4 text-accent" strokeWidth={1.75} aria-hidden />
             <h2 className="text-sm font-semibold text-ink">识别出的检查要求</h2>
-            <span className="tabular ml-auto font-mono text-xs text-slate-600">
+            <span className="tabular ml-auto font-mono text-xs text-muted">
               已选 {enabledCount + itemCount} 条
             </span>
           </div>
 
           {compiled.suggestedPresetId && (
-            <p className="mt-3 flex flex-wrap items-center gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+            <p className="mt-3 flex flex-wrap items-center gap-2 rounded-lg bg-canvas px-3 py-2 text-xs text-muted">
               识别场景 · {getPresetById(compiled.suggestedPresetId)?.scenario}
               {compiled.suggestedPresetId !== basePresetId && (
                 <button type="button" onClick={() => onPresetChange(compiled.suggestedPresetId!)} className="font-medium text-accent hover:underline">切换到此预设</button>
@@ -660,7 +660,7 @@ export function AffairsWorkspace({
           {!noticeText.trim() ? (
             <section className="mt-5 text-xs" aria-label="四维编译示例">
               <h3 className="font-medium text-ink">编译示例</h3>
-              <p className="mt-2 rounded-lg bg-slate-50 px-3 py-3 leading-6 text-slate-600">“请专业排名前 10% 的同学于 10 月 19 日 17:00 前提交申请表和成绩单，出生年月统一写成 YYYY.MM。”</p>
+              <p className="mt-2 rounded-lg bg-canvas px-3 py-3 leading-6 text-muted">“请专业排名前 10% 的同学于 10 月 19 日 17:00 前提交申请表和成绩单，出生年月统一写成 YYYY.MM。”</p>
               <dl className="mt-2 divide-y divide-line">
                 {[
                   ['格式规范', '出生年月统一为 YYYY.MM'],
@@ -669,7 +669,7 @@ export function AffairsWorkspace({
                   ['材料清单', '申请表、成绩单'],
                 ].map(([label, example]) => (
                   <div key={label} className="flex items-baseline gap-5 py-3">
-                    <dt className="shrink-0 font-medium text-ink">{label}</dt><dd className="text-slate-600">{example}</dd>
+                    <dt className="shrink-0 font-medium text-ink">{label}</dt><dd className="text-muted">{example}</dd>
                   </div>
                 ))}
               </dl>
@@ -730,34 +730,34 @@ export function AffairsWorkspace({
 
           {noticeText.trim() && (
             <div className="mt-4 space-y-2" aria-label="通知要点确认">
-              <p className="text-xs leading-5 text-slate-600">勾选要分享的提醒，点击文字可微调。以下要点只供核对，不参与评分。</p>
+              <p className="text-xs leading-5 text-muted">勾选要分享的提醒，点击文字可微调。以下要点只供核对，不参与评分。</p>
               {CHECKLIST_GROUPS.map(({ key, label }) => {
                 const values = compiled.checklist[key];
                 if (key === 'other' && !values.length) return null;
                 return (
-                  <section key={key} aria-label={label} className="rounded-xl border border-slate-200 bg-white p-3">
+                  <section key={key} aria-label={label} className="rounded-xl border border-line bg-surface p-3">
                     <h3 className="flex items-center justify-between gap-2 text-xs font-semibold text-ink">
                       {label}
-                      <span className="font-mono font-normal tabular-nums text-slate-500">{checklist[key].length} / {values.length}</span>
+                      <span className="font-mono font-normal tabular-nums text-muted">{checklist[key].length} / {values.length}</span>
                     </h3>
                     {key === 'dates' && values.some((item) => /申请时间|签名|签字/.test(item)) && (
-                      <p className="mt-2 rounded-md bg-blue-50 px-2 py-1 text-xs text-blue-800">校对提醒 · 请核对表中申请和签字日期</p>
+                      <p className="mt-2 rounded-md bg-accent/5 px-2 py-1 text-xs text-accent">校对提醒 · 请核对表中申请和签字日期</p>
                     )}
-                    {!values.length && <p className="mt-2 text-xs text-slate-500">未识别到明确要求</p>}
+                    {!values.length && <p className="mt-2 text-xs text-muted">未识别到明确要求</p>}
                     {values.map((value, index) => {
                       const id = `${key}-${index}`;
                       const name = `${label}第 ${index + 1} 项`;
                       const text = edits[id] ?? value;
                       return (
                         <div key={id} className="mt-1.5 flex min-w-0 items-start gap-2">
-                          <input type="checkbox" className="mt-2 shrink-0 accent-blue-600" aria-label={`分享${name}`} checked={!omitted.includes(id)}
+                          <input type="checkbox" className="mt-2 shrink-0 accent-accent" aria-label={`分享${name}`} checked={!omitted.includes(id)}
                             onChange={(event) => {
                               setApplyStatus(null);
                               setOmitted(event.target.checked ? omitted.filter((item) => item !== id) : [...omitted, id]);
                             }} />
                           <textarea value={text} rows={Math.ceil(text.length / 25) || 1} maxLength={80} aria-label={name}
                             onChange={(event) => { setApplyStatus(null); setEdits({ ...edits, [id]: event.target.value }); }}
-                            className="min-w-0 flex-1 resize-none [field-sizing:content] rounded-md border border-transparent bg-slate-50 px-2 py-1 text-xs leading-5 text-slate-700 hover:border-slate-200 focus:border-accent focus:bg-white" />
+                            className="min-w-0 flex-1 resize-none [field-sizing:content] rounded-md border border-transparent bg-canvas px-2 py-1 text-xs leading-5 text-ink hover:border-line focus:border-accent focus:bg-surface" />
                         </div>
                       );
                     })}
@@ -914,13 +914,13 @@ export function AffairsWorkspace({
                 <>
                   <img src={qrDataUrl} alt="本院专属自查链接二维码" width={168} height={168}
                     className="mx-auto mt-2 block h-[168px] w-[168px] rounded-md bg-white p-1" />
-                  <button type="button" className="mx-auto mt-1 block rounded-lg px-3 py-2 text-xs font-medium text-accent hover:bg-blue-50"
+                  <button type="button" className="mx-auto mt-1 block rounded-lg px-3 py-2 text-xs font-medium text-accent hover:bg-accent/5"
                     onClick={() => projection.current?.showModal()}>放大投影</button>
-                  <dialog ref={projection} aria-label="二维码投影" className="m-auto max-h-[96dvh] max-w-[96vw] rounded-xl bg-white p-4 shadow-drawer backdrop:bg-ink/60"
+                  <dialog ref={projection} aria-label="二维码投影" className="m-auto max-h-[96dvh] max-w-[96vw] rounded-xl bg-surface p-4 shadow-drawer backdrop:bg-scrim/60"
                     onClick={event => { if (event.target === event.currentTarget) projection.current?.close(); }}>
                     <div className="flex items-center justify-between gap-4 text-sm text-ink">
                       <strong>{collegeLabel || '本院'} · 扫码进入学生自查</strong>
-                      <button type="button" className="shrink-0 rounded-md px-3 py-2 text-xs hover:bg-slate-100" onClick={() => projection.current?.close()}>关闭投影</button>
+                      <button type="button" className="shrink-0 rounded-md px-3 py-2 text-xs hover:bg-instrument" onClick={() => projection.current?.close()}>关闭投影</button>
                     </div>
                     <img src={qrDataUrl} alt="放大的学生自查二维码" className="mx-auto size-[min(84vw,78dvh)]" />
                   </dialog>
@@ -1187,10 +1187,10 @@ export function AffairsWorkspace({
         )}
 
         {busy && (
-          <p className="mt-4 flex items-center gap-2 text-2xs text-muted">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.75} aria-hidden />
+          <div className="mt-4 text-2xs text-muted" role="status">
             正在本地终审 {files.length} 份材料…
-          </p>
+            <div role="progressbar" aria-label="批量终审" className="task-progress mt-2" />
+          </div>
         )}
 
         <p className="mt-4 text-2xs leading-relaxed text-muted">

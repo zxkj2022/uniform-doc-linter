@@ -86,7 +86,7 @@ export function RosterExportPanel({ items, pack, onClose }: RosterExportPanelPro
       role="dialog"
       aria-modal="true"
       aria-label="一键汇总成学工花名册"
-      className="fixed inset-0 z-50 flex items-end justify-center bg-ink/40 p-0 sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-scrim/40 p-0 sm:items-center sm:p-4"
     >
       <div className="card-surface flex max-h-[92dvh] w-full max-w-[980px] flex-col overflow-hidden">
         <div className="flex items-center gap-2 border-b border-line px-4 py-3">

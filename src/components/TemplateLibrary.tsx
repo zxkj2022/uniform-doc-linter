@@ -182,12 +182,12 @@ export function TemplateLibrary({ onCalibrate, onLoad }: {
                   {onLoad ? '载入自查' : '设为校准空表'}
                 </Button>
                 <button type="button" disabled={!!pending} aria-label="下载空表" title="下载空表" onClick={() => void open(item, 'download')}
-                  className="grid h-9 w-9 place-items-center rounded-lg border border-line text-slate-600 hover:bg-slate-100 sm:h-8 sm:w-8">
+                  className="grid h-9 w-9 place-items-center rounded-lg border border-line text-muted hover:bg-instrument sm:h-8 sm:w-8">
                   <Download className="h-4 w-4" strokeWidth={1.75} aria-hidden />
                 </button>
                 <div className="relative">
                   <button type="button" disabled={!!pending} aria-expanded={menu?.id === item.arcname} aria-label="更多操作" title="更多操作"
-                    className="grid h-9 w-9 place-items-center rounded-lg text-slate-600 hover:bg-slate-100 aria-expanded:bg-slate-100 sm:h-8 sm:w-8"
+                    className="grid h-9 w-9 place-items-center rounded-lg text-muted hover:bg-instrument aria-expanded:bg-instrument sm:h-8 sm:w-8"
                     onClick={({ currentTarget }) => {
                       lastTrigger.current = currentTarget;
                       const { bottom } = currentTarget.getBoundingClientRect();
@@ -196,7 +196,7 @@ export function TemplateLibrary({ onCalibrate, onLoad }: {
                     }}>
                     {pending === item.arcname ? <Loader2 className="h-4 w-4 animate-spin" aria-label="加载中" /> : <Ellipsis className="h-5 w-5" aria-hidden />}
                   </button>
-                  {menu?.id === item.arcname && <div className={`absolute right-0 z-20 flex w-36 flex-col rounded-xl border border-line bg-white p-1.5 text-xs shadow-lg [&>button]:rounded-md [&>button]:px-3 [&>button]:py-2.5 [&>button]:text-left [&>button:hover]:bg-slate-100 ${menu.above ? 'bottom-full mb-1' : 'top-full mt-1'}`}>
+                  {menu?.id === item.arcname && <div className={`absolute right-0 z-20 flex w-36 flex-col rounded-xl border border-line bg-surface p-1.5 text-xs shadow-lg [&>button]:rounded-md [&>button]:px-3 [&>button]:py-2.5 [&>button]:text-left [&>button:hover]:bg-instrument ${menu.above ? 'bottom-full mb-1' : 'top-full mt-1'}`}>
                     {onLoad && <button type="button" onClick={() => void open(item, 'calibrate')}>设为校准空表</button>}
                     <button type="button" onClick={() => void open(item, 'preview')}>预览结构</button>
                   </div>}

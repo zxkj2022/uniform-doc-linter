@@ -262,8 +262,10 @@ export function NoticeImport({ onText, noticeText, mode, onModeChange }: {
         </div>
       )}
       {feedback && !(mode === 'file' && preview) && (
-        <div role={feedback.kind === 'error' ? 'alert' : 'status'} className={`tabular-nums break-words ${feedback.kind === 'error' ? 'text-error' : 'text-slate-700'}`}>
-          {recognizing && <progress aria-label="本地 OCR 进度" value={feedback.progress} max={feedback.total} className="mb-2 mt-4 block h-1 w-full accent-accent" />}
+        <div role={feedback.kind === 'error' ? 'alert' : 'status'} className={`tabular-nums break-words ${feedback.kind === 'error' ? 'text-error' : 'text-ink'}`}>
+          {recognizing && <div className="task-progress mb-2 mt-4">
+            <progress aria-label="本地 OCR 进度" value={feedback.progress} max={feedback.total} className="block h-full w-full accent-accent" />
+          </div>}
           <span className={recognizing ? 'font-mono' : ''}>{feedback.text}</span>
           {feedback.kind === 'error' && preview && !expanded && (
             <p className="text-muted">

@@ -4,6 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#F7F9FC" />
+    <script>
+      try {
+        if (localStorage.getItem('uniform-theme') === 'dark') {
+          document.documentElement.dataset.theme = 'dark';
+          document.querySelector('meta[name="theme-color"]').content = '#0B1120';
+        }
+      } catch { /* 禁用本地存储时仍可使用默认主题。 */ }
+    </script>
     <meta
       name="description"
       content="UniForm · 格度 — 大学四年 Word 表格的纯本地格式质检与无损修复工作台：学生自查、班委批审、学工部定标准发全院。文件不出本机。"

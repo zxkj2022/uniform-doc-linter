@@ -1,13 +1,12 @@
 import { useId } from 'react';
 
 interface BrandLogoProps {
-  variant?: 'light' | 'dark';
   size?: number;
 }
 
-export function BrandLogo({ size = 28, variant = 'light' }: BrandLogoProps) {
+export function BrandLogo({ size = 28 }: BrandLogoProps) {
   const gradId = `brand-gradient-${useId()}`;
-  const gridColor = variant === 'dark' ? '#F1F5F9' : '#0F172A';
+  const gridColor = 'var(--ink)';
 
   return (
     <svg
@@ -22,7 +21,7 @@ export function BrandLogo({ size = 28, variant = 'light' }: BrandLogoProps) {
       <defs>
         <linearGradient id={gradId} x1="58" y1="42" x2="90" y2="12" gradientUnits="userSpaceOnUse">
           <stop offset="0%" stopColor="#2563EB" />
-          <stop offset="100%" stopColor="#60A5FA" />
+          <stop offset="100%" stopColor="var(--cyan)" />
         </linearGradient>
       </defs>
       <path d="M19 18H46V44A8 8 0 0 1 38 52H12V25A7 7 0 0 1 19 18Z" fill={gridColor} />

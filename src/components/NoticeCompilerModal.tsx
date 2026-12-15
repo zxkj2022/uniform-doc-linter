@@ -146,7 +146,7 @@ export function NoticeCompilerModal({
   return (
     <dialog ref={dialogRef} aria-label="导入通知生成标准" onCancel={onClose}
       onClick={event => { if (event.target === event.currentTarget) onClose(); }}
-      className="m-auto max-h-none w-full max-w-[1120px] bg-transparent p-0 shadow-drawer backdrop:bg-ink/25">
+      className="m-auto max-h-none w-full max-w-[1120px] bg-transparent p-0 shadow-drawer backdrop:bg-scrim/25">
       <div className="flex h-dvh flex-col bg-canvas sm:h-[min(90dvh,840px)] sm:rounded-xl sm:border sm:border-line">
         <header className="flex items-start gap-3 border-b border-line px-4 py-3 sm:px-6">
           <FileCode2 className="mt-0.5 h-5 w-5 shrink-0 text-ink" strokeWidth={1.5} aria-hidden />

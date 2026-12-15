@@ -42,10 +42,10 @@ export function TemplateCalibration({ baseline, onChange, onOpenLibrary, compact
     <div ref={root} aria-label="空表校准" role="group" className={`${inToolsMenu ? 'sm:relative' : 'relative'} min-w-0 text-xs text-muted`}
       onKeyDown={event => { if (open && event.key === 'Escape') { event.stopPropagation(); setOpen(false); root.current?.querySelector('button')?.focus(); } }}>
       <button type="button" aria-expanded={open} aria-label={compact ? '基准校准' : '原版空表校准'} title={baseline ? `已校准 · ${baseline.fileName}` : '基准校准'}
-        className="inline-flex min-h-8 items-center justify-center gap-1.5 rounded-lg px-2 font-medium text-slate-700 hover:bg-slate-100" onClick={() => setOpen(!open)}>
+        className="inline-flex min-h-8 items-center justify-center gap-1.5 rounded-lg px-2 font-medium text-ink hover:bg-instrument" onClick={() => setOpen(!open)}>
         <ScanLine aria-hidden className="h-4 w-4 shrink-0" />
         {compact ? <span className="sm:max-xl:sr-only">基准校准</span> : <span className="flex flex-wrap items-center gap-x-2">原版空表校准
-          <span className="inline-flex items-center gap-1 text-2xs font-normal text-muted"><span className={`h-1.5 w-1.5 rounded-full ${baseline ? 'bg-pass' : 'bg-slate-300'}`} />{baseline ? '已就绪' : '未填写'}</span>
+          <span className="inline-flex items-center gap-1 text-2xs font-normal text-muted"><span className={`h-1.5 w-1.5 rounded-full ${baseline ? 'bg-pass' : 'bg-line-strong'}`} />{baseline ? '已就绪' : '未填写'}</span>
         </span>}
       </button>
       <div className={`${open ? 'flex' : 'hidden'} absolute top-full z-30 mt-1 w-56 flex-col items-start gap-1 rounded-xl border border-line bg-surface p-3 shadow-lg ${placement}`}>

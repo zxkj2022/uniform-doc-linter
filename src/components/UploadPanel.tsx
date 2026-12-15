@@ -339,7 +339,7 @@ export function UploadPanel({
           {isBatch && (
             <div className="mt-4 grid items-center gap-3 sm:flex sm:justify-between max-sm:[&>div>button]:w-full">
               <button type="button" onClick={onLoadDemo} disabled={busy}
-                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-line px-3 text-xs font-medium text-slate-700 hover:bg-surface disabled:opacity-60 max-sm:w-full">
+                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-line px-3 text-xs font-medium text-ink hover:bg-surface disabled:opacity-60 max-sm:w-full">
                 <FolderArchive className="h-4 w-4 shrink-0" aria-hidden />
                 载入模拟全班样表包（7 份材料含花名册）
               </button>

@@ -1,15 +1,19 @@
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
+  darkMode: ['selector', '[data-theme="dark"]'],
   theme: {
     extend: {
       colors: {
         canvas: 'rgb(var(--bg-rgb) / <alpha-value>)',
         surface: 'rgb(var(--surface-rgb) / <alpha-value>)',
         ink: 'rgb(var(--ink-rgb) / <alpha-value>)',
+        scrim: 'rgb(var(--shadow-rgb) / <alpha-value>)',
         muted: 'rgb(var(--muted-rgb) / <alpha-value>)',
         subtle: 'rgb(var(--subtle-rgb) / <alpha-value>)',
-        line: 'rgb(var(--border-rgb) / calc(var(--border-alpha) * <alpha-value>))',
+        line: 'rgb(var(--border-rgb) / <alpha-value>)',
+        instrument: 'rgb(var(--instrument-rgb) / <alpha-value>)',
+        'line-strong': 'rgb(var(--line-strong-rgb) / <alpha-value>)',
         accent: 'rgb(var(--accent-rgb) / <alpha-value>)',
         'accent-hover': 'rgb(var(--accent-hover-rgb) / <alpha-value>)',
         signal: 'rgb(var(--signal-rgb) / <alpha-value>)',
@@ -22,6 +26,12 @@ export default {
         error: 'rgb(var(--error-rgb) / <alpha-value>)',
         warning: 'rgb(var(--warning-rgb) / <alpha-value>)',
       },
+      textColor: {
+        accent: 'var(--signal-ink)',
+        error: 'var(--error-ink)',
+        warning: 'var(--warning-ink)',
+        pass: 'var(--pass-ink)',
+      },
       fontFamily: {
         sans: [
           '"Helvetica Neue"',
@@ -29,6 +39,7 @@ export default {
           '"PingFang SC"',
           '"Hiragino Sans GB"',
           '"Noto Sans SC"',
+          '"Noto Sans CJK SC"',
           '"Source Han Sans SC"',
           '"Microsoft YaHei"',
           'sans-serif',
@@ -40,22 +51,22 @@ export default {
       },
       borderRadius: {
         sm: '0.375rem',
-        DEFAULT: '0.625rem',
-        md: '0.625rem',
-        lg: '1rem',
-        xl: '1rem',
+        DEFAULT: '0.5rem',
+        md: '0.375rem',
+        lg: '0.5rem',
+        xl: '0.75rem',
         '2xl': '1rem',
       },
       boxShadow: {
-        panel: '0 1px 2px 0 rgb(var(--ink-rgb) / 0.04)',
-        card: '0 1px 2px 0 rgb(var(--ink-rgb) / 0.05), 0 8px 24px -20px rgb(var(--ink-rgb) / 0.18)',
-        lift: '0 2px 4px -1px rgb(var(--ink-rgb) / 0.06), 0 16px 36px -20px rgb(var(--ink-rgb) / 0.28)',
-        drawer: '-16px 0 40px -20px rgb(var(--ink-rgb) / 0.22)',
+        panel: '0 1px 2px 0 rgb(var(--shadow-rgb) / 0.04)',
+        card: '0 1px 2px 0 rgb(var(--shadow-rgb) / 0.05), 0 8px 24px -20px rgb(var(--shadow-rgb) / 0.18)',
+        lift: '0 2px 4px -1px rgb(var(--shadow-rgb) / 0.06), 0 16px 36px -20px rgb(var(--shadow-rgb) / 0.28)',
+        drawer: '-16px 0 40px -20px rgb(var(--shadow-rgb) / 0.22)',
       },
       transitionProperty: {
         DEFAULT: 'transform, opacity',
         all: 'transform, opacity',
-        colors: 'transform, opacity',
+        colors: 'color, background-color, border-color, fill, stroke',
         shadow: 'transform, opacity',
       },
       animation: {
