@@ -70,9 +70,9 @@ describe('隐藏 Word 信息 · 作者属性', () => {
     }
   });
 
-  it('空白、同名自定义字段及缺少 core.xml 均不报错，普通示例仍为 60 分', async () => {
+  it('空白、同名自定义字段及缺少 core.xml 均不报错，含出生具体日示例仍为 52 分', async () => {
     const sample = await generateDemoSample(1);
-    expect((await inspectBytesDeep(sample.bytes, sample.fileName, scholarshipRulePack)).result.score).toBe(60);
+    expect((await inspectBytesDeep(sample.bytes, sample.fileName, scholarshipRulePack)).result.score).toBe(52);
     const zip = await JSZip.loadAsync(sample.bytes);
     zip.file(CORE, coreXml(' 　', '\n'));
     for (const bytes of [await pack(zip), await pack(zip.remove(CORE))]) {

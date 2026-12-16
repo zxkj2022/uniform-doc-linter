@@ -26,16 +26,17 @@ const samples = [
 const read = (file: string) => new Uint8Array(readFileSync(join('public/template-library', file)));
 
 describe('本次逐格改动明细', () => {
-  it('自动修复记录三格原文和坐标及一次改名，复检后无重复改动', async () => {
+  it('自动修复民族、政治面貌和文件名，保留出生具体日且复检后无重复改动', async () => {
     const { bytes, fileName } = await generateDemoSample(1);
     const { parsed, result } = await inspectBytes(bytes, fileName, pack);
     const fixed = await fixDocument(parsed, result);
     const after = await inspectBytes(fixed.bytes, fixed.fileName, pack);
-    expect([result.score, after.result.score]).toEqual([60, 100]);
+    expect([result.score, after.result.score]).toEqual([52, 88]);
+    expect(after.result.fields.birthYearMonth.value).toBe('2005/9/15');
+    expect(after.result.diagnostics.find(d => d.code === 'DATE_IRREGULAR')?.autoFixable).toBe(false);
     expect(diffsOf(fixed.applied)).toEqual([
       { source: '自动修复', field: '民族', coordinate: 'Table 1 · R1C8', before: '汉', after: '汉族' },
       { source: '自动修复', field: '政治面貌', coordinate: 'Table 1 · R2C4', before: '团员', after: '共青团员' },
-      { source: '自动修复', field: '出生年月', coordinate: 'Table 1 · R1C6', before: '2005/9/15', after: '2005年09月' },
       { source: '自动修复', field: '文件命名', coordinate: '', before: fileName, after: fixed.fileName },
     ]);
     expect(diffsOf((await fixDocument(after.parsed, after.result)).applied)).toEqual([]);

@@ -282,7 +282,9 @@ export function humanizeDiagnostic(diagnostic: Diagnostic, pack: RulePack): Huma
     case 'DATE_STYLE_MISMATCH':
       if (diagnostic.expected.endsWith('月') && diagnostic.originalValue.includes('/')) {
         return build('出生年月多写了具体日期', `你写的是「${diagnostic.originalValue}」，这一栏只需写到月份`,
-          `点一下「一键修复」，会统一成「${diagnostic.expected}」`);
+          diagnostic.autoFixable
+            ? `点一下「一键修复」，会统一成「${diagnostic.expected}」`
+            : `此日期包含具体日，系统不会自动删除；请人工确认是否只保留年月`);
       }
       return build(
         '日期写法和其他人不一样',
@@ -295,8 +297,12 @@ export function humanizeDiagnostic(diagnostic: Diagnostic, pack: RulePack): Huma
     case 'DATE_IRREGULAR':
       return build(
         '日期写得不规范',
-        `你写的是${quoted(diagnostic.originalValue)}，这一栏只要求写到年月，而且不能夹空格或用斜杠`,
-        `点一下「一键修复」，会改成「${diagnostic.expected}」`,
+        diagnostic.autoFixable
+          ? `你写的是${quoted(diagnostic.originalValue)}，这一栏只要求写到年月，而且不能夹空格或用斜杠`
+          : `你写的是${quoted(diagnostic.originalValue)}，里面有已填写的具体日；自动改成年月会丢失信息`,
+        diagnostic.autoFixable
+          ? `点一下「一键修复」，会改成「${diagnostic.expected}」`
+          : '请对照原始材料人工确认日期精度后再修改，系统不会自动删除具体日',
       );
 
     case 'DATE_UNPARSEABLE':

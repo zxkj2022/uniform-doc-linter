@@ -251,6 +251,10 @@ export function BatchWorkspace({
       calibers: crossAudit.calibers.map(group => ({ ...group,
         outliers: group.outliers.map(o => ({ ...o, students: o.students.map(hide) })),
       })),
+      studentIds: crossAudit.studentIds.map(group => ({ ...group, students: group.students.map(hide) })),
+      structures: crossAudit.structures.map(group => ({ ...group,
+        outliers: group.outliers.map(outlier => ({ ...outlier, students: outlier.students.map(hide) })),
+      })),
     };
   }, [crossAudit, masked]);
   const reviewMembers = useMemo<ReviewMember[]>(
@@ -277,7 +281,7 @@ export function BatchWorkspace({
   const pending = archive && buildPendingReminder(items, rosterDiff.missing);
   const pendingCount = pending?.count ?? stats.rejected;
   function withReview(message: string, audit: typeof crossAudit) {
-    const extra = reviewReminder(includeCaliber ? audit.calibers : [], includeSimilar ? audit.plagiarism : []);
+    const extra = reviewReminder(includeCaliber ? audit.calibers : [], includeSimilar ? audit.plagiarism : [], audit.studentIds, audit.structures);
     return extra ? `${message}\n\n${extra}` : message;
   }
   const rejectMessage = withReview(pending?.message ?? buildRejectMessage(items, { ...crossAudit, plagiarism: [] }, rosterDiff.missing), crossAudit);
@@ -309,13 +313,26 @@ export function BatchWorkspace({
   const { duplicates } = displayRosterDiff;
   const activeCaliber = calibers.find(group => group.key === focusKey);
   const activeDuplicate = duplicates.find(group => group.ids[0] === focusKey);
-  const focusedIds = activeCaliber?.outliers.flatMap(o => o.students.map(s => s.id)) ?? activeDuplicate?.ids;
+  const activeStudentId = displayCrossAudit.studentIds.find((group, index) => focusKey === `student-id-${group.kind}-${index}`);
+  const activeStructure = displayCrossAudit.structures.flatMap((group, index) => group.outliers.map((outlier, outlierIndex) => ({
+    key: `structure-${index}-${outlierIndex}`,
+    outlier,
+  }))).find(({ key }) => key === focusKey)?.outlier;
+  const focusedIds = activeCaliber?.outliers.flatMap(o => o.students.map(s => s.id))
+    ?? activeDuplicate?.ids
+    ?? activeStudentId?.students.map(student => student.id)
+    ?? activeStructure?.students.map(student => student.id);
+  const focusLabel = activeCaliber ? `${activeCaliber.fieldName}偏离`
+    : activeDuplicate ? '疑似多版本'
+    : activeStudentId ? `学号${activeStudentId.kind === 'length' ? '长度' : '前缀'}待核对`
+    : activeStructure ? '表格结构偏离' : '';
   const visible = displayItems.filter(item => focusedIds ? focusedIds.includes(item.id) : filter === 'all' || !item.result?.passed);
   const toggleFocus = (key: string) => {
     setFilter('all');
     setFocusKey(focusKey === key ? '' : key);
   };
-  const hasPerspective = calibers.length + plagiarism.length + duplicates.length > 0;
+  const hasPerspective = calibers.length + plagiarism.length + duplicates.length
+    + displayCrossAudit.studentIds.length + displayCrossAudit.structures.length > 0;
   const fixableCount = useMemo(
     () => items.filter((item) => (item.result?.autoFixableCount ?? 0) > 0).length,
     [items],
@@ -323,7 +340,8 @@ export function BatchWorkspace({
   /** 需退回本人补填的份数 = 需退回修改份数 - 可自动修复份数。 */
   const needManualCount = Math.max(0, stats.rejected - fixableCount);
   /** 三 Tab 的计数徽章：跨文件风控 / 花名册对账 / 群催改清单。 */
-  const riskCount = displayCrossAudit.collisions.length + displayCrossAudit.plagiarism.length;
+  const riskCount = displayCrossAudit.collisions.length + displayCrossAudit.plagiarism.length
+    + displayCrossAudit.studentIds.length + displayCrossAudit.structures.length;
   const rosterIssueCount = displayRosterDiff.missing.length + displayRosterDiff.duplicates.length;
 
   /**
@@ -542,10 +560,25 @@ export function BatchWorkspace({
           <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 rounded-2xl px-4 py-3 text-xs text-muted [&::-webkit-details-marker]:hidden">
             <ScanLine className="h-4 w-4 text-accent" aria-hidden />
             <span className="font-semibold text-ink">班级横向透视</span>
-            <span className="text-2xs">{[calibers.length && `${calibers.length} 项口径偏离`, plagiarism.length && `${plagiarism.length} 对长文雷同`, duplicates.length && `${duplicates.length} 组多版本`].filter(Boolean).join(' · ')}</span>
+            <span className="text-2xs">{[calibers.length && `${calibers.length} 项口径偏离`, plagiarism.length && `${plagiarism.length} 对长文雷同`, displayCrossAudit.studentIds.length && `${displayCrossAudit.studentIds.length} 项学号证据`, displayCrossAudit.structures.length && `${displayCrossAudit.structures.length} 项结构证据`, duplicates.length && `${duplicates.length} 组多版本`].filter(Boolean).join(' · ')}</span>
             <ChevronDown className="ml-auto h-4 w-4 -rotate-90 motion-safe:transition-transform group-open:rotate-0" aria-hidden />
           </summary>
           <div className="thin-scroll flex max-h-52 flex-wrap gap-2 overflow-auto px-4 pb-3 pt-1 text-xs">
+            {displayCrossAudit.studentIds.map((group, index) => (
+              <button key={`student-id-${group.kind}-${index}`} type="button" aria-pressed={focusKey === `student-id-${group.kind}-${index}`}
+                onClick={() => toggleFocus(`student-id-${group.kind}-${index}`)}
+                className="rounded-lg border border-warning/30 bg-warning/5 px-3 py-2 text-left hover:text-accent">
+                学号{group.kind === 'length' ? '长度' : '前缀'} · 主流 {group.majorityCount}/{group.sampleCount}（{group.majorityLength}位） · {group.students.length} 份待核对
+              </button>
+            ))}
+            {displayCrossAudit.structures.flatMap((group, index) => group.outliers.map((outlier, outlierIndex) => (
+              <button key={`structure-${index}-${outlierIndex}`} type="button" aria-pressed={focusKey === `structure-${index}-${outlierIndex}`}
+                onClick={() => toggleFocus(`structure-${index}-${outlierIndex}`)}
+                className="rounded-lg border border-warning/30 bg-warning/5 px-3 py-2 text-left hover:text-accent">
+                表格结构 · 主流 {group.majoritySignature}（{group.majorityCount}/{group.sampleCount}） · 偏离 {outlier.signature}
+                {outlier.clues.length > 0 && <span className="block text-2xs text-muted">{outlier.clues.join('；')}</span>}
+              </button>
+            )))}
             {calibers.map(group => (
               <div key={group.key} className="flex min-w-0 items-stretch rounded-lg border border-line bg-canvas text-muted has-[[aria-pressed=true]]:border-accent/40 has-[[aria-pressed=true]]:bg-accent/5 has-[[aria-pressed=true]]:text-accent">
                 <button type="button" aria-pressed={activeCaliber === group} onClick={() => toggleFocus(group.key)}
@@ -808,7 +841,7 @@ export function BatchWorkspace({
           <div className="ml-auto">
             {focusedIds ? (
               <div className="inline-flex flex-wrap items-center gap-2 rounded-lg border border-accent/20 bg-accent/5 px-3 py-1 text-xs text-accent">
-                当前筛选：{activeCaliber ? `${activeCaliber.fieldName}偏离` : '疑似多版本'} · {visible.length} 份
+                当前筛选：{focusLabel} · {visible.length} 份
                 <button type="button" className="flex items-center gap-1 rounded-md px-1 py-1 font-medium hover:bg-accent/10" onClick={() => setFocusKey('')}>
                   <X className="h-3.5 w-3.5" aria-hidden />清除筛选
                 </button>

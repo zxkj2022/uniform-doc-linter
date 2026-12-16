@@ -36,13 +36,16 @@ describe('班委模拟包 · 国家奖学金', () => {
     const fixable = ['DATE_IRREGULAR', 'ETHNIC_MISSING_SUFFIX', 'FILE_NAME_INVALID'];
     expect(items.map(({ result }) => result!.diagnostics.filter(d => d.severity !== 'pass').map(d => d.code).sort()))
       .toEqual([[], fixable, [], fixable, ['CROSS_BIRTH_MISMATCH'], ['FIELD_REQUIRED'], ['INVALID_OOXML_ARCHIVE']]);
-    expect(items.map(item => item.result?.autoFixableCount)).toEqual([0, 3, 0, 3, 0, 0, 0]);
-    for (const i of [1, 3]) expect(items[i].result?.fields.birthYearMonth.value).toContain('/');
+    expect(items.map(item => item.result?.autoFixableCount)).toEqual([0, 2, 0, 2, 0, 0, 0]);
+    for (const i of [1, 3]) {
+      expect(items[i].result?.fields.birthYearMonth.value).toContain('/');
+      expect(items[i].result?.diagnostics.find(d => d.code === 'DATE_IRREGULAR')?.autoFixable).toBe(false);
+    }
     expect(items[5].result?.fields.reason.value).toBe('');
     expect(items[6]).toMatchObject({ fileName: standardNames[6], parsed: null, formatIssue: { magic: 'unknown' } });
   });
 
-  it('仅代修两份未改名材料，解包复检民族和年月均已规范', async () => {
+  it('仅代修两份未改名材料，复检民族并保留出生具体日', async () => {
     const { files } = await generateClassDemo();
     const input = await inspectBatch(files, pack);
     const { zipBytes } = await batchFixToZip(input);
@@ -51,10 +54,10 @@ describe('班委模拟包 · 国家奖学金', () => {
     for (const file of fixed) expect(await verifyPackage(file.bytes), file.name).toEqual([]);
     const items = await inspectBatch(fixed, pack);
     expect(items.map(({ result }) => [result?.score, result?.fields.ethnic.value, result?.fields.birthYearMonth.value]))
-      .toEqual([[100, '汉族', '2005.09'], [100, '回族', '2004.11']]);
+      .toEqual([[88, '汉族', '2005/9/15'], [88, '回族', '2004/11/8']]);
   });
 
-  it('全班归档含六份合法文档与七行汇总，修后四人通过，只催余下四人', async () => {
+  it('全班归档含六份合法文档与七行汇总，出生具体日待人工核对并纳入催改', async () => {
     const { files, roster } = await generateClassDemo();
     const archive = await buildClassArchive(await inspectBatch(files, pack), pack);
     expect(archive.count).toBe(6);
@@ -69,19 +72,21 @@ describe('班委模拟包 · 国家奖学金', () => {
     expect(rows).toHaveLength(7);
     for (const i of [1, 3]) {
       expect(rows[i]).toContain(`${files[i].name},${standardNames[i]},${names[i]},`);
-      expect(rows[i]).toContain(',64,100,3,通过,');
+      expect(rows[i]).toContain(`,${i === 1 ? '2005/9/15' : '2004/11/8'},`);
+      expect(rows[i]).toContain(',64,88,2,需处理,');
+      expect(rows[i]).toContain('出生年月」书写不规范');
     }
     expect(rows[4]).toContain('需处理,出生年月与身份证号矛盾');
     expect(rows[5]).toContain('需处理,「申请理由」未填写');
     expect(rows[6]).toContain('需补交,假 .docx');
 
     const diff = buildRosterDiff(archive.items, parseRosterText(roster));
-    expect(diff.submittedPassed.map(row => row.entry.name)).toEqual(names.slice(0, 4));
-    expect(diff.submittedNeedsFix.map(row => row.entry.name)).toEqual(names.slice(4, 7));
+    expect(diff.submittedPassed.map(row => row.entry.name)).toEqual([names[0], names[2]]);
+    expect(diff.submittedNeedsFix.map(row => row.entry.name)).toEqual([names[1], ...names.slice(3, 7)]);
     expect(diff.missing.map(row => row.name)).toEqual(['赵文博']);
     const reminder = buildPendingReminder(archive.items, diff.missing);
-    expect(reminder.count).toBe(4);
-    for (const name of names.slice(4)) expect(reminder.message).toContain(`@${name}`);
+    expect(reminder.count).toBe(6);
+    for (const name of [names[1], ...names.slice(3)]) expect(reminder.message).toContain(`@${name}`);
   });
 });
 
@@ -117,9 +122,9 @@ describe('全班上报与规范归档', () => {
     expect(result.csv).toContain('重名冲突');
     expect(result.csv).toContain('汉族,共青团员');
     expect(result.csv).toContain(',公共管理学院,公共管理2401班,');
-    expect(result.csv).toContain(',60,100,');
+    expect(result.csv).toContain(',52,88,3,需处理');
     for (const name of names) expect((await parseDocx(await zip.file(name)!.async('uint8array'), name)).tables.length).toBeGreaterThan(0);
-    expect(items[0].result?.score).toBe(60);
+    expect(items[0].result?.score).toBe(52);
   });
 
   it('只催代修后未解决的本人问题、假文件和缺交人', async () => {
@@ -127,8 +132,9 @@ describe('全班上报与规范归档', () => {
     const { items, count } = await buildClassArchive(input, pack);
     expect(count).toBe(2);
     const reminder = buildPendingReminder(items, [{ name: '唐小禾', studentId: '00123456', raw: '' }]);
-    expect(reminder.count).toBe(3);
-    expect(reminder.message).not.toContain('陆知行');
+    expect(reminder.count).toBe(4);
+    expect(reminder.message).toContain('陆知行');
+    expect(reminder.message).toContain('出生年月');
     expect(reminder.message).toContain('周予安');
     expect(reminder.message).toContain('王小明');
     expect(reminder.message).toContain('唐小禾');

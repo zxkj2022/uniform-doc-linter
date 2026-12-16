@@ -43,7 +43,7 @@ const pack = scholarshipRulePack;
 /** Expected error codes per demo sample — the contract the engine must meet. */
 const EXPECTED_ERRORS: Record<string, string[]> = {
   compliant: [],
-  'naming-ethnic': ['FILE_NAME_INVALID', 'ETHNIC_MISSING_SUFFIX', 'POLITICAL_ALIAS'],
+  'naming-ethnic': ['DATE_IRREGULAR', 'FILE_NAME_INVALID', 'ETHNIC_MISSING_SUFFIX', 'POLITICAL_ALIAS'],
   'gender-conflict': ['DATE_IRREGULAR', 'PHONE_INVALID', 'CROSS_GENDER_MISMATCH'],
   'birth-conflict': ['CROSS_BIRTH_MISMATCH', 'ETHNIC_MISSING_SUFFIX'],
   'pagination-font': ['POLITICAL_ALIAS'],
@@ -53,7 +53,7 @@ const EXPECTED_ERRORS: Record<string, string[]> = {
 
 const EXPECTED_WARNINGS: Record<string, string[]> = {
   compliant: [],
-  'naming-ethnic': ['DATE_STYLE_MISMATCH'],
+  'naming-ethnic': [],
   'gender-conflict': [],
   'birth-conflict': ['LONG_TEXT_TOO_SHORT'],
   'pagination-font': ['PAGE_BREAK_IN_TABLE', 'FONT_NOT_ALLOWED'],
@@ -174,13 +174,16 @@ describe('ruleEngine · 检出全部预设问题', () => {
     expect(ethnic?.expected).toBe('汉族');
     expect(ethnic?.autoFixable).toBe(true);
 
-    const birth = result.diagnostics.find((d) => d.code === 'DATE_STYLE_MISMATCH');
+    const birth = result.diagnostics.find((d) => d.code === 'DATE_IRREGULAR');
     expect(birth?.coordinate).toBe('Table 1 · R1C6');
-    expect(birth?.severity).toBe('warning');
+    expect(birth?.severity).toBe('error');
     expect(birth?.originalValue).toBe('2005/9/15');
     expect(birth?.expected).toBe('2005年09月');
-    expect(birth?.message).toContain('去掉斜杠和具体日期');
-    expect(result).toMatchObject({ score: 60, errorCount: 3, warningCount: 1 });
+    expect(birth?.message).toContain('已填写的具体日期');
+    expect(birth?.message).toContain('人工核对');
+    expect(birth?.autoFixable).toBe(false);
+    expect(birth?.fix).toBeUndefined();
+    expect(result).toMatchObject({ score: 52, errorCount: 4, warningCount: 0 });
 
     const fileName = result.diagnostics.find((d) => d.code === 'FILE_NAME_INVALID');
     expect(fileName?.fix?.type).toBe('rename');
@@ -311,7 +314,8 @@ describe('日期格式分级与切换', () => {
       );
       expect(found?.code, item.raw).toBe(item.code);
       expect(found?.severity, item.raw).toBe(item.severity);
-      expect(found?.autoFixable, item.raw).toBe(item.severity !== 'pass');
+      const retainsDay = /\d{1,2}日$/.test(item.raw) || /\/\d{1,2}$/.test(item.raw) && item.raw.split('/').length === 3;
+      expect(found?.autoFixable, item.raw).toBe(item.severity !== 'pass' && !retainsDay);
     }
   });
 
@@ -335,10 +339,10 @@ describe('日期格式分级与切换', () => {
 
     const outcome = await fixDocument(parsed, result);
     const after = await inspectBytes(outcome.bytes, outcome.fileName, cnPack);
-    expect(after.result.fields.enrollmentDate.value).toBe('2024年09月');
+    expect(after.result.fields.enrollmentDate.value).toBe('2024年9月1日');
     expect(after.result.fields.birthYearMonth.value).toBe('2005年04月');
     expect(after.result.warningCount).toBe(0);
-    expect(after.result.passed).toBe(true);
+    expect(after.result.diagnostics.some(d => d.code === 'DATE_IRREGULAR' && d.fieldKey === 'enrollmentDate')).toBe(true);
   });
 
   it('切换为 YYYY-MM 后修复输出为短横线格式', async () => {
@@ -351,7 +355,7 @@ describe('日期格式分级与切换', () => {
     );
     const outcome = await fixDocument(parsed, result);
     const after = await inspectBytes(outcome.bytes, outcome.fileName, dashPack);
-    expect(after.result.fields.enrollmentDate.value).toBe('2024-09');
+    expect(after.result.fields.enrollmentDate.value).toBe('2024年9月1日');
   });
 });
 
@@ -456,12 +460,13 @@ describe('无损修复闭环', () => {
     expect(outcome.fileName).toBe('2024010102-陆知行-国家奖学金申请表.docx');
 
     const after = await inspectBytes(outcome.bytes, outcome.fileName, pack);
-    expect(after.result.errorCount).toBe(0);
-    expect(after.result.passed).toBe(true);
+    expect(after.result.errorCount).toBe(1);
+    expect(after.result.passed).toBe(false);
+    expect(after.result.diagnostics.some(d => d.code === 'DATE_IRREGULAR' && d.fieldKey === 'birthYearMonth')).toBe(true);
     expect(after.result.fields.ethnic.value).toBe('汉族');
     expect(after.result.fields.political.value).toBe('共青团员');
-    expect(after.result.fields.birthYearMonth.value).toBe('2005年09月');
-    expect(after.result.score).toBe(100);
+    expect(after.result.fields.birthYearMonth.value).toBe('2005/9/15');
+    expect(after.result.score).toBe(88);
     expect(after.parsed.paragraphs.join('')).toContain('YYYY年MM月');
     expect(after.parsed.paragraphs.join('')).not.toContain('YYYY.MM');
   });
@@ -473,7 +478,7 @@ describe('无损修复闭环', () => {
     expect(after.result.passed).toBe(false);
     expect(after.result.diagnostics.some((d) => d.code === 'CROSS_GENDER_MISMATCH')).toBe(true);
     expect(after.result.diagnostics.some((d) => d.code === 'PHONE_INVALID')).toBe(true);
-    expect(after.result.fields.birthYearMonth.value).toBe('2005.03');
+    expect(after.result.fields.birthYearMonth.value).toBe('2005-03-12');
   });
 });
 
@@ -606,7 +611,7 @@ describe('班委批审', () => {
       });
     }
     const { zipBytes, fixedItems } = await batchFixToZip(items);
-    expect(fixedItems).toHaveLength(6); // 6 份存在可自动修复项
+    expect(fixedItems).toHaveLength(4); // 完整日期保留原精度，不计入自动修复
 
     const zip = await JSZip.loadAsync(zipBytes);
     const names = Object.keys(zip.files);

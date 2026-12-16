@@ -3,7 +3,7 @@
  * the paste-ready reject list, and batch fix + ZIP export.
  */
 import JSZip from 'jszip';
-import { classFields, detectCaliberOutliers } from './classPerspective';
+import { classFields, detectCaliberOutliers, detectStudentIdOutliers, detectTableStructureOutliers } from './classPerspective';
 import { BinaryFormatError, inspectBinaryFormat } from './docxEngine';
 import { fixDocument, inspectBytesDeep } from './pipeline';
 import { inspectPdf, isPdfDocument } from './pdfInspector';
@@ -441,7 +441,12 @@ export function auditBatchCrossFiles(items: BatchItem[]): CrossFileAuditResult {
 
 export function classPerspective(items: BatchItem[]) {
   const members = crossFileMembersOf(items);
-  return { ...auditCrossFiles(members, { includePartial: false }), calibers: detectCaliberOutliers(members) };
+  return {
+    ...auditCrossFiles(members, { includePartial: false }),
+    calibers: detectCaliberOutliers(members),
+    studentIds: detectStudentIdOutliers(members),
+    structures: detectTableStructureOutliers(items),
+  };
 }
 
 /** 命中撞号 / 雷同的成员 id 集合，供大盘标红。 */

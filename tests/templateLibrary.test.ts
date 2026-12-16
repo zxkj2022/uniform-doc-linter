@@ -150,8 +150,8 @@ it.each(realDemos)('$source · 修复并重开，保留原表布局和部件', a
   }
 });
 
-it('保留 Hero 使用的合成样表及 60 分基线', async () => {
+it('保留 Hero 使用的合成样表及出生具体日 52 分基线', async () => {
   const sample = await generateDemoSample(1);
   expect(sample.meta.id).toBe('naming-ethnic');
-  expect((await inspectBytesDeep(sample.bytes, sample.fileName, scholarshipRulePack)).result.score).toBe(60);
+  expect((await inspectBytesDeep(sample.bytes, sample.fileName, scholarshipRulePack)).result.score).toBe(52);
 });

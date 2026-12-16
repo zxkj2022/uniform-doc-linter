@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
-import { buildRejectMessage, classPerspective, collectBatchFiles, computeStats, crossFileMembersOf, inspectBatch, isBatchJunk } from '../src/core/batch';
-import { detectCaliberOutliers, reviewReminder } from '../src/core/classPerspective';
+import { buildRejectMessage, classPerspective, collectBatchFiles, computeStats, crossFileMembersOf, inspectBatch, isBatchJunk, type BatchItem } from '../src/core/batch';
+import { detectCaliberOutliers, detectStudentIdOutliers, detectTableStructureOutliers, reviewReminder } from '../src/core/classPerspective';
 import { auditCrossFiles, denoiseForSimilarity, sharedTextRanges, trigramSet, type CrossFileMember } from '../src/core/crossFileAudit';
 import { buildDemoDocx, DEMO_SAMPLES, generateClassDemo } from '../src/core/demoGenerator';
 import { buildRosterDiff, findDuplicates, parseRosterText } from '../src/core/rosterDiff';
@@ -160,12 +160,12 @@ it('90 份原始空表按场景及混合批审，校名、填表说明和样例�
       .map(t => ({ name: t.filename, bytes: readFileSync(join(root, t.arcname)) }));
     const items = await inspectBatch(files, getPresetById(`cn-uni-${preset}-v1`)!.pack);
     expect(crossFileMembersOf(items)).toHaveLength(files.length);
-    expect(classPerspective(items), preset).toEqual({ calibers: [], plagiarism: [], collisions: [] });
+    expect(classPerspective(items), preset).toMatchObject({ calibers: [], plagiarism: [], collisions: [], studentIds: [], structures: [] });
     expect(buildRosterDiff(items, []).duplicates, preset).toEqual([]);
     all.push(...items);
   }
   expect(all).toHaveLength(90);
-  expect(classPerspective(all)).toEqual({ calibers: [], plagiarism: [], collisions: [] });
+  expect(classPerspective(all)).toMatchObject({ calibers: [], plagiarism: [], collisions: [], studentIds: [], structures: [] });
   expect(buildRosterDiff(all, []).duplicates).toEqual([]);
 }, 30_000);
 
@@ -185,4 +185,33 @@ it('升级样表包保留七份原场景、一个缺交、一份锁文件、一�
   expect(reviewReminder([], [])).toBe('');
   expect(reviewReminder(calibers, [])).toContain('@陆知行');
   expect(reviewReminder([], plagiarism)).toContain('统一模板内容可忽略');
+});
+
+it('按有效学号长度投票，并显示比例而不猜号码', () => {
+  const members = [
+    { id: 'a', name: 'A', fileName: 'a.docx', studentId: '202401010101' },
+    { id: 'b', name: 'B', fileName: 'b.docx', studentId: '202401010102' },
+    { id: 'c', name: 'C', fileName: 'c.docx', studentId: '20240101010301' },
+  ];
+  const groups = detectStudentIdOutliers(members);
+  expect(groups).toMatchObject([{ kind: 'length', majorityLength: 12, majorityCount: 2, sampleCount: 3,
+    students: [{ id: 'c' }] }]);
+  expect(reviewReminder([], [], groups)).toContain('2/3');
+  expect(groups.some(group => group.kind === 'prefix')).toBe(false);
+});
+
+it('按同标题表格结构投票，并携带拆格和标签碰撞线索', () => {
+  const make = (id: string, rows: string[][]) => ({ id, fileName: `${id}.docx`, parsed: {
+    paragraphs: ['2025-2026学年国家助学金申请表'], tables: [{ rows: rows.map(row => row.map(text => ({ text, continuation: false }))), columnCount: rows[0]?.length ?? 0 }],
+  }, result: { fields: { name: { value: id } } } } as unknown as BatchItem);
+  const majority = Array.from({ length: 2 }, (_, index) => make(`main-${index}`, Array.from({ length: 9 }, () => Array(7).fill(''))));
+  const outlierRows = Array.from({ length: 9 }, () => Array(9).fill(''));
+  outlierRows[2] = ['年', '级', '', '', '', '', '', '', ''];
+  outlierRows[4] = ['学院学院(系)', '', '', '', '', '', '', '', ''];
+  const items = [...majority, make('outlier', outlierRows)];
+  for (const item of items) item.result!.fields.name.value = item.id;
+  const groups = detectTableStructureOutliers(items);
+  expect(groups).toMatchObject([{ majoritySignature: '9×7', majorityCount: 2, sampleCount: 3,
+    outliers: [{ signature: '9×9', clues: ['第3行「年级」拆格（年｜级｜空白）', '第5行出现「学院」标签碰撞'] }] }]);
+  expect(reviewReminder([], [], [], groups)).toContain('9×7（2/3）');
 });

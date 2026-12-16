@@ -423,15 +423,14 @@ function checkYearMonthField(
     return;
   }
 
-  const fixable = field.autoFix !== false;
+  const precisionRequired = parsed.irregular === 'hasDay';
+  const fixable = field.autoFix !== false && !precisionRequired;
   const fix = fixable
     ? { type: 'cellText' as const, fieldKey: field.key, newValue: parsed.canonical }
     : undefined;
 
-  // 出生年月中的完整斜杠日期可无歧义地收敛到中文年月，作为可修复的格式建议。
-  const extraDay = field.key === 'birthYearMonth' && target === 'YYYY年MM月' &&
-    parsed.style === 'slash' && parsed.irregular === 'hasDay';
-  if (parsed.irregular && !extraDay) {
+  // 出生年月中的完整斜杠日期按现行表格惯例提示精度，但不主动丢弃已填写的日。
+  if (parsed.irregular && !precisionRequired) {
     out.add({
       ...base,
       code: 'DATE_IRREGULAR',
@@ -447,13 +446,26 @@ function checkYearMonthField(
     return;
   }
 
+  if (precisionRequired) {
+    out.add({
+      ...base,
+      code: 'DATE_IRREGULAR',
+      layer: 'field',
+      severity: 'error',
+      expected: parsed.canonical,
+      message: `「${field.label}」只需填写到年月；已填写的具体日期应人工核对后决定是否调整`,
+      autoFixable: false,
+    });
+    return;
+  }
+
   out.add({
     ...base,
     code: 'DATE_STYLE_MISMATCH',
     layer: 'field',
     severity: 'warning',
     expected: parsed.canonical,
-    message: extraDay ? `出生年月只需写到月份，请去掉斜杠和具体日期，写为“${parsed.canonical}”` : `当前规则包要求 ${target} 格式（可在右上角「规则包」切换为 ${alternativeDateFormats(
+    message: `当前规则包要求 ${target} 格式（可在右上角「规则包」切换为 ${alternativeDateFormats(
       target,
     )}），建议统一为“${parsed.canonical}”`,
     autoFixable: fixable,
