@@ -761,9 +761,16 @@ export function applyCheckboxSelectionLossless(
 /* Table matrix reconstruction                                         */
 /* ------------------------------------------------------------------ */
 
+function numericAttr(el: Element | null, name: string): number | null {
+  const raw = wAttr(el, name);
+  if (raw === null || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw.trim())) return null;
+  const parsed = Number.parseFloat(raw);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 function intAttr(el: Element | null, name: string): number {
   const raw = wAttr(el, name);
-  if (!raw) return 0;
+  if (!raw || !/^[+-]?\d+$/.test(raw.trim())) return 0;
   const parsed = Number.parseInt(raw, 10);
   return Number.isFinite(parsed) ? parsed : 0;
 }
@@ -801,26 +808,30 @@ function geometryOfSectPr(sectPr: Element | null): PageGeometry {
   const pgSz = sectPr ? firstElement(sectPr, 'pgSz') : null;
   const pgMar = sectPr ? firstElement(sectPr, 'pgMar') : null;
 
-  let widthTwips = intAttr(pgSz, 'w') || DEFAULT_PAGE_WIDTH;
-  let heightTwips = intAttr(pgSz, 'h') || DEFAULT_PAGE_HEIGHT;
+  let widthTwips = numericAttr(pgSz, 'w') || DEFAULT_PAGE_WIDTH;
+  let heightTwips = numericAttr(pgSz, 'h') || DEFAULT_PAGE_HEIGHT;
   const landscape = wAttr(pgSz, 'orient') === 'landscape';
   if (landscape && widthTwips < heightTwips) {
     [widthTwips, heightTwips] = [heightTwips, widthTwips];
   }
 
-  const sideMargin = (name: string) => /^\d+$/.test(wAttr(pgMar, name) ?? '') ? intAttr(pgMar, name) : DEFAULT_PAGE_MARGIN;
+  const sideMargin = (name: string) => {
+    const value = numericAttr(pgMar, name);
+    return value !== null && value >= 0 ? value : DEFAULT_PAGE_MARGIN;
+  };
   const marginLeft = sideMargin('left');
   const marginRight = sideMargin('right');
-  const marginTop = pgMar ? intAttr(pgMar, 'top') || DEFAULT_PAGE_MARGIN : DEFAULT_PAGE_MARGIN;
-  const marginBottom = pgMar
-    ? intAttr(pgMar, 'bottom') || DEFAULT_PAGE_MARGIN
-    : DEFAULT_PAGE_MARGIN;
+  const marginTop = sideMargin('top');
+  const marginBottom = sideMargin('bottom');
 
   return {
     widthTwips,
     heightTwips,
-    sizeDeclared: intAttr(pgSz, 'w') > 0 && intAttr(pgSz, 'h') > 0,
-    marginsDeclared: ['left', 'right'].every((side) => /^\d+$/.test(wAttr(pgMar, side) ?? '')),
+    sizeDeclared: (numericAttr(pgSz, 'w') ?? 0) > 0 && (numericAttr(pgSz, 'h') ?? 0) > 0,
+    marginsDeclared: ['left', 'right'].every((side) => {
+      const value = numericAttr(pgMar, side);
+      return value !== null && value >= 0;
+    }),
     orientation: landscape ? 'landscape' : 'portrait',
     marginLeft,
     marginRight,
@@ -1021,7 +1032,7 @@ export function tableWidthTwips(tbl: Element, page: PageGeometry): number {
   const tblW = tblPr ? firstElement(tblPr, 'tblW') : null;
   if (tblW) {
     const type = wAttr(tblW, 'type') ?? 'dxa';
-    const value = intAttr(tblW, 'w');
+    const value = numericAttr(tblW, 'w') ?? 0;
     if (type === 'dxa' && value > 0) return value;
     if (type === 'pct' && value > 0) {
       return Math.round((value / PCT_FULL) * page.usableWidthTwips);
@@ -1029,7 +1040,7 @@ export function tableWidthTwips(tbl: Element, page: PageGeometry): number {
   }
   const tblGrid = firstElement(tbl, 'tblGrid');
   const gridCols = tblGrid ? childElements(tblGrid, 'gridCol') : [];
-  const sum = gridCols.reduce((total, col) => total + intAttr(col, 'w'), 0);
+  const sum = gridCols.reduce((total, col) => total + (numericAttr(col, 'w') ?? 0), 0);
   if (sum > 0) return sum;
   return page.usableWidthTwips;
 }
@@ -1046,7 +1057,7 @@ function cellWidthTwips(
   const tcW = tcPr ? firstElement(tcPr, 'tcW') : null;
   if (tcW) {
     const type = wAttr(tcW, 'type') ?? 'dxa';
-    const declared = intAttr(tcW, 'w');
+    const declared = numericAttr(tcW, 'w') ?? 0;
     if (type === 'dxa' && declared > 0) return declared;
     if (type === 'pct' && declared > 0) {
       return Math.round((declared / PCT_FULL) * tableWidth);
@@ -1140,7 +1151,7 @@ function buildTable(
 ): TableModel {
   const tblGrid = firstElement(tbl, 'tblGrid');
   const gridCols = tblGrid ? childElements(tblGrid, 'gridCol') : [];
-  const colWidths = gridCols.map((col) => intAttr(col, 'w'));
+  const colWidths = gridCols.map((col) => numericAttr(col, 'w') ?? 0);
   const tableWidth = tableWidthTwips(tbl, page);
   const gridColCount = gridCols.length;
   const rowElements = childElements(tbl, 'tr');
@@ -1619,7 +1630,17 @@ export function applyDiagnosticFixes(
 
   for (const diagnostic of diagnostics) {
     const fix = diagnostic.fix;
-    if (!fix || (fix.type !== 'cellText' && fix.type !== 'cellTextAt')) continue;
+    if (!fix) continue;
+    if (fix.type === 'paragraphTextAt') {
+      const paragraph = parsed?.paragraphNodes[fix.paragraphIndex];
+      if (!paragraph) continue;
+      const before = paragraphText(paragraph).replace(/\u00a0/g, ' ').trim();
+      if (before === fix.newValue) continue;
+      setParagraphText(paragraph, fix.newValue);
+      applied.push({ code: diagnostic.code, title: diagnostic.title, coordinate: diagnostic.coordinate, before, after: fix.newValue });
+      continue;
+    }
+    if (fix.type !== 'cellText' && fix.type !== 'cellTextAt') continue;
 
     let tc: Element | null = null;
     let dedupeKey: string;

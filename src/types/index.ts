@@ -378,6 +378,7 @@ export type FixAction =
       newValue: string;
     }
   | { type: 'rename'; newFileName: string }
+  | { type: 'paragraphTextAt'; paragraphIndex: number; newValue: string }
   /** Package-level lossless operation (净表 / 脱敏 / 抬头补填). */
   | { type: 'docxOp'; op: DocxOperation };
 

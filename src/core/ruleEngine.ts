@@ -744,6 +744,89 @@ function checkField(
   }
 }
 
+function checkCellTextRules(parsed: ParsedDocx, fields: Record<string, FieldExtraction>, out: DiagnosticCollector): void {
+  const assigned = new Set<string>([
+    ...Object.values(fields).flatMap((field) => [`${field.tableIndex}:${field.row}:${field.col}`]),
+    ...parsed.tables.flatMap((table) => table.rows.flatMap((cells) => cells.map((cell) => {
+      const text = cell.text.trim();
+      return /^(?:1[3-9]\d{9}|\d{15}|\d{17}[\dXx])$/.test(text) ? `${table.index}:${cell.row}:${cell.col}` : '';
+    }))),
+  ]);
+  const allowedPunctuationContexts = /(?:https?:\/\/|www\.)/i;
+  const academicYearTitle = /^(\d{4})\s*([－—–])\s*(\d{4}\s*学年.{1,50}申请表)$/;
+  for (let paragraphIndex = 0; paragraphIndex < parsed.paragraphs.length; paragraphIndex += 1) {
+    const text = parsed.paragraphs[paragraphIndex];
+    const match = text.match(academicYearTitle);
+    if (!match) continue;
+    const fixed = `${match[1]}-${match[3]}`;
+    out.add({
+      code: 'ACADEMIC_YEAR_DASH', layer: 'field', severity: 'warning', title: '学年标题连字符',
+      coordinate: `Paragraph ${paragraphIndex + 1}`, originalValue: text, expected: fixed,
+      message: '学年标题中的全角/长横线与标准半角连字符不一致', autoFixable: true,
+      fix: { type: 'paragraphTextAt', paragraphIndex, newValue: fixed },
+    });
+  }
+  for (const table of parsed.tables) {
+    for (const cells of table.rows) {
+      for (const cell of cells) {
+        if (cell.continuation) continue;
+        const text = cell.text;
+        const signatureContext = /签名|手写|落款|班主任|辅导员|本人|申请人|推荐人|公章|盖章/;
+        const dateLine = text.split('\n').map((line) => line.trim()).filter(Boolean).at(-1) ?? '';
+        const dateMatch = dateLine.match(/^(.*?)(年)(\s*)(月)(\s*)(日)\s*$/);
+        const dateLabel = dateMatch?.[1] ?? '';
+        const dateLabelStamp = /(?:盖章|公章)[：:]?$/.test(dateLabel);
+        const signatureDateContext = /(?:申请人|推荐人|班主任|辅导员|签名|签字|本人)(?:[：:]|（|\s|$)/.test(dateLabel)
+          || dateLabelStamp || signatureContext.test(text);
+        const dateSpacingShort = dateLabelStamp
+          ? (dateMatch?.[3].length ?? 0) < 2 || (dateMatch?.[5].length ?? 0) < 2
+          : (dateMatch?.[3].length ?? 0) < 4 || (dateMatch?.[5].length ?? 0) < 4;
+        if (dateMatch && signatureDateContext && !/\d/.test(dateLine) && !dateLine.includes('\t') && dateSpacingShort) {
+          const fixedLine = dateLine.replace(/年\s*月\s*日/, '年    月    日');
+          const dateLineIndex = text.lastIndexOf(dateLine);
+          const fixed = `${text.slice(0, dateLineIndex)}${fixedLine}${text.slice(dateLineIndex + dateLine.length)}`;
+          out.add({
+            code: 'SIGNATURE_DATE_SPACING', layer: 'field', severity: 'warning', title: '手签日期留白',
+            coordinate: coordinateLabel(table.index, cell.row, cell.col),
+            location: { tableIndex: table.index, row: cell.row, col: cell.col },
+            originalValue: text, expected: fixed,
+            message: '手签落款日期标签年月日连续，建议留出填写间隔', autoFixable: true,
+            fix: { type: 'cellTextAt', tableIndex: table.index, row: cell.row, col: cell.col, newValue: fixed },
+          });
+        }
+        if (assigned.has(`${table.index}:${cell.row}:${cell.col}`)) continue;
+        const hasLatin = /[A-Za-z]/.test(text);
+        const repaired = text.replace(/,/g, '，').replace(/!/g, '！');
+        if (repaired !== text && !hasLatin && !allowedPunctuationContexts.test(text)
+          && /[\p{Script=Han}][,!]|[,!][\p{Script=Han}]/u.test(text)) {
+          out.add({
+            code: 'TEXT_PUNCTUATION', layer: 'field', severity: 'warning', title: '文本标点',
+            coordinate: coordinateLabel(table.index, cell.row, cell.col),
+            location: { tableIndex: table.index, row: cell.row, col: cell.col },
+            originalValue: text, expected: repaired,
+            message: '表格文本中疑似使用英文逗号或叹号，请核对中文标点', autoFixable: true,
+            fix: { type: 'cellTextAt', tableIndex: table.index, row: cell.row, col: cell.col, newValue: repaired },
+          });
+        }
+        const anomalous = /^[\p{Script=Han}A-Za-z]{1,8}•[\p{Script=Han}A-Za-z]{1,8}$/u.test(text);
+        if (anomalous) {
+          const fixed = text.replace(/•/g, '·');
+          if (fixed !== text) {
+            out.add({
+              code: 'TEXT_INTERPUNCT', layer: 'field', severity: 'warning', title: '间隔号格式',
+              coordinate: coordinateLabel(table.index, cell.row, cell.col),
+              location: { tableIndex: table.index, row: cell.row, col: cell.col },
+              originalValue: text, expected: fixed,
+              message: '姓名或字段文本中的间隔号疑似使用了非标准字符', autoFixable: true,
+              fix: { type: 'cellTextAt', tableIndex: table.index, row: cell.row, col: cell.col, newValue: fixed },
+            });
+          }
+        }
+      }
+    }
+  }
+}
+
 function checkCrossField(
   pack: RulePack,
   fields: Record<string, FieldExtraction>,
@@ -883,7 +966,12 @@ function checkFileName(
   const patternDescription = describeTemplate(tokens, separator);
   const pattern = new RegExp(pack.fileName.pattern);
 
-  if (pattern.test(parsed.fileName)) {
+  const duplicateSuffix = parsed.fileName.match(/(?:\(\d+\))+\.docx$/i);
+  const renameTarget = duplicateSuffix
+    ? (proposal.fileName ?? parsed.fileName.replace(/(?:\(\d+\))+\.docx$/i, '.docx'))
+    : suggested;
+
+  if (pattern.test(parsed.fileName) && !duplicateSuffix) {
     out.add({
       code: 'FILE_NAME_OK',
       layer: 'file',
@@ -898,7 +986,7 @@ function checkFileName(
     return suggested;
   }
 
-  const canRename = proposal.fileName !== null && suggested !== parsed.fileName;
+  const canRename = renameTarget !== parsed.fileName;
   const reason = describeFileNameMismatch(pack, fields, proposal.missingFields);
   const detail = reason ?? '表内学号与姓名均已提取，可按模板自动重命名';
   out.add({
@@ -911,9 +999,9 @@ function checkFileName(
     expected: patternDescription,
     message: `文件命名不符合「${patternDescription}」规范：${detail}`,
     autoFixable: canRename,
-    fix: canRename ? { type: 'rename', newFileName: suggested } : undefined,
+    fix: canRename ? { type: 'rename', newFileName: renameTarget } : undefined,
   });
-  return suggested;
+  return renameTarget;
 }
 
 function checkTemplate(parsed: ParsedDocx, baseline: TemplateBaseline, out: DiagnosticCollector): void {
@@ -2162,6 +2250,7 @@ export function validateDocument(parsed: ParsedDocx, pack: RulePack, baseline?: 
   checkCleanTable(parsed, out);
   checkOuterHeader(parsed, out);
   checkDetailTables(parsed, pack, out);
+  checkCellTextRules(parsed, fields, out);
   for (const issue of studentChecks(parsed, pack, (value) => checkIdCard(value, pack).valid)) out.add(issue);
   for (const issue of pasteChecks(parsed, baseline)) out.add(issue);
   for (const issue of pageChecks(parsed, baseline)) out.add(issue);

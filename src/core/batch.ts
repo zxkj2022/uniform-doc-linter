@@ -3,7 +3,13 @@
  * the paste-ready reject list, and batch fix + ZIP export.
  */
 import JSZip from 'jszip';
-import { classFields, detectCaliberOutliers } from './classPerspective';
+import {
+  classFields,
+  detectCaliberOutliers,
+  detectStudentIdOutliers,
+  detectTableStructureOutliers,
+  extractFormTitle,
+} from './classPerspective';
 import { BinaryFormatError, inspectBinaryFormat } from './docxEngine';
 import { fixDocument, inspectBytesDeep } from './pipeline';
 import { inspectPdf, isPdfDocument } from './pdfInspector';
@@ -441,7 +447,30 @@ export function auditBatchCrossFiles(items: BatchItem[]): CrossFileAuditResult {
 
 export function classPerspective(items: BatchItem[]) {
   const members = crossFileMembersOf(items);
-  return { ...auditCrossFiles(members, { includePartial: false }), calibers: detectCaliberOutliers(members) };
+  const flaggedLengthOutliers = new Set(items
+    .filter(item => item.result?.diagnostics?.some(d => d.code === STUDENT_ID_OUTLIER_CODE))
+    .map(item => item.id));
+  const studentIds = detectStudentIdOutliers(members).map(group => ({
+    ...group,
+    students: group.kind === 'length'
+      ? group.students.filter(student => !flaggedLengthOutliers.has(student.id))
+      : group.students,
+  })).filter(group => group.students.length > 0);
+  const structures = detectTableStructureOutliers(items
+    .filter(item => item.result && item.parsed && !item.error && !item.formatIssue && !isBatchJunk(item.fileName))
+    .map(item => ({
+      id: item.id,
+      fileName: item.fileName,
+      name: item.result!.fields.name?.value.trim() || extractNameFromFileName(item.fileName),
+      title: extractFormTitle(item),
+      signature: item.parsed!.tables.map(table => `${table.rows.length}x${table.columnCount}`).join('|'),
+    })));
+  return {
+    ...auditCrossFiles(members, { includePartial: false }),
+    calibers: detectCaliberOutliers(members),
+    studentIds,
+    structures,
+  };
 }
 
 /** 命中撞号 / 雷同的成员 id 集合，供大盘标红。 */

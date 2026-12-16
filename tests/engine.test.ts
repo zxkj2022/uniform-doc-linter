@@ -187,6 +187,13 @@ describe('ruleEngine · 检出全部预设问题', () => {
     expect(result.suggestedFileName).toBe('2024010102-陆知行-国家奖学金申请表.docx');
   });
 
+  it('文件重复下载后缀连续出现时重命名为表内学号姓名模板', async () => {
+    const original = '2024010101-林清扬-国家奖学金申请表(1)(1).docx';
+    const { result } = await inspectBytes(await buildForm({}, original), original, pack);
+    const naming = result.diagnostics.find((diagnostic) => diagnostic.code === 'FILE_NAME_INVALID');
+    expect(naming?.fix).toEqual({ type: 'rename', newFileName: '2024010101-林清扬-国家奖学金申请表.docx' });
+  });
+
   it('身份证交叉核验给出推算证据', async () => {
     const gender = await inspectBytes(samples[2].bytes, samples[2].fileName, pack);
     const mismatch = gender.result.diagnostics.find((d) => d.code === 'CROSS_GENDER_MISMATCH');

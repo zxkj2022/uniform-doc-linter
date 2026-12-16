@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
-import { buildRejectMessage, classPerspective, collectBatchFiles, computeStats, crossFileMembersOf, inspectBatch, isBatchJunk } from '../src/core/batch';
-import { detectCaliberOutliers, reviewReminder } from '../src/core/classPerspective';
+import { buildRejectMessage, classPerspective, collectBatchFiles, computeStats, crossFileMembersOf, inspectBatch, isBatchJunk, type BatchItem } from '../src/core/batch';
+import { detectCaliberOutliers, detectStudentIdOutliers, reviewReminder } from '../src/core/classPerspective';
 import { auditCrossFiles, denoiseForSimilarity, sharedTextRanges, trigramSet, type CrossFileMember } from '../src/core/crossFileAudit';
 import { buildDemoDocx, DEMO_SAMPLES, generateClassDemo } from '../src/core/demoGenerator';
 import { buildRosterDiff, findDuplicates, parseRosterText } from '../src/core/rosterDiff';
@@ -45,9 +45,67 @@ function student(i: number) {
   return { id: String(i), name: `同学${i}`, fileName: `表${i}.docx` };
 }
 
+function perspectiveItem(i: number, studentId: string, rowCount: number, columnCount: number): BatchItem {
+  return {
+    ...student(i), bytes: empty, error: null, formatIssue: null, fixed: null, readOnly: false, pdf: null,
+    result: { fields: { name: { value: `同学${i}` }, studentId: { value: studentId } } },
+    parsed: {
+      paragraphs: ['2025—2026 学年国家奖学金申请表'],
+      tables: [{ rows: Array.from({ length: rowCount }, () => []), columnCount }],
+    },
+  } as unknown as BatchItem;
+}
+
 function vote(...values: string[]) {
   return detectCaliberOutliers(values.map((college, i) => ({ ...student(i), values: { college } })));
 }
+
+describe('学号与表格结构横向透视', () => {
+  it('三份有效学号中两份主流长度，汇总仅显示离群成员且提醒不泄漏号码', () => {
+    const items = [
+      perspectiveItem(0, '2024010101', 8, 9),
+      perspectiveItem(1, '2024010102', 8, 9),
+      perspectiveItem(2, '202401101', 8, 9),
+    ];
+    const audit = classPerspective(items);
+    expect(audit.studentIds).toEqual([{
+      kind: 'length', majorityLength: 10, majorityCount: 2, sampleCount: 3,
+      students: [student(2)],
+    }]);
+    expect(reviewReminder([], [], audit.studentIds)).not.toContain('202401');
+  });
+
+  it('同标题三份材料中两份 8x9 主流，识别 9x9 跑版并筛出异常文件', () => {
+    const items = [
+      perspectiveItem(0, '2024010101', 8, 9),
+      perspectiveItem(1, '2024010102', 8, 9),
+      perspectiveItem(2, '2024010103', 9, 9),
+    ];
+    const audit = classPerspective(items);
+    expect(audit.structures).toMatchObject([{
+      title: '2025-2026学年国家奖学金申请表', majoritySignature: '8x9',
+      majorityCount: 2, sampleCount: 3,
+      outliers: [{ signature: '9x9', students: [student(2)] }],
+    }]);
+    expect(reviewReminder([], [], [], audit.structures)).toContain('表格结构');
+  });
+
+  it('长度无唯一主流时不报异常', () => {
+    expect(detectStudentIdOutliers([
+      '2024010101', '202401010', '2024010102', '202401010',
+    ].map((studentId, i) => ({ ...student(i), studentId })))).toEqual([]);
+  });
+
+  it('前缀离群只在至少五份且有清晰主流时提示', () => {
+    const members = [
+      '2024010101', '2024010102', '2024010103', '2024010104', '2025990105',
+    ].map((studentId, i) => ({ ...student(i), studentId }));
+    expect(detectStudentIdOutliers(members)).toMatchObject([
+      { kind: 'prefix', majorityCount: 4, sampleCount: 5, students: [student(4)] },
+    ]);
+    expect(detectStudentIdOutliers(members.slice(0, 3))).toEqual([]);
+  });
+});
 
 describe('各栏独立投票', () => {
   it('小样本、全体一致、平票、最高占比低于 60% 均不提示', () => {
@@ -160,12 +218,12 @@ it('90 份原始空表按场景及混合批审，校名、填表说明和样例�
       .map(t => ({ name: t.filename, bytes: readFileSync(join(root, t.arcname)) }));
     const items = await inspectBatch(files, getPresetById(`cn-uni-${preset}-v1`)!.pack);
     expect(crossFileMembersOf(items)).toHaveLength(files.length);
-    expect(classPerspective(items), preset).toEqual({ calibers: [], plagiarism: [], collisions: [] });
+    expect(classPerspective(items), preset).toMatchObject({ calibers: [], plagiarism: [], collisions: [], studentIds: [], structures: [] });
     expect(buildRosterDiff(items, []).duplicates, preset).toEqual([]);
     all.push(...items);
   }
   expect(all).toHaveLength(90);
-  expect(classPerspective(all)).toEqual({ calibers: [], plagiarism: [], collisions: [] });
+  expect(classPerspective(all)).toMatchObject({ calibers: [], plagiarism: [], collisions: [], studentIds: [], structures: [] });
   expect(buildRosterDiff(all, []).duplicates).toEqual([]);
 }, 30_000);
 

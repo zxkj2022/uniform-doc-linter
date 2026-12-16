@@ -206,7 +206,9 @@ export function BatchWorkspace({
   const [focusKey, setFocusKey] = useState('');
   const [compareIndex, setCompareIndex] = useState<number>();
   const [includeCaliber, setIncludeCaliber] = useState(false);
+  const [includeStudentId, setIncludeStudentId] = useState(false);
   const [includeSimilar, setIncludeSimilar] = useState(false);
+  const [includeStructure, setIncludeStructure] = useState(false);
   const [batchTab, setBatchTab] = useState<BatchTab>(initialRoster ? 'roster' : 'risk');
   const [status, setStatus] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
@@ -249,6 +251,12 @@ export function BatchWorkspace({
       collisions: crossAudit.collisions.map(c => ({ ...c, value: maskFreeText(c.value), members: c.members.map(hide) })),
       plagiarism: crossAudit.plagiarism.map(p => ({ ...p, a: hideText(p.a), b: hideText(p.b), matchedSnippet: maskFreeText(p.matchedSnippet) })),
       calibers: crossAudit.calibers.map(group => ({ ...group,
+        majorityValue: maskFreeText(group.majorityValue),
+        outliers: group.outliers.map(o => ({ ...o, value: maskFreeText(o.value), students: o.students.map(hide) })),
+      })),
+      studentIds: crossAudit.studentIds.map(group => ({ ...group, students: group.students.map(hide) })),
+      structures: crossAudit.structures.map(group => ({ ...group,
+        title: maskFreeText(group.title),
         outliers: group.outliers.map(o => ({ ...o, students: o.students.map(hide) })),
       })),
     };
@@ -277,7 +285,12 @@ export function BatchWorkspace({
   const pending = archive && buildPendingReminder(items, rosterDiff.missing);
   const pendingCount = pending?.count ?? stats.rejected;
   function withReview(message: string, audit: typeof crossAudit) {
-    const extra = reviewReminder(includeCaliber ? audit.calibers : [], includeSimilar ? audit.plagiarism : []);
+    const extra = reviewReminder(
+      includeCaliber ? audit.calibers : [],
+      includeSimilar ? audit.plagiarism : [],
+      includeStudentId ? audit.studentIds : [],
+      includeStructure ? audit.structures : [],
+    );
     return extra ? `${message}\n\n${extra}` : message;
   }
   const rejectMessage = withReview(pending?.message ?? buildRejectMessage(items, { ...crossAudit, plagiarism: [] }, rosterDiff.missing), crossAudit);
@@ -305,17 +318,22 @@ export function BatchWorkspace({
       }, displayItems),
     [displayRosterDiff, pack, displayItems],
   );
-  const { calibers, plagiarism } = displayCrossAudit;
+  const { calibers, plagiarism, studentIds, structures } = displayCrossAudit;
   const { duplicates } = displayRosterDiff;
   const activeCaliber = calibers.find(group => group.key === focusKey);
+  const activeStudentId = studentIds.find(group => `studentId:${group.kind}` === focusKey);
+  const activeStructure = structures.find(group => `structure:${group.title}:${group.majoritySignature}` === focusKey);
   const activeDuplicate = duplicates.find(group => group.ids[0] === focusKey);
-  const focusedIds = activeCaliber?.outliers.flatMap(o => o.students.map(s => s.id)) ?? activeDuplicate?.ids;
+  const focusedIds = activeCaliber?.outliers.flatMap(o => o.students.map(s => s.id))
+    ?? activeStudentId?.students.map(s => s.id)
+    ?? activeStructure?.outliers.flatMap(o => o.students.map(s => s.id))
+    ?? activeDuplicate?.ids;
   const visible = displayItems.filter(item => focusedIds ? focusedIds.includes(item.id) : filter === 'all' || !item.result?.passed);
   const toggleFocus = (key: string) => {
     setFilter('all');
     setFocusKey(focusKey === key ? '' : key);
   };
-  const hasPerspective = calibers.length + plagiarism.length + duplicates.length > 0;
+  const hasPerspective = calibers.length + plagiarism.length + studentIds.length + structures.length + duplicates.length > 0;
   const fixableCount = useMemo(
     () => items.filter((item) => (item.result?.autoFixableCount ?? 0) > 0).length,
     [items],
@@ -323,7 +341,8 @@ export function BatchWorkspace({
   /** 需退回本人补填的份数 = 需退回修改份数 - 可自动修复份数。 */
   const needManualCount = Math.max(0, stats.rejected - fixableCount);
   /** 三 Tab 的计数徽章：跨文件风控 / 花名册对账 / 群催改清单。 */
-  const riskCount = displayCrossAudit.collisions.length + displayCrossAudit.plagiarism.length;
+  const riskCount = displayCrossAudit.collisions.length + displayCrossAudit.plagiarism.length
+    + displayCrossAudit.studentIds.length + displayCrossAudit.structures.length;
   const rosterIssueCount = displayRosterDiff.missing.length + displayRosterDiff.duplicates.length;
 
   /**
@@ -542,7 +561,13 @@ export function BatchWorkspace({
           <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 rounded-2xl px-4 py-3 text-xs text-muted [&::-webkit-details-marker]:hidden">
             <ScanLine className="h-4 w-4 text-accent" aria-hidden />
             <span className="font-semibold text-ink">班级横向透视</span>
-            <span className="text-2xs">{[calibers.length && `${calibers.length} 项口径偏离`, plagiarism.length && `${plagiarism.length} 对长文雷同`, duplicates.length && `${duplicates.length} 组多版本`].filter(Boolean).join(' · ')}</span>
+            <span className="text-2xs">{[
+              calibers.length && `${calibers.length} 项口径偏离`,
+              studentIds.length && `${studentIds.length} 项学号异常`,
+              structures.length && `${structures.length} 项表格结构异常`,
+              plagiarism.length && `${plagiarism.length} 对长文雷同`,
+              duplicates.length && `${duplicates.length} 组多版本`,
+            ].filter(Boolean).join(' · ')}</span>
             <ChevronDown className="ml-auto h-4 w-4 -rotate-90 motion-safe:transition-transform group-open:rotate-0" aria-hidden />
           </summary>
           <div className="thin-scroll flex max-h-52 flex-wrap gap-2 overflow-auto px-4 pb-3 pt-1 text-xs">
@@ -555,13 +580,29 @@ export function BatchWorkspace({
                 </button>
                 <button type="button" aria-label={`复制${group.fieldName}纠偏提醒`} title="复制口径纠偏提醒"
                   onClick={async () => {
-                    const ok = await copyText(reviewReminder(crossAudit.calibers.filter(g => g.key === group.key), []));
+                    const ok = await copyText(reviewReminder(displayCrossAudit.calibers.filter(g => g.key === group.key), []));
                     toast(ok ? '已复制口径纠偏提醒' : '复制失败，请检查剪贴板权限', ok ? 'success' : 'warning');
                   }} className="shrink-0 rounded-r-lg border-l border-line px-2.5 hover:text-accent">
                   <Copy aria-hidden className="h-3.5 w-3.5" />
                 </button>
               </div>
             ))}
+            {studentIds.map(group => {
+              const key = `studentId:${group.kind}`;
+              return <button key={key} type="button" aria-pressed={activeStudentId === group} onClick={() => toggleFocus(key)}
+                title="点击筛选学号格式异常文件"
+                className="min-w-0 rounded-lg border border-warning/20 bg-warning/5 px-3 py-2 text-left text-warning hover:border-warning/50 aria-pressed:border-accent/40 aria-pressed:bg-accent/5 aria-pressed:text-accent">
+                学号{group.kind === 'length' ? `位数异常 · 主流 ${group.majorityLength} 位` : '前缀异常'} · {group.students.length} 份待核对
+              </button>;
+            })}
+            {structures.map(group => {
+              const key = `structure:${group.title}:${group.majoritySignature}`;
+              return <button key={key} type="button" aria-pressed={activeStructure === group} onClick={() => toggleFocus(key)}
+                title={`${group.sampleCount} 份同标题材料中 ${group.majorityCount} 份结构一致，点击筛选偏离文件`}
+                className="min-w-0 rounded-lg border border-warning/20 bg-warning/5 px-3 py-2 text-left text-warning hover:border-warning/50 aria-pressed:border-accent/40 aria-pressed:bg-accent/5 aria-pressed:text-accent">
+                「{group.title}」表格跑版 · {group.outliers.reduce((count, outlier) => count + outlier.students.length, 0)} 份 · 主流 {group.majoritySignature}
+              </button>;
+            })}
             {plagiarism.map((pair, index) => (
               <button key={`${pair.a.id}-${pair.b.id}`} type="button" aria-haspopup="dialog" onClick={() => setCompareIndex(index)}
                 className="inline-flex min-w-0 items-center gap-2 rounded-lg border border-warning/20 bg-warning/5 px-3 py-2 text-left text-warning hover:border-warning/50">
@@ -784,10 +825,16 @@ export function BatchWorkspace({
               {calibers.length > 0 && <label className="flex items-center gap-1.5 text-xs text-muted">
                 <input type="checkbox" checked={includeCaliber} onChange={e => setIncludeCaliber(e.target.checked)} />附上口径校准提醒
               </label>}
+              {studentIds.length > 0 && <label className="flex items-center gap-1.5 text-xs text-muted">
+                <input type="checkbox" checked={includeStudentId} onChange={e => setIncludeStudentId(e.target.checked)} />附上学号核对提醒
+              </label>}
+              {structures.length > 0 && <label className="flex items-center gap-1.5 text-xs text-muted">
+                <input type="checkbox" checked={includeStructure} onChange={e => setIncludeStructure(e.target.checked)} />附上表格结构核对提醒
+              </label>}
               {plagiarism.length > 0 && <label className="flex items-center gap-1.5 text-xs text-muted">
                 <input type="checkbox" checked={includeSimilar} onChange={e => setIncludeSimilar(e.target.checked)} />附上长文雷同提醒
               </label>}
-              <CopyListButton text={rejectMessage} label={archive ? '一键复制催改清单' : '一键复制清单'}
+              <CopyListButton text={displayRejectMessage} label={archive ? '一键复制催改清单' : '一键复制清单'}
                 disabled={busy || items.length === 0} />
             </div>
             <pre tabIndex={0} className="thin-scroll mt-3 max-h-[min(52dvh,32rem)] overflow-y-auto overscroll-contain whitespace-pre-wrap break-words rounded-lg border border-line bg-canvas p-3 font-sans text-xs leading-6 text-ink motion-safe:scroll-smooth">
@@ -808,7 +855,7 @@ export function BatchWorkspace({
           <div className="ml-auto">
             {focusedIds ? (
               <div className="inline-flex flex-wrap items-center gap-2 rounded-lg border border-accent/20 bg-accent/5 px-3 py-1 text-xs text-accent">
-                当前筛选：{activeCaliber ? `${activeCaliber.fieldName}偏离` : '疑似多版本'} · {visible.length} 份
+                当前筛选：{activeCaliber ? `${activeCaliber.fieldName}偏离` : activeStudentId ? '学号异常' : activeStructure ? '表格结构异常' : '疑似多版本'} · {visible.length} 份
                 <button type="button" className="flex items-center gap-1 rounded-md px-1 py-1 font-medium hover:bg-accent/10" onClick={() => setFocusKey('')}>
                   <X className="h-3.5 w-3.5" aria-hidden />清除筛选
                 </button>
@@ -848,7 +895,9 @@ export function BatchWorkspace({
               const outlier = result?.diagnostics.find(d => d.code === STUDENT_ID_OUTLIER_CODE);
               const mismatches = calibers.flatMap(group => group.outliers
                 .filter(o => o.students.some(student => student.id === item.id))
-                .map(o => `${group.fieldName}待核对 · ${o.value}`));
+                .map(() => `${group.fieldName}待核对`));
+              if (studentIds.some(group => group.students.some(student => student.id === item.id))) mismatches.push('学号格式待核对');
+              if (structures.some(group => group.outliers.some(outlier => outlier.students.some(student => student.id === item.id)))) mismatches.push('表格结构待核对');
               const needsReview = crossRisk.plagiarism.has(item.id) || mismatches.length > 0;
               const issue = outlier ?? result?.diagnostics.find(d => d.severity === 'error')
                 ?? result?.diagnostics.find(d => d.severity === 'warning');

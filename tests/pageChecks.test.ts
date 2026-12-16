@@ -47,6 +47,22 @@ describe('分节纸型和版心', () => {
     expect(pageStatus(parsed.tables[0])).toMatchObject({ abnormal: true, label: expect.stringMatching(/非 A4.*mm/) });
     expect(pageChecks(parsed)).toMatchObject([{ code: 'PAGE_NOT_A4', autoFixable: false, evidence: { type: 'formula' } }]);
   });
+  it('小数 twips 精确计入版心边界', async () => {
+    const body = table(nameRow, 9026.25) + `<w:sectPr><w:pgSz w:w="11906.5" w:h="16838.5"/><w:pgMar w:top="1440.5" w:bottom="1440.5" w:left="1440.125" w:right="1440.125"/></w:sectPr>`;
+    const parsed = await parse(body);
+    expect(parsed.page.widthTwips).toBe(11906.5);
+    expect(parsed.page.marginLeft).toBe(1440.125);
+    expect(parsed.page.usableWidthTwips).toBe(9026.25);
+    expect(parsed.tables[0].colWidths.reduce((sum, width) => sum + width, 0)).toBe(9026.25);
+    expect(pageChecks(parsed)).toEqual([]);
+  });
+  it('非法前缀数值不被部分解析为 page geometry', async () => {
+    const body = table(nameRow, 9026) + `<w:sectPr><w:pgSz w:w="11906oops" w:h="16838"/><w:pgMar w:top="1440" w:bottom="1440" w:left="1440" w:right="1440"/></w:sectPr>`;
+    const parsed = await parse(body);
+    expect(parsed.page.widthTwips).toBe(11906);
+    expect(parsed.page.sizeDeclared).toBe(false);
+    expect(pageChecks(parsed).map((issue) => issue.code)).not.toContain('PAGE_NOT_A4');
+  });
   it('版心 9026 twips，超出 283 不报、284 报，忽略首选宽度', async () => {
     expect(await codes(table(nameRow, 9309, '<w:tblW w:w="12000" w:type="dxa"/>') + section())).toEqual([]);
     const parsed = await parse(table(nameRow, 9310, '<w:tblW w:w="5000" w:type="pct"/>') + section());
