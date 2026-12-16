@@ -283,6 +283,56 @@ describe('v1.4 · 一寸证件照格体检', () => {
   });
 });
 
+describe('签名落款日期手写留白', () => {
+  it('落款日期含 tab 时提示检查打印预览，不推断空格不足也不自动修复', async () => {
+    const { result } = await diagnose(await buildForm({}, {
+      extraRows: [
+        { label: '申请人签名', value: '申请人签名：\t年\t月\t日' },
+        { label: '推荐人签名', value: '推荐人（辅导员或班主任）签名：\t年\t月\t日' },
+        { label: '院系意见', value: '院系意见（公章）：\t年\t月\t日' },
+        { label: '学校意见', value: '学校意见（公章）：\t年\t月\t日' },
+      ],
+    }));
+    const notices = result.diagnostics.filter((d) => d.code === 'SIGNATURE_DATE_TAB_REVIEW');
+
+    expect(notices).toHaveLength(4);
+    for (const notice of notices) {
+      expect(notice.severity).toBe('warning');
+      expect(notice.title).toContain('打印预览');
+      expect(notice.message).toContain('打印预览');
+      expect(notice.message).not.toContain('间隔不足');
+      expect(notice.autoFixable).toBe(false);
+      expect(notice.fix).toBeUndefined();
+    }
+  });
+
+  it('只提示未填数字且语境明确、间隔不足的落款日期', async () => {
+    const { result } = await diagnose(await buildForm({}, {
+      extraRows: [
+        { label: '申请人签名', value: '申请人签名：年 月 日' },
+        { label: '推荐人签名', value: '推荐人签名：年  月日' },
+        { label: '院系意见', value: '院系意见（公章）：年月日' },
+        { label: '学校意见', value: '学校意见日期：2026年01月02日' },
+        { label: '填表日期', value: '填表日期：年 月 日' },
+        { label: '其他', value: '说明：年 月 日' },
+      ],
+    }));
+    const notices = result.diagnostics.filter((d) => d.code === 'SIGNATURE_DATE_SPACE_MISSING');
+
+    expect(notices).toHaveLength(3);
+    expect(notices.map((d) => d.severity)).toEqual(['warning', 'warning', 'warning']);
+    expect(notices.map((d) => d.originalValue)).toEqual(['年 月 日', '年  月日', '年月日']);
+    for (const notice of notices) {
+      expect(notice.title).toBe('落款日期未留手写空位');
+      expect(notice.autoFixable).toBe(false);
+      expect(notice.fix).toBeUndefined();
+      expect(notice.originalValue).toMatch(/^年[ ]*月[ ]*日$/);
+      expect(notice.originalValue).not.toContain('申请人签名');
+    }
+    expect(notices.some((d) => d.originalValue === '年月日')).toBe(true);
+  });
+});
+
 describe('v1.4 · 模板占位废话残留扫描', () => {
   it('命中各类占位废话并给出可自动清理的修复', async () => {
     const { result } = await diagnose(v14Samples[0].bytes, v14Samples[0].fileName);

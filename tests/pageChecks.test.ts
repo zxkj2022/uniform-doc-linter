@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
-import { applyDocxOperations, extractTemplateBaseline, parseDocx, verifyPackage } from '../src/core/docxEngine';
+import { applyDocxOperations, extractTemplateBaseline, parseDocx, tableWidthTwips, verifyPackage } from '../src/core/docxEngine';
 import { childElements, firstElement, localNameOf, parseXml, serializeXml, W_NS, wAttr } from '../src/core/dom';
 import { pageChecks, pageStatus, protectRow } from '../src/core/pageChecks';
 
@@ -37,6 +37,25 @@ const parse = async (body: string) => parseDocx(await docx(body), '申请表.doc
 const codes = async (body: string) => pageChecks(await parse(body)).map(d => d.code);
 
 describe('分节纸型和版心', () => {
+  it('以浮点精度读取页尺寸、页边距和表格宽度，整数属性仍按整数解析', async () => {
+    const body = `<w:tbl><w:tblPr><w:tblW w:w="1554.5" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="727.000000"/><w:gridCol w:w="827.5"/><w:gridCol w:w="1000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:gridSpan w:val="2.7"/></w:tcPr><w:p><w:r><w:t>合并格</w:t></w:r></w:p></w:tc></w:tr></w:tbl>`
+      + '<w:sectPr><w:pgSz w:w="11906.5" w:h="16838.25"/><w:pgMar w:top="1440.75" w:bottom="1440.125" w:left="1440.5" w:right="1440.25"/></w:sectPr>';
+    const parsed = await parse(body);
+    const [model] = parsed.tables;
+    expect(model.colWidths).toEqual([727, 827.5, 1000]);
+    expect(tableWidthTwips(model.tbl, model.pageGeometry)).toBe(1554.5);
+    expect(model.rows[0][0].colSpan).toBe(2);
+    expect(model.pageGeometry).toMatchObject({
+      widthTwips: 11906.5,
+      heightTwips: 16838.25,
+      marginLeft: 1440.5,
+      marginRight: 1440.25,
+      marginTop: 1440.75,
+      marginBottom: 1440.125,
+      usableWidthTwips: 9025.75,
+      usableHeightTwips: 13957.375,
+    });
+  });
   it.each([[11906, 16838], [16838, 11906], [11735, 16668], [12076, 17008]])('横竖 A4 含 ±3 mm 边界 %i × %i', async (w, h) => {
     const parsed = await parse(table(nameRow, 8500) + section(w, h));
     expect(pageStatus(parsed.tables[0])).toEqual({ label: 'A4 · 版心正常', abnormal: false });

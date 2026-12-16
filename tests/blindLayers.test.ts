@@ -12,6 +12,8 @@ import {
 import { childElements, descendantElements, parseXml, R_NS, W_NS, XML_NS } from '../src/core/dom';
 import { fixDocument, inspectBytesDeep } from '../src/core/pipeline';
 import { blindReviewPack } from '../src/rules/presets';
+import { scholarshipRulePack } from '../src/rules/scholarshipRulePack';
+import { HUMANIZED_CODES, humanizeDiagnostic } from '../src/core/humanize';
 import type { Diagnostic, DocxOperation } from '../src/types';
 
 const HEADER = 'word/headerOdd.xml';
@@ -101,6 +103,41 @@ async function unchangedParts(before: JSZip, after: JSZip, changed: string[]) {
 }
 
 describe('盲审分层审计与授权', () => {
+  it.each(['13800138000', '8613800138000'])('普通奖助金诊断 lastModifiedBy 裸手机号但不暴露值：%s', async (phone) => {
+    const zip = await JSZip.loadAsync(await fixture());
+    const core = await xml(zip, CORE);
+    zip.file(CORE, core.replace('<cp:lastModifiedBy>沈远舟</cp:lastModifiedBy>',
+      `<cp:lastModifiedBy>${phone}</cp:lastModifiedBy>`));
+    const { result } = await inspectBytesDeep(await zip.generateAsync({ type: 'arraybuffer' }), '奖助金.docx', scholarshipRulePack);
+    const issue = result.diagnostics.find(d => d.code === 'AUTHOR_METADATA_RESIDUAL')!;
+    expect(issue.originalValue).toContain(`${phone.length} 位`);
+    expect(issue.originalValue).toContain('疑似手机号');
+    expect(issue.message).toContain('人工确认');
+    expect(JSON.stringify(issue)).not.toContain(phone);
+  });
+
+  it('普通奖助金独立浅扫 custom.xml 账户追踪键，只提示层和计数，不披露值或自动删除', async () => {
+    const zip = await JSZip.loadAsync(await fixture());
+    const custom = await xml(zip, CUSTOM);
+    const marker = 'private-wps-device-identity-830173';
+    zip.file(CUSTOM, custom.replace('</Properties>',
+      `${prop(9, 'userId', 'lpwstr', marker)}${prop(10, 'hdid', 'lpwstr', 'another-private-device-id')}</Properties>`));
+    const { parsed, result } = await inspectBytesDeep(await zip.generateAsync({ type: 'arraybuffer' }), '奖助金.docx', scholarshipRulePack);
+    const issues = result.diagnostics.filter(d => d.code === 'CUSTOM_METADATA_TRACKING');
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({
+      severity: 'warning', originalValue: '2 个非空身份追踪属性', autoFixable: false, evidence: { type: 'layer', layer: 'custom', count: 2 },
+    });
+    expect(issues[0].fix).toBeUndefined();
+    expect(JSON.stringify(issues)).not.toMatch(/private-wps-device-identity-830173|another-private-device-id/);
+    expect(await xml(parsed.zip, CUSTOM)).toContain(marker);
+    expect(result.diagnostics.some(d => d.code === 'BLIND_LAYER_LEAK' || d.code === 'BLIND_REVIEW_LEAK')).toBe(false);
+    const human = humanizeDiagnostic(issues[0] as Diagnostic, scholarshipRulePack);
+    expect(HUMANIZED_CODES).toContain('CUSTOM_METADATA_TRACKING');
+    expect(`${human.headline} ${human.explanation} ${human.howToFix}`).not.toMatch(/private-wps-device-identity-830173|another-private-device-id/);
+    expect(parsed.zip.file(CUSTOM)).toBeTruthy();
+  });
+
   it('扫描全包，文本框只计入所属层，手工确认区块和链接，core 由独立规则报告', async () => {
     const input = await fixture();
     expect(await verifyPackage(input)).toEqual([]);

@@ -134,10 +134,21 @@ export function replaceMatches({ runs, spans }: ReturnType<typeof paragraphMatch
 
 // 原表的 Office/OEM 默认值及合成空表出厂值，显式命中时仍按用户授权处理。
 const DEFAULT_COMPANY = /^(?:China|Hewlett-Packard Company|UniForm Demo Factory|Microsoft(?: Corporation)?)$/i;
-const PRIVATE_KEY = /^(?:论文作者|作者|申请人|学生|研究生|导师|指导教师|指导老师|学校|学校名称|学院|院系|单位|工作单位|作者单位|培养单位|实验室|公司|负责人|邮箱|电子邮箱|手机号|身份证号|author(?:name)?|creator|lastmodifiedby|student(?:name|id|number|no)|(?:advisor|adviser|supervisor|mentor)(?:name)?|company|manager|school|university|college|department|institution|affiliation|email|username|fullname)$/i;
+const PRIVATE_KEY = /^(?:论文作者|作者|申请人|学生|研究生|导师|指导教师|指导老师|学校|学校名称|学院|院系|单位|工作单位|作者单位|培养单位|实验室|公司|负责人|邮箱|电子邮箱|手机号|身份证号|author(?:name)?|creator|lastmodifiedby|student(?:name|id|number|no)|(?:advisor|adviser|supervisor|mentor)(?:name)?|company|manager|school|university|college|department|institution|affiliation|email|username|fullname|userid|hdid|deviceid|accountid|machineid|clientid|wps(?:id|uid|user|userid|username|account(?:id)?|device(?:id)?|hdid))$/i;
 const APP_NS = ['http://schemas.openxmlformats.org/officeDocument/2006/extended-properties', 'http://purl.oclc.org/ooxml/officeDocument/extendedProperties'];
 const CUSTOM_NS = ['http://schemas.openxmlformats.org/officeDocument/2006/custom-properties', 'http://purl.oclc.org/ooxml/officeDocument/customProperties'];
 const VT_NS = ['http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes', 'http://purl.oclc.org/ooxml/officeDocument/docPropsVTypes'];
+const TRACKING_KEY = /^(?:userid|hdid|deviceid|accountid|machineid|clientid|wps(?:id|uid|user|userid|username|account(?:id)?|device(?:id)?|hdid))$/i;
+
+export function customTrackingPropertyCount(root: Element) {
+  if (!CUSTOM_NS.includes(root.namespaceURI ?? '')) return 0;
+  return childElements(root).filter((property) => {
+    if (property.namespaceURI !== root.namespaceURI || localNameOf(property) !== 'property') return false;
+    const key = (property.getAttribute('name') ?? '').replace(/[\s_.-]/g, '');
+    return TRACKING_KEY.test(key) && childElements(property).some((node) =>
+      VT_NS.includes(node.namespaceURI ?? '') && (node.textContent ?? '').trim());
+  }).length;
+}
 
 export function blindPropertyHits(root: Element, layer: 'app' | 'custom', terms: readonly string[]) {
   const hits: { node: Element; replacement: string; terms: string[]; label: string }[] = [];

@@ -768,6 +768,13 @@ function intAttr(el: Element | null, name: string): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+function sizeAttr(el: Element | null, name: string): number | null {
+  const raw = wAttr(el, name);
+  if (raw === null) return null;
+  const parsed = Number.parseFloat(raw);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 /**
  * Read a numeric property stored as a child element, e.g.
  * `<w:gridSpan w:val="3"/>` inside `<w:tcPr>`.
@@ -801,26 +808,34 @@ function geometryOfSectPr(sectPr: Element | null): PageGeometry {
   const pgSz = sectPr ? firstElement(sectPr, 'pgSz') : null;
   const pgMar = sectPr ? firstElement(sectPr, 'pgMar') : null;
 
-  let widthTwips = intAttr(pgSz, 'w') || DEFAULT_PAGE_WIDTH;
-  let heightTwips = intAttr(pgSz, 'h') || DEFAULT_PAGE_HEIGHT;
+  const declaredWidthTwips = sizeAttr(pgSz, 'w');
+  const declaredHeightTwips = sizeAttr(pgSz, 'h');
+  let widthTwips = declaredWidthTwips || DEFAULT_PAGE_WIDTH;
+  let heightTwips = declaredHeightTwips || DEFAULT_PAGE_HEIGHT;
   const landscape = wAttr(pgSz, 'orient') === 'landscape';
   if (landscape && widthTwips < heightTwips) {
     [widthTwips, heightTwips] = [heightTwips, widthTwips];
   }
 
-  const sideMargin = (name: string) => /^\d+$/.test(wAttr(pgMar, name) ?? '') ? intAttr(pgMar, name) : DEFAULT_PAGE_MARGIN;
+  const sideMargin = (name: string) => {
+    const value = sizeAttr(pgMar, name);
+    return value !== null && value >= 0 ? value : DEFAULT_PAGE_MARGIN;
+  };
   const marginLeft = sideMargin('left');
   const marginRight = sideMargin('right');
-  const marginTop = pgMar ? intAttr(pgMar, 'top') || DEFAULT_PAGE_MARGIN : DEFAULT_PAGE_MARGIN;
+  const marginTop = pgMar ? sizeAttr(pgMar, 'top') || DEFAULT_PAGE_MARGIN : DEFAULT_PAGE_MARGIN;
   const marginBottom = pgMar
-    ? intAttr(pgMar, 'bottom') || DEFAULT_PAGE_MARGIN
+    ? sizeAttr(pgMar, 'bottom') || DEFAULT_PAGE_MARGIN
     : DEFAULT_PAGE_MARGIN;
 
   return {
     widthTwips,
     heightTwips,
-    sizeDeclared: intAttr(pgSz, 'w') > 0 && intAttr(pgSz, 'h') > 0,
-    marginsDeclared: ['left', 'right'].every((side) => /^\d+$/.test(wAttr(pgMar, side) ?? '')),
+    sizeDeclared: (declaredWidthTwips ?? 0) > 0 && (declaredHeightTwips ?? 0) > 0,
+    marginsDeclared: ['left', 'right'].every((side) => {
+      const value = sizeAttr(pgMar, side);
+      return value !== null && value >= 0;
+    }),
     orientation: landscape ? 'landscape' : 'portrait',
     marginLeft,
     marginRight,
@@ -954,8 +969,8 @@ function marginOf(mar: Element | null, side: string): number | null {
   if (!mar) return null;
   const el = firstElement(mar, side);
   if (!el) return null;
-  const value = intAttr(el, 'w');
-  return value >= 0 ? value : null;
+  const value = sizeAttr(el, 'w');
+  return value !== null && value >= 0 ? value : null;
 }
 
 /**
@@ -1021,7 +1036,7 @@ export function tableWidthTwips(tbl: Element, page: PageGeometry): number {
   const tblW = tblPr ? firstElement(tblPr, 'tblW') : null;
   if (tblW) {
     const type = wAttr(tblW, 'type') ?? 'dxa';
-    const value = intAttr(tblW, 'w');
+    const value = sizeAttr(tblW, 'w') ?? 0;
     if (type === 'dxa' && value > 0) return value;
     if (type === 'pct' && value > 0) {
       return Math.round((value / PCT_FULL) * page.usableWidthTwips);
@@ -1029,7 +1044,7 @@ export function tableWidthTwips(tbl: Element, page: PageGeometry): number {
   }
   const tblGrid = firstElement(tbl, 'tblGrid');
   const gridCols = tblGrid ? childElements(tblGrid, 'gridCol') : [];
-  const sum = gridCols.reduce((total, col) => total + intAttr(col, 'w'), 0);
+  const sum = gridCols.reduce((total, col) => total + (sizeAttr(col, 'w') ?? 0), 0);
   if (sum > 0) return sum;
   return page.usableWidthTwips;
 }
@@ -1046,7 +1061,7 @@ function cellWidthTwips(
   const tcW = tcPr ? firstElement(tcPr, 'tcW') : null;
   if (tcW) {
     const type = wAttr(tcW, 'type') ?? 'dxa';
-    const declared = intAttr(tcW, 'w');
+    const declared = sizeAttr(tcW, 'w') ?? 0;
     if (type === 'dxa' && declared > 0) return declared;
     if (type === 'pct' && declared > 0) {
       return Math.round((declared / PCT_FULL) * tableWidth);
@@ -1140,7 +1155,7 @@ function buildTable(
 ): TableModel {
   const tblGrid = firstElement(tbl, 'tblGrid');
   const gridCols = tblGrid ? childElements(tblGrid, 'gridCol') : [];
-  const colWidths = gridCols.map((col) => intAttr(col, 'w'));
+  const colWidths = gridCols.map((col) => sizeAttr(col, 'w') ?? 0);
   const tableWidth = tableWidthTwips(tbl, page);
   const gridColCount = gridCols.length;
   const rowElements = childElements(tbl, 'tr');
@@ -2862,7 +2877,7 @@ export function findDetailTables(parsed: ParsedDocx): DetailTableInfo[] {
 /* ------------------------------------------------------------------ */
 
 import {
-  BLIND_LABEL, blindPropertyHits, blindSection, blindLink, identityHints, paragraphMatches,
+  BLIND_LABEL, blindPropertyHits, blindSection, blindLink, customTrackingPropertyCount, identityHints, paragraphMatches,
   replaceMatches, type BlindLayerOp, type BlindTextLayer,
 } from './blindLayers';
 
@@ -2917,6 +2932,12 @@ async function clearAuthorMetadata(zip: JSZip): Promise<number> {
 const APP_PART = 'docProps/app.xml';
 const CUSTOM_PART = 'docProps/custom.xml';
 type BlindDiagnostic = Omit<Diagnostic, 'id'>;
+
+export async function probeCustomTrackingProperties(zip: JSZip): Promise<number> {
+  const file = zip.file(CUSTOM_PART);
+  if (!file) return 0;
+  return customTrackingPropertyCount(parseXml(await file.async('string')).documentElement);
+}
 
 /** 只访问允许的部件。正文必须复用当前 DOM，避免覆盖同一批次中已完成的编辑。 */
 async function* blindParts(zip: JSZip, document: Document, scope?: BlindLayerOp) {

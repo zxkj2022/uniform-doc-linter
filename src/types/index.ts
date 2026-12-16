@@ -432,6 +432,7 @@ export type DiagnosticEvidence =
 export interface Diagnostic {
   id: string;
   evidence?: DiagnosticEvidence;
+  punctuationCounts?: { comma: number; exclamation: number };
   code: string;
   layer: DiagnosticLayer;
   severity: Severity;

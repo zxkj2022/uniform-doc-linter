@@ -18,6 +18,7 @@ import {
   invalidDocxArchive,
   auditBlindLayers,
   probeCoreAuthors,
+  probeCustomTrackingProperties,
   probePhotoCells,
   probeRedTemplateHints,
   probeRevisions,
@@ -756,6 +757,134 @@ function checkField(
   }
 }
 
+function isReasonLongTextField(field: FieldRule): boolean {
+  return field.kind === 'longText' && (
+    /reason/i.test(field.key) ||
+    /申请理由|申请事由|资助申请理由|家庭经济情况说明|个人实习小结/.test(field.label) ||
+    field.aliases.some((alias) => /申请理由|申请事由|资助申请理由|家庭经济情况说明|个人实习小结/.test(alias)) ||
+    field.aliases.some((alias) => /reason/i.test(alias))
+  );
+}
+
+function checkLongTextPunctuation(
+  pack: RulePack,
+  fields: Record<string, FieldExtraction>,
+  out: DiagnosticCollector,
+): void {
+  for (const field of pack.fields) {
+    if (!isReasonLongTextField(field)) continue;
+    const extraction = fields[field.key];
+    if (!extraction) continue;
+    const commaCount = extraction.value.match(/,/g)?.length ?? 0;
+    const exclamationCount = extraction.value.match(/!/g)?.length ?? 0;
+    if (commaCount === 0 && exclamationCount === 0) continue;
+
+    out.add({
+      code: 'LONG_TEXT_PUNCTUATION_STYLE',
+      layer: 'field',
+      severity: 'warning',
+      title: field.label,
+      fieldKey: field.key,
+      coordinate: extraction.coordinate,
+      location: extraction.tc
+        ? { tableIndex: extraction.tableIndex, row: extraction.row, col: extraction.col }
+        : undefined,
+      originalValue: '',
+      punctuationCounts: { comma: commaCount, exclamation: exclamationCount },
+      expected: '请人工核对中文标点格式',
+      message: '该长文本字段中发现英文逗号或感叹号，请人工核对标点格式',
+      autoFixable: false,
+    });
+  }
+}
+
+function checkSignatureLabelDots(parsed: ParsedDocx, out: DiagnosticCollector): void {
+  const actor = '(?:申请人|学生(?:本人)?|本人|推荐人|辅导员|班主任|院系|学院|学校)?';
+  const label = '(?:签名|签字)';
+  const extraDots = '(?:·\\s*){2,}';
+  const signatureDots = new RegExp(`^(?:${actor}${extraDots}${label}|${extraDots}${actor}${label})$`, 'u');
+  for (const { index: tableIndex, rows } of parsed.tables) {
+    for (const cells of rows) {
+      for (const cell of cells) {
+        if (cell.continuation || !signatureDots.test(cell.text.replace(/[\s：:（）()]/g, ''))) continue;
+        out.add({
+          code: 'SIGNATURE_LABEL_EXTRA_DOTS',
+          layer: 'field',
+          severity: 'warning',
+          title: '签名标签间隔符',
+          coordinate: coordinateLabel(tableIndex, cell.row, cell.col),
+          location: { tableIndex, row: cell.row, col: cell.col },
+          originalValue: '',
+          expected: '签名标签前仅保留一个间隔号或按模板格式填写',
+          message: '签名标签前出现连续多个间隔号“·”，请人工核对并按模板格式调整',
+          autoFixable: false,
+        });
+      }
+    }
+  }
+}
+
+function checkAcademicYearDashStyle(parsed: ParsedDocx, out: DiagnosticCollector): void {
+  const yearRange = /(?<!\d)(19\d{2}|20\d{2}|2100)(－|-)(19\d{2}|20\d{2}|2100)(?!\d)/g;
+  const academicCue = /学年(?:度)?|年度/;
+  const candidates: { startYear: number; endYear: number; separator: string; coordinate: string; location?: Diagnostic['location'] }[] = [];
+
+  for (const [index, text] of parsed.paragraphs.entries()) {
+    if (!academicCue.test(text)) continue;
+    for (const match of text.matchAll(yearRange)) {
+      const startYear = Number(match[1]);
+      const endYear = Number(match[3]);
+      if (endYear === startYear + 1) {
+        candidates.push({ startYear, endYear, separator: match[2], coordinate: `正文第 ${index + 1} 段` });
+      }
+    }
+  }
+
+  for (const { index: tableIndex, rows } of parsed.tables) {
+    for (const cells of rows) {
+      if (!academicCue.test(cells.map((cell) => cell.text).join(' '))) continue;
+      for (const cell of cells) {
+        if (cell.continuation) continue;
+        for (const match of cell.text.matchAll(yearRange)) {
+          const startYear = Number(match[1]);
+          const endYear = Number(match[3]);
+          if (endYear === startYear + 1) {
+            candidates.push({
+              startYear,
+              endYear,
+              separator: match[2],
+              coordinate: coordinateLabel(tableIndex, cell.row, cell.col),
+              location: { tableIndex, row: cell.row, col: cell.col },
+            });
+          }
+        }
+      }
+    }
+  }
+
+  const conflict = candidates.find((candidate) =>
+    candidates.some((other) =>
+      other.startYear === candidate.startYear &&
+      other.endYear === candidate.endYear &&
+      other.separator !== candidate.separator,
+    ),
+  );
+  if (!conflict) return;
+
+  out.add({
+    code: 'ACADEMIC_YEAR_DASH_MIXED',
+    layer: 'field',
+    severity: 'warning',
+    title: '学年连字符格式不统一',
+    coordinate: conflict.coordinate,
+    location: conflict.location,
+    originalValue: '',
+    expected: '同一学年范围统一使用全角或半角连字符',
+    message: '正文或表格标题中的同一学年范围混用了全角与半角连字符，请人工核对并统一格式',
+    autoFixable: false,
+  });
+}
+
 function checkCrossField(
   pack: RulePack,
   fields: Record<string, FieldExtraction>,
@@ -1442,6 +1571,66 @@ function checkStudySpan(
   });
 }
 
+function checkSignatureDateSpacing(parsed: ParsedDocx, out: DiagnosticCollector): void {
+  const dateMarker = /(?<![0-9０-９])年([ \t]*)月([ \t]*)日(?![0-9０-９])\s*$/;
+  const signatureContext = /落款|签名|签字|推荐人|推荐意见|院系意见|学院意见|学校意见|公章|盖章/;
+  const signatureLabel = /^(?:落款(?:日期)?|(?:申请人|学生(?:本人)?|本人|推荐人|辅导员|班主任|院系|学院|学校)?(?:签名|签字)|推荐人(?:意见)?|院系意见|学院意见|学校意见|(?:院系|学院|学校)?意见(?:公章)?|公章|盖章|(?:申请人|学生|本人|推荐人|辅导员|班主任|院系|学院|学校)(?:签名|签字)?日期)$/;
+
+  for (const { index: tableIndex, rows } of parsed.tables) {
+    for (const cells of rows) {
+      for (const cell of cells) {
+        if (cell.continuation) continue;
+        const neighboringLabel = cells.some((candidate) => {
+          if (candidate === cell || Math.abs(candidate.col - cell.col) > 1) return false;
+          const label = candidate.text.replace(/[\s：:（）()]/g, '');
+          return signatureLabel.test(label)
+            || /推荐人.{0,16}(?:签名|签字)/.test(label)
+            || /^(?:院系|学院|学校).*意见/.test(label);
+        });
+        for (const line of cell.text.split('\n')) {
+          const match = dateMarker.exec(line);
+          if (!match || (!signatureContext.test(line) && !neighboringLabel)) continue;
+          if (/[0-9０-９][ \t]*$/.test(line.slice(0, match.index))) continue;
+
+          const coordinate = coordinateLabel(tableIndex, cell.row, cell.col);
+          const location = { tableIndex, row: cell.row, col: cell.col };
+          const hasTab = cell.text.includes('\t');
+          if (hasTab) {
+            out.add({
+              code: 'SIGNATURE_DATE_TAB_REVIEW',
+              layer: 'field',
+              severity: 'warning',
+              title: '落款日期请检查打印预览',
+              coordinate,
+              location,
+              originalValue: match[0].trim(),
+              expected: '检查打印预览，确认日期之间留有手写填写位置',
+              message: '该落款日期使用了制表符，屏幕文本无法据此判断打印后的手写空位；请检查打印预览确认留白。',
+              autoFixable: false,
+            });
+            break;
+          }
+
+          if (match[1].length >= 2 && match[2].length >= 2) continue;
+          out.add({
+            code: 'SIGNATURE_DATE_SPACE_MISSING',
+            layer: 'field',
+            severity: 'warning',
+            title: '落款日期未留手写空位',
+            coordinate,
+            location,
+            originalValue: match[0].trim(),
+            expected: '“年”和“月”以及“月”和“日”之间各留至少 2 个空格',
+            message: '落款日期未留手写空位：日期字段中的“年、月、日”间隔不足，打印后可能没有填写年月日的位置。',
+            autoFixable: false,
+          });
+          break;
+        }
+      }
+    }
+  }
+}
+
 function checkTimeline(
   pack: RulePack,
   parsed: ParsedDocx,
@@ -2040,9 +2229,10 @@ export async function auditDocumentDeep(
   const out = new DiagnosticCollector();
 
   const body = bodyOf(parsed);
-  const [{ comments, otherRevisions }, authors] = await Promise.all([
+  const [{ comments, otherRevisions }, authors, trackingProperties] = await Promise.all([
     probeWordStories(parsed.zip, body ?? undefined),
     probeCoreAuthors(parsed.zip),
+    probeCustomTrackingProperties(parsed.zip),
   ]).catch(() => { throw invalidDocxArchive(parsed.fileName); });
   if (otherRevisions.insertions || otherRevisions.deletions) {
     const main = body && probeRevisions(body);
@@ -2069,6 +2259,8 @@ export async function auditDocumentDeep(
   }
 
   if (authors.length) {
+    const isPhone = (node: Element) => /^(?:861\d{9,}|1\d{10})$/.test((node.textContent ?? '').trim());
+    const sensitiveLastModified = authors.some((node) => node.localName === 'lastModifiedBy' && isPhone(node));
     out.add({
       code: 'AUTHOR_METADATA_RESIDUAL',
       layer: 'file',
@@ -2076,13 +2268,28 @@ export async function auditDocumentDeep(
       title: '文档作者信息未清空',
       evidence: { type: 'layer', layer: 'core', text: 'core.xml · 作者 / 最后修改者' },
       coordinate: '',
-      originalValue: authors.map((node) => node.localName === 'creator' ? '作者（creator）' : '最后修改者（lastModifiedBy）').join('、'),
+      originalValue: authors.map((node) => {
+        if (node.localName === 'creator') return '作者（creator）';
+        const value = (node.textContent ?? '').trim();
+        return `最后修改者（lastModifiedBy${isPhone(node) ? ` · 疑似手机号，${value.length} 位` : ''}）`;
+      }).join('、'),
       expected: '文档属性中的作者和最后修改者为空',
-      message: 'docProps/core.xml 中的作者信息会在文件属性中显示，可能泄露身份',
+      message: sensitiveLastModified
+        ? '最后修改者属性疑似包含手机号；仅显示类型与长度，请人工确认，不会展示具体值'
+        : 'docProps/core.xml 中的作者信息会在文件属性中显示，可能泄露身份',
       autoFixable: true,
       fix: { type: 'docxOp', op: { kind: 'clearAuthorMetadata' } },
     });
   }
+
+  if (trackingProperties) out.add({
+    code: 'CUSTOM_METADATA_TRACKING', layer: 'file', severity: 'warning', title: '自定义属性含账户或设备标记',
+    coordinate: '', originalValue: `${trackingProperties} 个非空身份追踪属性`,
+    expected: '确认自定义属性中没有不需要保留的账户或设备标记',
+    message: '自定义属性中检测到账户或设备追踪标记；仅显示属性层和数量，请人工确认，避免自动删除影响属性',
+    evidence: { type: 'layer', layer: 'custom', text: 'custom.xml · 账户 / 设备标记', count: trackingProperties },
+    autoFixable: false,
+  });
 
   if (pack.features?.blindReview) {
     for (const issue of await auditBlindLayers(parsed, options.blindTerms ?? [])) out.add(issue);
@@ -2162,12 +2369,16 @@ export function validateDocument(parsed: ParsedDocx, pack: RulePack, baseline?: 
     checkField(pack, field, extraction, out);
   }
 
+  checkLongTextPunctuation(pack, fields, out);
+  checkAcademicYearDashStyle(parsed, out);
+  checkSignatureLabelDots(parsed, out);
   checkCrossField(pack, fields, out);
 
   // v1.4 · 4 类校园隐形雷区
   checkPhotoCells(pack, parsed, out);
   checkPlaceholderResidual(parsed, pack, out);
   checkCheckboxes(parsed, out);
+  checkSignatureDateSpacing(parsed, out);
   checkTimeline(pack, parsed, fields, out);
 
   // v1.5.1 · 净表黑科技 + 复杂结构

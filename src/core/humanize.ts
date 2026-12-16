@@ -59,6 +59,8 @@ export const HUMANIZED_CODES: readonly string[] = [
   'DATE_IRREGULAR',
   'DATE_UNPARSEABLE',
   'DATE_OUT_OF_RANGE',
+  'SIGNATURE_DATE_SPACE_MISSING',
+  'SIGNATURE_DATE_TAB_REVIEW',
   'ID_LENGTH',
   'ID_FORMAT',
   'ID_REGION',
@@ -67,6 +69,9 @@ export const HUMANIZED_CODES: readonly string[] = [
   'ID_INVALID',
   'PHONE_INVALID',
   'LONG_TEXT_TOO_SHORT',
+  'LONG_TEXT_PUNCTUATION_STYLE',
+  'SIGNATURE_LABEL_EXTRA_DOTS',
+  'ACADEMIC_YEAR_DASH_MIXED',
   'CROSS_GENDER_MISMATCH',
   'CROSS_BIRTH_MISMATCH',
   'CROSS_OK',
@@ -83,6 +88,7 @@ export const HUMANIZED_CODES: readonly string[] = [
   'TRACK_CHANGES_UNACCEPTED',
   'COMMENTS_RESIDUAL',
   'AUTHOR_METADATA_RESIDUAL',
+  'CUSTOM_METADATA_TRACKING',
   'RED_TEMPLATE_HINT_RESIDUAL',
   /* v1.5.1 · 复杂结构 */
   'OUTER_HEADER_UNFILLED',
@@ -319,6 +325,20 @@ export function humanizeDiagnostic(diagnostic: Diagnostic, pack: RulePack): Huma
         `核对后改成 ${diagnostic.expected}`,
       );
 
+    case 'SIGNATURE_DATE_SPACE_MISSING':
+      return build(
+        '落款日期未留手写空位',
+        '签名、推荐或意见栏的日期中“年、月、日”间隔不足，打印后可能没有手写填写位置',
+        '请在 Word 中调整日期间距，并检查打印预览，确保年月日之间留有手写空位',
+      );
+
+    case 'SIGNATURE_DATE_TAB_REVIEW':
+      return build(
+        '落款日期请检查打印预览',
+        '这处日期用制表符排版，文本检查无法判断实际打印后的留白是否足够',
+        '打开打印预览，确认年月日之间留有手写填写位置；本项不会自动修改',
+      );
+
     case 'ID_LENGTH':
       return build(
         '身份证号位数不对',
@@ -367,6 +387,27 @@ export function humanizeDiagnostic(diagnostic: Diagnostic, pack: RulePack): Huma
         `「${diagnostic.title}」字数不够`,
         `学院要求「${diagnostic.title}」${diagnostic.expected}，你现在写得还不够长`,
         '回到这一格把内容写足；别套模板，写自己的真实经历更容易过',
+      );
+
+    case 'LONG_TEXT_PUNCTUATION_STYLE':
+      return build(
+        `「${diagnostic.title}」的标点请核对`,
+        `该字段中发现英文逗号 ${diagnostic.punctuationCounts?.comma ?? 0} 处、英文感叹号 ${diagnostic.punctuationCounts?.exclamation ?? 0} 处，请确认是否符合填写要求`,
+        '人工检查英文逗号和感叹号是否应改为中文标点；系统不会自动修改正文',
+      );
+
+    case 'SIGNATURE_LABEL_EXTRA_DOTS':
+      return build(
+        '签名标签前的间隔号过多',
+        '签名栏标签前出现多个连续间隔号，请人工确认是否符合模板排版',
+        '人工核对签名栏排版，按模板保留合适的间隔；系统不会自动改动',
+      );
+
+    case 'ACADEMIC_YEAR_DASH_MIXED':
+      return build(
+        '学年连字符格式不统一',
+        '正文或表格标题中的同一学年范围混用了全角与半角连字符，请人工核对并统一格式',
+        '人工核对正文和表格标题中的学年写法，统一使用全角或半角连字符；系统不会自动改动',
       );
 
     /* ---------------- 交叉核验 ---------------- */
@@ -466,6 +507,13 @@ export function humanizeDiagnostic(diagnostic: Diagnostic, pack: RulePack): Huma
         '文档属性里还留着作者信息',
         `${diagnostic.originalValue}有记录，别人查看文件属性时就能看到身份信息`,
         '点「一键清空作者信息」，只清空文档属性中的作者和最后修改者，保留正文和其他属性',
+      );
+
+    case 'CUSTOM_METADATA_TRACKING':
+      return build(
+        '自定义属性里有账户或设备标记',
+        `${diagnostic.originalValue}，可能包含软件账户或设备追踪信息；不会展示具体值`,
+        '请在 Word/WPS 文件属性中人工确认是否需要保留；不要直接删除，以免影响其他自定义属性',
       );
 
     case 'RED_TEMPLATE_HINT_RESIDUAL':

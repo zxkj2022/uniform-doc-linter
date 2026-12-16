@@ -27,6 +27,7 @@ import {
 import { scholarshipRulePack } from '../src/rules/scholarshipRulePack';
 import { SCENARIO_PRESETS } from '../src/rules/presets';
 import { fixDocument, inspectBytes } from '../src/core/pipeline';
+import { HUMANIZED_CODES, humanizeDiagnostic } from '../src/core/humanize';
 import {
   batchFixToZip,
   buildRejectMessage,
@@ -211,6 +212,68 @@ describe('ruleEngine · 检出全部预设问题', () => {
 });
 
 describe('ruleEngine · 纯函数校验器', () => {
+  it('对限定长文本字段汇总提示英文逗号和感叹号，不输出原文且不自动修复', async () => {
+    const privateMarker = 'SyntheticPrivateMarker_42';
+    const { result } = await inspectBytes(
+      await buildForm({ reason: [`这是${privateMarker}的合成申请内容,包括多个,连续,英文逗号!`] }),
+      'synthetic-punctuation.docx',
+      pack,
+    );
+    const findings = result.diagnostics.filter((diagnostic) => diagnostic.code === 'LONG_TEXT_PUNCTUATION_STYLE');
+    expect(findings).toHaveLength(1);
+    expect(findings[0].punctuationCounts).toEqual({ comma: 3, exclamation: 1 });
+    expect(findings[0].autoFixable).toBe(false);
+    expect(findings[0].originalValue).toBe('');
+    expect(JSON.stringify(findings[0])).not.toContain(privateMarker);
+    expect(HUMANIZED_CODES).toContain('LONG_TEXT_PUNCTUATION_STYLE');
+    const human = humanizeDiagnostic(findings[0], pack);
+    expect(human.explanation).not.toContain(privateMarker);
+    expect(human.howToFix).toContain('人工');
+  });
+
+  it('正文、同一行表格标题中的学年连字符混用仅产生一条人工核对诊断', async () => {
+    const doc = await buildForm({ reason: ['因合成原因申请资助,内容仅供测试。'] });
+    const { parsed } = await inspectBytes(doc, 'synthetic-academic-year.docx', pack);
+    parsed.paragraphs.push('合成学年材料：2024－2025学年申请说明');
+    parsed.tables[0].rows[0][0].text = '2024-2025学年申请表标题';
+    const revalidated = validateDocument(parsed, pack);
+    const findings = revalidated.diagnostics.filter((diagnostic) => diagnostic.code === 'ACADEMIC_YEAR_DASH_MIXED');
+    expect(findings).toHaveLength(1);
+    expect(findings[0].autoFixable).toBe(false);
+    expect(findings[0].originalValue).toBe('');
+    expect(HUMANIZED_CODES).toContain('ACADEMIC_YEAR_DASH_MIXED');
+    expect(humanizeDiagnostic(findings[0], pack).howToFix).toContain('人工');
+  });
+
+  it('签名标签前连续间隔号只对受控签名标签提示', async () => {
+    const { parsed } = await inspectBytes(await buildForm(), 'synthetic-signature-dots.docx', pack);
+    parsed.tables[0].rows[0][0].text = '··本人签名';
+    parsed.tables[0].rows[0][0].tc.textContent = '··本人签名';
+    parsed.tables[0].rows[0][1].text = '说明··备注';
+    parsed.tables[0].rows[0][1].tc.textContent = '说明··备注';
+    const findings = validateDocument(parsed, pack).diagnostics.filter((diagnostic) => diagnostic.code === 'SIGNATURE_LABEL_EXTRA_DOTS');
+    expect(findings).toHaveLength(1);
+    expect(findings[0].autoFixable).toBe(false);
+    expect(findings[0].originalValue).toBe('');
+    expect(HUMANIZED_CODES).toContain('SIGNATURE_LABEL_EXTRA_DOTS');
+    expect(humanizeDiagnostic(findings[0], pack).howToFix).toContain('人工');
+  });
+
+  it('非目标长文本不会因英文标点触发提示', async () => {
+    const syntheticPack = {
+      ...pack,
+      fields: pack.fields.map((field) => field.key === 'reason'
+        ? { ...field, label: '内容摘要', aliases: ['内容摘要'] }
+        : field),
+    };
+    const { result } = await inspectBytes(
+      await buildForm({ reason: ['合成摘要,仍可包含英文逗号!'] }),
+      'synthetic-unrelated-punctuation.docx',
+      syntheticPack,
+    );
+    expect(result.diagnostics.some((diagnostic) => diagnostic.code === 'LONG_TEXT_PUNCTUATION_STYLE')).toBe(false);
+  });
+
   it('GB 11643-1999 身份证严格校验', () => {
     const valid = makeIdCard('330106', 2005, 3, 15, 42);
     expect(checkIdCard(valid, pack).valid).toBe(true);
