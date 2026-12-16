@@ -758,8 +758,8 @@ function checkCellTextRules(parsed: ParsedDocx, fields: Record<string, FieldExtr
     out.add({
       code: 'ACADEMIC_YEAR_DASH', layer: 'field', severity: 'warning', title: '学年标题连字符',
       coordinate: `Paragraph ${paragraphIndex + 1}`, originalValue: text, expected: changedText(text, changes),
-      message: bodyUsesHyphen ? '标题与表内同一学年的连字符不一致，建议统一为半角短横线' : '建议将学年标题的连字符统一为半角短横线',
-      autoFixable: true, fix: { type: 'textRanges', paragraphIndex, changes },
+      message: (bodyUsesHyphen ? '标题与表内同一学年的连字符不一致。' : '') + '可将标题改为半角短横线。字宽变化可能影响分页，修改后请核对打印预览。',
+      autoFixable: false, fix: { type: 'textRanges', paragraphIndex, changes },
     });
   }
   for (const table of parsed.tables) {

@@ -46,7 +46,9 @@ describe('低误报文本规则', () => {
     const diagnostics = validateDocument(parsed, scholarshipRulePack).diagnostics.filter((item) => item.code === 'ACADEMIC_YEAR_DASH');
     expect(diagnostics).toHaveLength(1);
     expect(diagnostics[0].expected).toBe('2024-2025学年国家奖学金申请表');
-    expect(applyDiagnosticFixes({}, diagnostics, parsed)).toHaveLength(1);
+    expect(applyDiagnosticFixes({}, diagnostics, parsed)).toHaveLength(0);
+    expect(parsed.paragraphNodes[0].textContent).toContain('2024－2025');
+    expect(applyDiagnosticFixes({}, [{ ...diagnostics[0], autoFixable: true }], parsed)).toHaveLength(1);
     expect(parsed.paragraphNodes[0].textContent).toContain('2024-2025学年国家奖学金申请表');
     expect(parsed.paragraphNodes[0].textContent).not.toContain('－');
     expect(parsed.paragraphNodes[1].textContent).toContain('2005—2006年度材料');
