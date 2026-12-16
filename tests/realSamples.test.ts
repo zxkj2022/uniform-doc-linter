@@ -88,6 +88,7 @@ it.skipIf(!zipName)('本地 ZIP 三份同标题申请表的批审和班委透视
   const { studentIds, structures } = classPerspective(items);
   expect(studentIds.map(g => [g.kind, g.majorityLength, g.majorityCount, g.sampleCount, g.students.length]))
     .toEqual([['length', 12, 2, 3, 1]]);
+  expect(studentIds.map(g => g.kind)).toEqual(['length']);
   expect(structures.map(g => [g.majoritySignature, g.majorityCount, g.sampleCount]))
     .toEqual([['9x7', 2, 3]]);
   const { outliers } = structures[0];

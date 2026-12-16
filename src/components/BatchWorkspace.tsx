@@ -30,7 +30,12 @@ import {
 import { buildClassArchive, buildClassSummaryCsv, buildPendingReminder, SUMMARY_FILE, summaryRows } from '../core/classSummary';
 import { parseRosterFromOcrText } from '../core/rosterOcr';
 import { SENSITIVE_ID_LABEL, sharedTextRanges, type PlagiarismPair } from '../core/crossFileAudit';
-import { reviewReminder } from '../core/classPerspective';
+import {
+  formatTableSignature,
+  reviewReminder,
+  type StudentIdOutlierGroup,
+  type TableStructureOutlierGroup,
+} from '../core/classPerspective';
 import { detectBatchMajorityPreset, type BatchMajorityResult } from '../core/autoDetectPreset';
 import { CLASS_DEMO_ROSTER, DEMO_SAMPLES } from '../core/demoGenerator';
 import {
@@ -80,8 +85,28 @@ export interface ReviewMember {
 
 const memberColumns = 'md:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_8%_8%_11%_172px]';
 
-type Filter = 'all' | 'failed';
+export type Filter = 'all' | 'failed';
 type BatchTab = 'risk' | 'roster' | 'reject';
+
+export function studentIdEvidenceLabel(group: StudentIdOutlierGroup): string {
+  if (group.kind !== 'length') return `学号前缀异常 · ${group.students.length} 项离群待核对`;
+  const majorityShare = `${((group.majorityCount / group.sampleCount) * 100).toFixed(1)}%`;
+  return `学号长度异常 · ${group.majorityLength} 位为主流（${group.majorityCount}/${group.sampleCount}，${majorityShare}）vs ${group.students.length} 项离群待核对`;
+}
+
+export function structureEvidenceLabel(group: TableStructureOutlierGroup): { summary: string; clues: string[] } {
+  const deviations = group.outliers.map(outlier =>
+    `${formatTableSignature(outlier.signature)}（${outlier.students.length} 份离群）`,
+  );
+  return {
+    summary: `「${group.title}」结构异常 · 主流 ${formatTableSignature(group.majoritySignature)}（${group.majorityCount} 份） vs ${deviations.join('；')}`,
+    clues: [...new Set(group.outliers.flatMap(outlier => outlier.clues))],
+  };
+}
+
+export function visibleBatchItems(items: BatchItem[], focusedIds: string[] | undefined, filter: Filter): BatchItem[] {
+  return items.filter(item => focusedIds ? focusedIds.includes(item.id) : filter === 'all' || !item.result?.passed);
+}
 
 async function copyText(text: string): Promise<boolean> {
   try {
@@ -328,7 +353,7 @@ export function BatchWorkspace({
     ?? activeStudentId?.students.map(s => s.id)
     ?? activeStructure?.outliers.flatMap(o => o.students.map(s => s.id))
     ?? activeDuplicate?.ids;
-  const visible = displayItems.filter(item => focusedIds ? focusedIds.includes(item.id) : filter === 'all' || !item.result?.passed);
+  const visible = visibleBatchItems(displayItems, focusedIds, filter);
   const toggleFocus = (key: string) => {
     setFilter('all');
     setFocusKey(focusKey === key ? '' : key);
@@ -592,15 +617,17 @@ export function BatchWorkspace({
               return <button key={key} type="button" aria-pressed={activeStudentId === group} onClick={() => toggleFocus(key)}
                 title="点击筛选学号格式异常文件"
                 className="min-w-0 rounded-lg border border-warning/20 bg-warning/5 px-3 py-2 text-left text-warning hover:border-warning/50 aria-pressed:border-accent/40 aria-pressed:bg-accent/5 aria-pressed:text-accent">
-                学号{group.kind === 'length' ? `位数异常 · 主流 ${group.majorityLength} 位` : '前缀异常'} · {group.students.length} 份待核对
+                {studentIdEvidenceLabel(group)}
               </button>;
             })}
             {structures.map(group => {
               const key = `structure:${group.title}:${group.majoritySignature}`;
+              const evidence = structureEvidenceLabel(group);
               return <button key={key} type="button" aria-pressed={activeStructure === group} onClick={() => toggleFocus(key)}
                 title={`${group.sampleCount} 份同标题材料中 ${group.majorityCount} 份结构一致，点击筛选偏离文件`}
                 className="min-w-0 rounded-lg border border-warning/20 bg-warning/5 px-3 py-2 text-left text-warning hover:border-warning/50 aria-pressed:border-accent/40 aria-pressed:bg-accent/5 aria-pressed:text-accent">
-                「{group.title}」表格跑版 · {group.outliers.reduce((count, outlier) => count + outlier.students.length, 0)} 份 · 主流 {group.majoritySignature}
+                <span className="block">{evidence.summary}</span>
+                {evidence.clues.length > 0 && <span className="mt-1 block text-2xs leading-relaxed text-muted">异常证据：{evidence.clues.join('；')}</span>}
               </button>;
             })}
             {plagiarism.map((pair, index) => (

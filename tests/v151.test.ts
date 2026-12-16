@@ -34,6 +34,7 @@ import { DocumentHistory } from '../src/core/history';
 import { createMemoryDraftStore, setDraftStoreForTesting } from '../src/core/draftStorage';
 import { auditBatchCrossFiles } from '../src/core/batch';
 import { HUMANIZED_CODES, humanizeDiagnostic } from '../src/core/humanize';
+import type { Diagnostic } from '../src/types';
 import { descendantElements } from '../src/core/dom';
 import { generateAllBlankTemplates } from '../src/core/templateGenerator';
 import { SCENARIO_GUIDES } from '../src/data/scenarioGuides';
@@ -569,6 +570,30 @@ describe('v1.5.1 · 人话映射', () => {
     expect(human.headline.length).toBeGreaterThan(0);
     expect(human.howToFix.length).toBeGreaterThan(0);
     expect(human.tech).toContain('TRAILING_EMPTY_PARAGRAPHS');
+  });
+
+  it('作者元数据证据确认明文手机号时给出高危但不泄露号码的告警', () => {
+    const diagnostic: Diagnostic = {
+      id: 'author-phone', code: 'AUTHOR_METADATA_RESIDUAL', layer: 'file', severity: 'error',
+      title: '文档作者信息含手机号（高危）', coordinate: '', originalValue: '作者（creator，高危：含手机号）',
+      expected: '文档属性中的作者和最后修改者为空',
+      message: '高危：docProps/core.xml 中的作者或最后修改者含明文手机号，查看文件属性即可获取',
+      evidence: { type: 'layer', layer: 'core', text: 'core.xml · 高危：明文手机号' },
+      autoFixable: true,
+    };
+    const human = humanizeDiagnostic(diagnostic, MERIT);
+    expect(human.headline).toBe('文件属性含高危联系方式');
+    expect(human.explanation).toContain('未脱敏的手机号');
+    expect(`${human.location} ${human.headline} ${human.explanation} ${human.howToFix} ${human.tech}`).not.toMatch(/作者（|最后修改者（|13\d{9}|手机号是/);
+  });
+
+  it('作者元数据未带高危手机号证据时仍使用通用提示', () => {
+    const diagnostic: Diagnostic = {
+      id: 'author', code: 'AUTHOR_METADATA_RESIDUAL', layer: 'file', severity: 'warning',
+      title: '文档作者信息未清空', coordinate: '', originalValue: '作者（creator）',
+      expected: '文档属性中的作者和最后修改者为空', message: '文档属性仍有作者信息', autoFixable: true,
+    };
+    expect(humanizeDiagnostic(diagnostic, MERIT).headline).toBe('文档属性里还留着作者信息');
   });
 
   it('人话映射覆盖全部新增错误码', () => {

@@ -748,7 +748,7 @@ function checkField(
 }
 
 function checkCellTextRules(parsed: ParsedDocx, fields: Record<string, FieldExtraction>, pack: RulePack, out: DiagnosticCollector): void {
-  const shortFields = new Set(pack.fields.filter(field => field.kind !== 'longText').map(field => fields[field.key]?.tc));
+  const shortFields = new Set(pack.fields.filter(field => field.kind !== 'longText').map(field => fields[field.key]?.tc).filter((tc): tc is Element => !!tc));
   for (const [paragraphIndex, text] of parsed.paragraphs.entries()) {
     const match = /^(\d{4}\s*)([－—–])\s*\d{4}\s*学年.{1,50}申请表$/.exec(text);
     if (!match) continue;

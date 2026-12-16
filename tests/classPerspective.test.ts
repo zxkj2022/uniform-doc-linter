@@ -4,6 +4,7 @@ import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import { buildRejectMessage, classPerspective, collectBatchFiles, computeStats, crossFileMembersOf, inspectBatch, isBatchJunk, type BatchItem } from '../src/core/batch';
 import { detectCaliberOutliers, detectStudentIdOutliers, reviewReminder } from '../src/core/classPerspective';
+import { studentIdEvidenceLabel, structureEvidenceLabel, visibleBatchItems } from '../src/components/BatchWorkspace';
 import { auditCrossFiles, denoiseForSimilarity, sharedTextRanges, trigramSet, type CrossFileMember } from '../src/core/crossFileAudit';
 import { buildDemoDocx, DEMO_SAMPLES, generateClassDemo } from '../src/core/demoGenerator';
 import { buildRosterDiff, findDuplicates, parseRosterText } from '../src/core/rosterDiff';
@@ -48,9 +49,9 @@ function student(i: number) {
 function perspectiveItem(i: number, studentId: string, rowCount: number, columnCount: number): BatchItem {
   return {
     ...student(i), bytes: empty, error: null, formatIssue: null, fixed: null, readOnly: false, pdf: null,
-    result: { fields: { name: { value: `同学${i}` }, studentId: { value: studentId } } },
+    result: { fields: { name: { value: `同学${i}` }, studentId: { value: studentId } }, passed: i === 1 },
     parsed: {
-      paragraphs: ['2025—2026 学年国家奖学金申请表'],
+      paragraphs: ['2025—2026 学年国家助学金申请表'],
       tables: [{ rows: Array.from({ length: rowCount }, () => []), columnCount }],
     },
   } as unknown as BatchItem;
@@ -63,31 +64,49 @@ function vote(...values: string[]) {
 describe('学号与表格结构横向透视', () => {
   it('三份有效学号中两份主流长度，汇总仅显示离群成员且提醒不泄漏号码', () => {
     const items = [
-      perspectiveItem(0, '2024010101', 8, 9),
-      perspectiveItem(1, '2024010102', 8, 9),
-      perspectiveItem(2, '202401101', 8, 9),
+      perspectiveItem(0, '202401010101', 8, 9),
+      perspectiveItem(1, '202401010102', 8, 9),
+      perspectiveItem(2, '20240101010102', 8, 9),
     ];
     const audit = classPerspective(items);
-    expect(audit.studentIds).toEqual([{
-      kind: 'length', majorityLength: 10, majorityCount: 2, sampleCount: 3,
+    expect(audit.studentIds).toMatchObject([{
+      kind: 'length', majorityLength: 12, majorityCount: 2, sampleCount: 3,
       students: [student(2)],
     }]);
+    expect(audit.studentIds.map(group => group.kind)).toEqual(['length']);
     expect(reviewReminder([], [], audit.studentIds)).not.toContain('202401');
+    expect(studentIdEvidenceLabel(audit.studentIds[0])).toBe('学号长度异常 · 12 位为主流（2/3，66.7%）vs 1 项离群待核对');
+    expect(studentIdEvidenceLabel(audit.studentIds[0])).not.toMatch(/202401|同学2/);
   });
 
-  it('同标题三份材料中两份 8x9 主流，识别 9x9 跑版并筛出异常文件', () => {
+  it('同标题三份材料中两份 9x7 主流，识别 9x9 跑版并筛出异常文件', () => {
     const items = [
-      perspectiveItem(0, '2024010101', 8, 9),
-      perspectiveItem(1, '2024010102', 8, 9),
+      perspectiveItem(0, '2024010101', 9, 7),
+      perspectiveItem(1, '2024010102', 9, 7),
       perspectiveItem(2, '2024010103', 9, 9),
     ];
     const audit = classPerspective(items);
     expect(audit.structures).toMatchObject([{
-      title: '2025-2026学年国家奖学金申请表', majoritySignature: '8x9',
+      title: '2025-2026学年国家助学金申请表', majoritySignature: '9x7',
       majorityCount: 2, sampleCount: 3,
       outliers: [{ signature: '9x9', students: [student(2)] }],
     }]);
     expect(reviewReminder([], [], [], audit.structures)).toContain('表格结构');
+    const evidence = structureEvidenceLabel({
+      ...audit.structures[0],
+      outliers: [{
+        ...audit.structures[0].outliers[0],
+        signature: '9x9',
+        clues: ['第3行「年级」拆格（年｜级｜空白）', '第5行「学院学院（系）」粘连'],
+      }],
+    });
+    expect(evidence).toEqual({
+      summary: '「2025-2026学年国家助学金申请表」结构异常 · 主流 9×7（2 份） vs 9×9（1 份离群）',
+      clues: ['第3行「年级」拆格（年｜级｜空白）', '第5行「学院学院（系）」粘连'],
+    });
+    expect(JSON.stringify(evidence)).not.toMatch(/202401|同学2/);
+    expect(visibleBatchItems(items, undefined, 'failed').map(item => item.id)).toEqual(['0', '2']);
+    expect(visibleBatchItems(items, ['2'], 'all').map(item => item.id)).toEqual(['2']);
   });
 
   it('长度无唯一主流时不报异常', () => {

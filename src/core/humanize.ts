@@ -57,6 +57,8 @@ export const HUMANIZED_CODES: readonly string[] = [
   'POLITICAL_INVALID',
   'DATE_STYLE_MISMATCH',
   'DATE_IRREGULAR',
+  'TEXT_PUNCTUATION',
+  'TEXT_INTERPUNCT',
   'DATE_UNPARSEABLE',
   'DATE_OUT_OF_RANGE',
   'ID_LENGTH',
@@ -292,11 +294,27 @@ export function humanizeDiagnostic(diagnostic: Diagnostic, pack: RulePack): Huma
         `点一下「一键修复」，会统一成「${diagnostic.expected}」`,
       );
 
+    case 'TEXT_PUNCTUATION':
+      return build(
+        '中文正文使用了英文标点',
+        '中文连续正文中发现英文逗号或叹号，显示效果可能与中文标点不一致',
+        `可改为 ${diagnostic.expected}`,
+      );
+
+    case 'TEXT_INTERPUNCT':
+      return build(
+        '申请人签名前有多余标点',
+        '中文正文或落款签名标签前发现孤立的间隔号',
+        `可改为 ${diagnostic.expected}`,
+      );
+
     case 'DATE_IRREGULAR':
       return build(
         '日期写得不规范',
-        `你写的是${quoted(diagnostic.originalValue)}，这一栏只要求写到年月，而且不能夹空格或用斜杠`,
-        `点一下「一键修复」，会改成「${diagnostic.expected}」`,
+        `你写的是${quoted(diagnostic.originalValue)}，这一栏的日期格式不规范`,
+        diagnostic.autoFixable && diagnostic.fix
+          ? `点一下「一键修复」，会改成「${diagnostic.expected}」`
+          : '核对日期填写范围后再手动处理；系统会保留原有的日数信息',
       );
 
     case 'DATE_UNPARSEABLE':
@@ -456,6 +474,16 @@ export function humanizeDiagnostic(diagnostic: Diagnostic, pack: RulePack): Huma
       );
 
     case 'AUTHOR_METADATA_RESIDUAL':
+      if (diagnostic.severity === 'error'
+        && diagnostic.evidence?.type === 'layer'
+        && diagnostic.evidence.layer === 'core'
+        && /高危.*明文手机号/.test(diagnostic.evidence.text)) {
+        return build(
+          '文件属性含高危联系方式',
+          '作者或最后修改者信息中检测到未脱敏的手机号，查看文件属性即可泄露联系方式',
+          '请尽快点「一键清空作者信息」，清除文档属性中的作者和最后修改者',
+        );
+      }
       return build(
         '文档属性里还留着作者信息',
         `${diagnostic.originalValue}有记录，别人查看文件属性时就能看到身份信息`,
