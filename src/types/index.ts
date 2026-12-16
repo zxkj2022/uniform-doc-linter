@@ -338,6 +338,8 @@ export type DocxOperation =
   | { kind: 'stripComments' }
   /** 只清空 core.xml 的创建者和最后修改者，不替换正文。 */
   | { kind: 'clearAuthorMetadata' }
+  /** 只移除含用户或设备标识的 WPS 保存记录属性。 */
+  | { kind: 'clearWpsSaveRecord' }
   | { kind: 'cleanBlindLayer'; part: string; layer: 'header' | 'footer' | 'textbox' | 'app' | 'custom'; terms: string[] }
   | { kind: 'protectRow'; tableIndex: number; row: number; flag: 'tblHeader' | 'cantSplit' }
   | { kind: 'cleanPaste'; tableIndex: number; row: number; col: number; numeric: boolean; keep: string[] }
@@ -367,6 +369,12 @@ export interface FieldExtraction {
 
 export type DiagnosticLayer = 'file' | 'layout' | 'field' | 'cross';
 
+export interface TextChange {
+  start: number;
+  before: string;
+  after: string;
+}
+
 export type FixAction =
   | { type: 'cellText'; fieldKey: string; newValue: string }
   | {
@@ -378,7 +386,8 @@ export type FixAction =
       newValue: string;
     }
   | { type: 'rename'; newFileName: string }
-  | { type: 'paragraphTextAt'; paragraphIndex: number; newValue: string }
+  /** Offsets in the original cell text (diagnostic.location) or body paragraph. */
+  | { type: 'textRanges'; paragraphIndex?: number; changes: TextChange[] }
   /** Package-level lossless operation (净表 / 脱敏 / 抬头补填). */
   | { type: 'docxOp'; op: DocxOperation };
 

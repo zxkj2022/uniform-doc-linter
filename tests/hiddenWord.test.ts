@@ -256,3 +256,114 @@ describe('隐藏 Word 信息 · 修订和批注', () => {
     expect(repeat.applied).toEqual([]);
   });
 });
+
+describe('隐藏 Word 信息 · 手机号与 WPS 保存记录', () => {
+  const custom = 'docProps/custom.xml';
+  const key = 'KSOTemplateDocerSaveRecord';
+  const code = 'WPS_SAVE_RECORD_RESIDUAL';
+  const mobile = '13900001234';
+  const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64');
+  const property = (value: string, name = key, pid = 2) =>
+    `<property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="${pid}" name="${name}"><vt:lpwstr>${value}</vt:lpwstr></property>`;
+  const properties = (items: string) =>
+    `<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties"
+      xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">${items}</Properties>`;
+
+  it.each([
+    ['creator', `+86${mobile}`], ['lastModifiedBy', `86${mobile}`], ['creator', mobile],
+  ])('%s 的手机号只提升原作者诊断，不泄露原值', async (tag, value) => {
+    const zip = await sampleZip();
+    zip.file(CORE, tag === 'creator' ? coreXml(value, '') : coreXml('甲', value));
+    const { result } = await inspect(await pack(zip));
+    const issues = result.diagnostics.filter((d) => d.code === AUTHOR);
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({
+      severity: 'error', originalValue: expect.stringContaining(tag), message: expect.stringMatching(/高危.*手机号/),
+      evidence: { layer: 'core', text: expect.stringContaining('高危') },
+      fix: { type: 'docxOp', op: { kind: 'clearAuthorMetadata' } },
+    });
+    expect(JSON.stringify(result.diagnostics)).not.toContain(mobile);
+  });
+
+  it('不把更长数字串中的片段当作手机号', async () => {
+    const zip = await sampleZip();
+    zip.file(CORE, coreXml(`9${mobile}`, `${mobile}7`));
+    const { result } = await inspect(await pack(zip));
+    expect(result.diagnostics.find((d) => d.code === AUTHOR)?.severity).toBe('warning');
+  });
+
+  it.each([
+    [{ hdid: 'device-only', userId: 0 }, 'hdid', 'userId'],
+    [{ hdid: ' 0 ', userId: 654321 }, 'userId', 'hdid'],
+  ] as const)('盲审也只报告确有值的标识类型：%s', async (record, present, absent) => {
+    const zip = await sampleZip();
+    const payload = encode(record);
+    zip.file(custom, properties(property(payload)));
+    const { result } = await inspect(await pack(zip), blindReviewPack);
+    const issues = result.diagnostics.filter((d) => d.evidence?.type === 'layer' && d.evidence.layer === 'custom');
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({ code, severity: 'warning', originalValue: expect.stringContaining(present) });
+    expect(JSON.stringify(issues)).not.toContain(absent);
+    expect(JSON.stringify(issues)).not.toContain(payload);
+    expect(JSON.stringify(issues)).not.toMatch(/device-only|654321/);
+  });
+
+  it('空属性、空白或零标识、损坏的编码和其他属性均不报也不删', async () => {
+    const zip = await sampleZip();
+    for (const items of [
+      '', property(''), property(encode({ hdid: '  ', userId: '0' })), property(encode({ hdid: 0, userId: null })),
+      property('%%%'), property(btoa('not JSON')), property(encode({ hdid: 'keep' }), `${key}Copy`),
+    ]) {
+      zip.file(custom, properties(items));
+      const bytes = await pack(zip);
+      expect((await inspect(bytes)).result.diagnostics.some((d) => d.code === code)).toBe(false);
+      const fixed = await applyDocxOperations(bytes, [{ kind: 'clearWpsSaveRecord' }]);
+      expect(fixed.applied).toEqual([]);
+      expect(await text(await JSZip.loadAsync(fixed.buffer), custom)).toBe(properties(items));
+    }
+  });
+
+  it('WPS 与作者独立清理，保留其他属性、关系及正文，一键修复后复检不再命中', async () => {
+    const zip = await sampleZip();
+    zip.file(CORE, coreXml('甲', `+86 ${mobile}`));
+    const payload = encode([{ hdid: '合成设备-A', userId: 'fake-user-A' }]);
+    const other = property('保留 &amp; 原样', 'Notes', 3) + property('保留项', `${key}Copy`, 4);
+    zip.file(custom, properties(property(payload) + other));
+    await addElement(zip, TYPES, 'Override', {
+      PartName: `/${custom}`, ContentType: 'application/vnd.openxmlformats-officedocument.custom-properties+xml',
+    });
+    await addElement(zip, '_rels/.rels', 'Relationship', { Id: 'rId4', Type: `${R_NS}/custom-properties`, Target: custom });
+    const bytes = await pack(zip);
+    const { result, parsed } = await inspect(bytes);
+    const issues = result.diagnostics.filter((d) => d.code === code || d.code === AUTHOR);
+    expect(issues.map((d) => d.code).sort()).toEqual([AUTHOR, code]);
+    const issue = issues.find((d) => d.code === code)!;
+    expect(issue).toMatchObject({
+      layer: 'file', severity: 'warning', autoFixable: true, coordinate: custom,
+      evidence: { type: 'layer', layer: 'custom', text: expect.stringContaining(key) },
+      fix: { type: 'docxOp', op: { kind: 'clearWpsSaveRecord' } },
+    });
+    expect(issue.originalValue).toContain('hdid');
+    expect(issue.originalValue).toContain('userId');
+    if (issue.fix?.type !== 'docxOp') throw new Error('缺少 WPS 定点清理操作');
+    const scoped = await applyDocxOperations(bytes, [issue.fix.op]);
+    expect(scoped.applied.map((f) => f.code)).toEqual([code]);
+    expect(await verifyPackage(scoped.buffer)).toEqual([]);
+    const next = await JSZip.loadAsync(scoped.buffer);
+    for (const part of [CORE, TYPES, '_rels/.rels', DOCUMENT_PART, DOCUMENT_RELS_PART]) {
+      expect(await text(next, part)).toBe(await text(zip, part));
+    }
+    const props = (xml: string) => childElements(parseXml(xml).documentElement).map(String);
+    expect(props(await text(next, custom))).toEqual(props(properties(other)));
+    expect((await applyDocxOperations(scoped.buffer, [issue.fix.op])).applied).toEqual([]);
+    const authorOnly = await applyDocxOperations(bytes, [{ kind: 'clearAuthorMetadata' }]);
+    expect(await text(await JSZip.loadAsync(authorOnly.buffer), custom)).toBe(await text(zip, custom));
+
+    const fixed = await fixDocument(parsed, result);
+    expect(fixed.applied.map((f) => f.code)).toEqual(expect.arrayContaining([AUTHOR, code]));
+    const visible = JSON.stringify([result.diagnostics, scoped.applied, authorOnly.applied, fixed.applied]);
+    for (const secret of [mobile, '合成设备-A', 'fake-user-A', payload]) expect(visible).not.toContain(secret);
+    const reopened = await inspect(fixed.bytes);
+    expect(reopened.result.diagnostics.filter((d) => d.code === code || d.code === AUTHOR)).toEqual([]);
+  });
+});

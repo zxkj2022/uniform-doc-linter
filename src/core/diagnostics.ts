@@ -2,7 +2,15 @@
  * diagnostics.ts — ordering and numbering shared by the preview and the list,
  * so a cell's corner badge always matches the number in the panel.
  */
-import type { Diagnostic, DiagnosticLayer, Severity } from '../types';
+import type { Diagnostic, DiagnosticLayer, Severity, TextChange } from '../types';
+
+/** Changes refer to the same original text, even when several rules hit one cell. */
+export function changedText(text: string, changes: TextChange[]): string {
+  for (const { start, before, after } of [...changes].sort((a, b) => b.start - a.start)) {
+    text = text.slice(0, start) + after + text.slice(start + before.length);
+  }
+  return text;
+}
 
 export const LAYER_LABEL: Record<DiagnosticLayer, string> = {
   file: '文件层',

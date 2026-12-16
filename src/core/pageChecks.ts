@@ -23,7 +23,8 @@ function measure(table: TableModel) {
     ? colWidths.reduce((sum, v) => sum + v, 0) : 0;
   const known = sized && page.marginsDeclared && usable > 0 && grid > 0;
   const excess = known ? grid - usable : 0;
-  const overflow = excess > twips(5);
+  // 制式表可能略宽于版心，5 mm 向上留足到 285 twips。
+  const overflow = excess > 285;
   const width = !page.marginsDeclared ? '页边距未声明' : !known ? '版心待核对'
     : overflow ? `超宽 ${mm(excess)} mm` : '版心正常';
   return { paper, width, nonA4, grid, usable, excess, overflow, known };

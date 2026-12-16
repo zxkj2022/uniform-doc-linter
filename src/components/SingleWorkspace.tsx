@@ -201,7 +201,8 @@ export function SingleWorkspace({ source, pack, calibration, scene, sceneHint, o
   const runFix = async (id?: string): Promise<{ blob: Blob; fileName: string } | null> => {
     if (!parsed || !result) return null;
     // 按原始诊断 ID 取补丁，避免把界面打码后的值写回文档。
-    const target = id ? { ...result, diagnostics: result.diagnostics.filter(item => item.id === id) } : result;
+    const target = id ? { ...result, diagnostics: result.diagnostics.filter(item => item.id === id)
+      .map(item => item.code === 'SIGNATURE_DATE_TABS' ? { ...item, autoFixable: true } : item) } : result;
     setFixing(true);
     try {
       const confirmKeys = fixableCellKeys(target);

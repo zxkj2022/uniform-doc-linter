@@ -9,6 +9,8 @@ import {
   detectStudentIdOutliers,
   detectTableStructureOutliers,
   extractFormTitle,
+  studentIdLengthVote,
+  tableStructureClues,
 } from './classPerspective';
 import { BinaryFormatError, inspectBinaryFormat } from './docxEngine';
 import { fixDocument, inspectBytesDeep } from './pipeline';
@@ -65,10 +67,9 @@ function createId(name: string, index: number): string {
   return `${index}-${name}`;
 }
 
-/** Minimum batch size before a "class-wide mainstream length" is meaningful. */
-const OUTLIER_MIN_FILES = 3;
-/** Share the mainstream length must reach to be treated as the class norm. */
-const OUTLIER_MODE_SHARE = 0.6;
+function isClassMaterial(item: BatchItem) {
+  return item.result && !item.error && !item.formatIssue && !isBatchJunk(item.fileName);
+}
 
 export const STUDENT_ID_OUTLIER_CODE = 'STUDENT_ID_LENGTH_OUTLIER';
 
@@ -95,7 +96,7 @@ function rescore(
   };
 }
 
-function withOutlierWarning(item: BatchItem, modeLength: number, pack: RulePack): BatchItem {
+function withOutlierWarning(item: BatchItem, length: number, modeLength: number, pack: RulePack): BatchItem {
   const result = item.result!;
   const field = result.fields.studentId;
   const value = field?.value.trim() ?? '';
@@ -112,7 +113,7 @@ function withOutlierWarning(item: BatchItem, modeLength: number, pack: RulePack)
       : undefined,
     originalValue: value,
     expected: `${modeLength} 位（全班主流）`,
-    message: `学号为 ${value.length} 位，与全班主流 ${modeLength} 位不一致，请核对是否误输`,
+    message: `学号为 ${length} 位，与全班主流 ${modeLength} 位不一致，请核对是否误输`,
     autoFixable: false,
   };
   return {
@@ -126,30 +127,13 @@ function withOutlierWarning(item: BatchItem, modeLength: number, pack: RulePack)
  * length — the classic "one student typed an extra digit" case.
  */
 export function applyStudentIdOutliers(items: BatchItem[], pack: RulePack): BatchItem[] {
-  const lengths = new Map<number, number>();
-  for (const item of items) {
-    const value = item.result?.fields.studentId?.value.trim();
-    if (!value) continue;
-    lengths.set(value.length, (lengths.get(value.length) ?? 0) + 1);
-  }
-
-  const total = [...lengths.values()].reduce((sum, count) => sum + count, 0);
-  if (items.length < OUTLIER_MIN_FILES || total === 0) return items;
-
-  let modeLength = 0;
-  let modeCount = 0;
-  for (const [length, count] of lengths) {
-    if (count > modeCount) {
-      modeLength = length;
-      modeCount = count;
-    }
-  }
-  if (modeCount / total < OUTLIER_MODE_SHARE) return items;
-
-  return items.map((item) => {
-    const value = item.result?.fields.studentId?.value.trim();
-    if (!value || value.length === modeLength || item.result?.diagnostics.some(d => d.code === STUDENT_ID_OUTLIER_CODE)) return item;
-    return withOutlierWarning(item, modeLength, pack);
+  const vote = studentIdLengthVote(items.filter(isClassMaterial), item => item.result!.fields.studentId?.value ?? '');
+  if (!vote?.outliers.length) return items;
+  const lengths = new Map(vote.outliers.map(({ member, digits }) => [member, digits.length]));
+  return items.map(item => {
+    const length = lengths.get(item);
+    if (!length) return item;
+    return withOutlierWarning(item, length, vote.majorityLength, pack);
   });
 }
 
@@ -424,7 +408,7 @@ export function describeIssue(diagnostic: Diagnostic): string {
 /** 只有成功读取的材料参与横向统计，保留每个栏位的原文与文件标识。 */
 export function crossFileMembersOf(items: BatchItem[]) {
   return items
-    .filter(item => item.result && !item.error && !item.formatIssue && !isBatchJunk(item.fileName))
+    .filter(isClassMaterial)
     .map((item) => {
       const fields = item.result!.fields;
       return {
@@ -447,23 +431,16 @@ export function auditBatchCrossFiles(items: BatchItem[]): CrossFileAuditResult {
 
 export function classPerspective(items: BatchItem[]) {
   const members = crossFileMembersOf(items);
-  const flaggedLengthOutliers = new Set(items
-    .filter(item => item.result?.diagnostics?.some(d => d.code === STUDENT_ID_OUTLIER_CODE))
-    .map(item => item.id));
-  const studentIds = detectStudentIdOutliers(members).map(group => ({
-    ...group,
-    students: group.kind === 'length'
-      ? group.students.filter(student => !flaggedLengthOutliers.has(student.id))
-      : group.students,
-  })).filter(group => group.students.length > 0);
+  const studentIds = detectStudentIdOutliers(members);
   const structures = detectTableStructureOutliers(items
-    .filter(item => item.result && item.parsed && !item.error && !item.formatIssue && !isBatchJunk(item.fileName))
+    .filter(item => isClassMaterial(item) && item.parsed)
     .map(item => ({
       id: item.id,
       fileName: item.fileName,
       name: item.result!.fields.name?.value.trim() || extractNameFromFileName(item.fileName),
       title: extractFormTitle(item),
       signature: item.parsed!.tables.map(table => `${table.rows.length}x${table.columnCount}`).join('|'),
+      clues: tableStructureClues(item.parsed!.tables),
     })));
   return {
     ...auditCrossFiles(members, { includePartial: false }),

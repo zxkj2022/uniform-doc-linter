@@ -53,6 +53,7 @@ import type {
   RowHeightRisk,
   TableModel,
   TemplateBaseline,
+  TextChange,
 } from '../types';
 
 export const DOCX_MIME =
@@ -324,7 +325,7 @@ const NON_TEXT_TAGS = new Set([
   'txbxContent',
 ]);
 
-function collectText(node: Node, out: string[]): void {
+function collectText(node: Node, out: string[], nodes?: Element[]): void {
   const children = node.childNodes;
   for (let i = 0; i < children.length; i += 1) {
     const child = children.item(i);
@@ -354,6 +355,7 @@ function collectText(node: Node, out: string[]): void {
     }
 
     if (NON_TEXT_TAGS.has(name)) continue;
+    if (nodes && (name === 't' || name === 'tab')) nodes[out.length] = child;
     if (name === 't') {
       out.push(child.textContent ?? '');
       continue;
@@ -366,7 +368,7 @@ function collectText(node: Node, out: string[]): void {
       out.push('\n');
       continue;
     }
-    collectText(child, out);
+    collectText(child, out, nodes);
   }
 }
 
@@ -1619,6 +1621,50 @@ export function setCellText(tc: Element, text: string): void {
   }
 }
 
+/** Map offsets back through the same trimming and run traversal as cellText. */
+function writeTextRanges(target: Element, original: string, changes: TextChange[]): void {
+  const isCell = localNameOf(target) === 'tc';
+  const paragraphs = isCell ? cellParagraphs(target) : [target];
+  const spans: { node: Element; start: number; end: number }[] = [];
+  let offset = 0;
+  for (const p of paragraphs) {
+    const parts: string[] = [];
+    const nodes: Element[] = [];
+    collectText(p, parts, nodes);
+    const raw = parts.join('');
+    let start = offset - (raw.length - raw.trimStart().length);
+    parts.forEach((part, i) => {
+      const end = start + part.length;
+      if (nodes[i] && part) spans.push({ node: nodes[i], start, end });
+      start = end;
+    });
+    offset += raw.trim().length + 1;
+  }
+  // A checked cell-level control contributes a prefix outside the paragraphs.
+  if (isCell && childElements(target, 'sdt').length) {
+    const prefix = original.length - paragraphs.map(p => paragraphText(p).trim()).join('\n').replace(/\n+$/, '').length;
+    for (const span of spans) { span.start += prefix; span.end += prefix; }
+  }
+  // Reverse order keeps all earlier offsets valid, even inside the same run.
+  for (const { start, before, after } of [...changes].sort((a, b) => b.start - a.start)) {
+    const end = start + before.length;
+    const hits = spans.filter(span => span.start < end && span.end > start);
+    if (original.slice(start, end) !== before || !hits.length || hits[0].start > start || hits.at(-1)!.end < end) {
+      throw new Error('原文位置已变化，请重新检查后再修复');
+    }
+    for (const span of hits) {
+      const { node } = span;
+      if (localNameOf(node) === 'tab') {
+        node.parentNode!.removeChild(node);
+        continue;
+      }
+      const text = node.textContent ?? '';
+      const replacement = span === hits[0] ? after : '';
+      writeTextNode(node, text.slice(0, Math.max(0, start - span.start)) + replacement + text.slice(end - span.start));
+    }
+  }
+}
+
 /** Apply every auto-fixable cell edit described by the diagnostics. */
 export function applyDiagnosticFixes(
   fields: Record<string, FieldExtraction>,
@@ -1627,17 +1673,22 @@ export function applyDiagnosticFixes(
 ): AppliedFix[] {
   const applied: AppliedFix[] = [];
   const seen = new Set<string>();
+  const ranges = new Map<Element, TextChange[]>();
 
   for (const diagnostic of diagnostics) {
     const fix = diagnostic.fix;
     if (!fix) continue;
-    if (fix.type === 'paragraphTextAt') {
-      const paragraph = parsed?.paragraphNodes[fix.paragraphIndex];
-      if (!paragraph) continue;
-      const before = paragraphText(paragraph).replace(/\u00a0/g, ' ').trim();
-      if (before === fix.newValue) continue;
-      setParagraphText(paragraph, fix.newValue);
-      applied.push({ code: diagnostic.code, title: diagnostic.title, coordinate: diagnostic.coordinate, before, after: fix.newValue });
+    if (fix.type === 'textRanges') {
+      if (!parsed || !diagnostic.autoFixable) continue;
+      const loc = diagnostic.location;
+      const target = fix.paragraphIndex !== undefined ? parsed.paragraphNodes[fix.paragraphIndex]
+        : loc && findCellByCoordinate(parsed, loc.tableIndex, loc.row, loc.col)?.tc;
+      if (!target) continue;
+      const changes = ranges.get(target) ?? [];
+      changes.push(...fix.changes);
+      ranges.set(target, changes);
+      const { code, title, coordinate, originalValue: before, expected: after } = diagnostic;
+      applied.push({ code, title, coordinate, before, after });
       continue;
     }
     if (fix.type !== 'cellText' && fix.type !== 'cellTextAt') continue;
@@ -1665,6 +1716,10 @@ export function applyDiagnosticFixes(
       before,
       after: fix.newValue,
     });
+  }
+  for (const [target, changes] of ranges) {
+    const text = localNameOf(target) === 'tc' ? cellText(target) : paragraphText(target).replace(/\u00a0/g, ' ').trim();
+    writeTextRanges(target, text, changes);
   }
   return applied;
 }
@@ -1972,7 +2027,14 @@ export async function verifyPackage(bytes: Uint8Array | ArrayBuffer): Promise<st
   for (const name of entries) {
     if (!name.endsWith('.xml') && !name.endsWith('.rels')) continue;
     try {
-      parseXml(await zip.file(name)!.async('string'));
+      const xml = await zip.file(name)!.async('string');
+      // Some editors store a plain-text save timestamp outside the OPC relationship graph.
+      if (name === 'tbak/modified.xml' && /^[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}\r?\nsave:[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}\r?\n?$/.test(xml)) {
+        const refs = zip.file(/\.rels$|^\[Content_Types\]\.xml$/);
+        const linked = await Promise.all(refs.map(async part => /modified\.xml/i.test(await part.async('string'))));
+        if (!linked.some(Boolean)) continue;
+      }
+      parseXml(xml);
     } catch (error) {
       problems.push(`${name} 不是合法 XML：${(error as Error).message}`);
     }
@@ -2576,6 +2638,18 @@ export async function applyDocxOperations(
         break;
       }
 
+      case 'clearWpsSaveRecord': {
+        const count = await clearWpsSaveRecord(pkg.zip);
+        if (count) applied.push({
+          code: 'WPS_SAVE_RECORD_RESIDUAL',
+          title: 'WPS 保存记录',
+          coordinate: CUSTOM_PART,
+          before: `${count} 项含身份标识的保存记录`,
+          after: '已移除对应的 WPS 保存记录，保留其他自定义属性',
+        });
+        break;
+      }
+
       case 'clearRedTemplateHints': {
         let count = clearRedHintsIn(pkg.body);
         for (const name of textPartNames(pkg.zip)) {
@@ -2937,6 +3011,57 @@ async function clearAuthorMetadata(zip: JSZip): Promise<number> {
 
 const APP_PART = 'docProps/app.xml';
 const CUSTOM_PART = 'docProps/custom.xml';
+
+/** 只解码 WPS 保存记录，审计和清理共用同一命中条件。 */
+async function wpsSaveRecords(zip: JSZip) {
+  const file = zip.file(CUSTOM_PART);
+  if (!file) return [];
+  const xml = await file.async('string');
+  if (!xml.trim()) return [];
+  const root = parseXml(xml).documentElement;
+  if (localNameOf(root) !== 'Properties' || ![
+    'http://schemas.openxmlformats.org/officeDocument/2006/custom-properties',
+    'http://purl.oclc.org/ooxml/officeDocument/customProperties',
+  ].includes(root.namespaceURI ?? '')) return [];
+
+  const hits = [];
+  for (const property of childElements(root, 'property')) {
+    if (property.namespaceURI !== root.namespaceURI || property.getAttribute('name') !== 'KSOTemplateDocerSaveRecord') continue;
+    const keys = new Set<string>();
+    try {
+      const bytes = Uint8Array.from(atob(property.textContent ?? ''), (c) => c.charCodeAt(0));
+      const json = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      JSON.parse(json, (key, value: unknown) => {
+        if (key === 'hdid' || key === 'userId') {
+          const present = typeof value === 'string' ? !/^0*$/.test(value.trim())
+            : typeof value === 'number' && Number.isFinite(value) && value !== 0;
+          if (present) keys.add(key);
+        }
+        return value;
+      });
+    } catch {
+      // 非有效的 Base64 JSON 不作推断，也不记录原始内容。
+      continue;
+    }
+    if (keys.size) hits.push({ property, keys: [...keys] });
+  }
+  return hits;
+}
+
+export async function probeWpsSaveRecord(zip: JSZip): Promise<string[]> {
+  const records = await wpsSaveRecords(zip);
+  return [...new Set(records.flatMap(({ keys }) => keys))];
+}
+
+async function clearWpsSaveRecord(zip: JSZip): Promise<number> {
+  const records = await wpsSaveRecords(zip);
+  if (!records.length) return 0;
+  const doc = records[0].property.ownerDocument;
+  for (const { property } of records) doc.documentElement.removeChild(property);
+  zip.file(CUSTOM_PART, serializeDocumentXml(doc));
+  return records.length;
+}
+
 type BlindDiagnostic = Omit<Diagnostic, 'id'>;
 
 /** 只访问允许的部件。正文必须复用当前 DOM，避免覆盖同一批次中已完成的编辑。 */

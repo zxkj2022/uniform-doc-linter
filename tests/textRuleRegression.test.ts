@@ -19,14 +19,14 @@ async function parse(body: string, fileName = '2024010101-林清扬-国家奖学
 
 describe('低误报文本规则', () => {
   it('仅对无日期数字的签字落款上下文扩展手签日期间隔', async () => {
-    const parsed = await parse(table(row('本人签名：', '签名日期：年  月  日')));
+    const parsed = await parse(table(row('本人签名：', '签名日期：年 月 日')));
     const issues = validateDocument(parsed, scholarshipRulePack).diagnostics.filter((item) => item.code === 'SIGNATURE_DATE_SPACING');
     expect(issues).toHaveLength(1);
     expect(issues[0].expected).toBe('签名日期：年    月    日');
     expect(applyDiagnosticFixes({}, issues, parsed)).toHaveLength(1);
     expect(parsed.tables[0].rows[0][1].tc.textContent).toContain('年    月    日');
 
-    const existing = await parse(table(row('填写日期：', '年 月 日')));
+    const existing = await parse(table(row('填写日期：', '年 月 日'), row('本人签名：', '签名日期：年  月  日'), row('盖章：年   月   日')));
     expect(validateDocument(existing, scholarshipRulePack).diagnostics.some((item) => item.code === 'SIGNATURE_DATE_SPACING')).toBe(false);
 
     const populated = await parse(table(row('本人签名：', '2005年09月')));

@@ -95,6 +95,7 @@ const OPERATION_LABEL: Record<string, string> = {
   acceptRevisions: '一键接受全部修订',
   stripComments: '一键剥离全部批注',
   clearAuthorMetadata: '一键清空作者信息',
+  clearWpsSaveRecord: '仅清除 WPS 保存记录',
   cleanPaste: '一键清洗此格',
   cleanBlindLayer: '仅清理这一层',
   clearRedTemplateHints: '一键清理红字说明',
@@ -886,7 +887,7 @@ export function DiagnosticsPanel({
 
                   {/* 行内 Diff：改前删除线与改后值。 */}
                   {diff && (
-                    <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded border border-line bg-canvas px-2.5 py-1.5 font-mono text-xs">
+                    <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 whitespace-pre-wrap rounded border border-line bg-canvas px-2.5 py-1.5 font-mono text-xs">
                       {diff.before && (
                         <span className="break-all text-muted line-through decoration-error/70">
                           {displayText(diff.before)}
@@ -920,11 +921,11 @@ export function DiagnosticsPanel({
                 )}
 
                 <div className="mt-2 flex flex-wrap items-center gap-2">
-                  {diagnostic.autoFixable && (diagnostic.fix?.type === 'cellText' || diagnostic.fix?.type === 'rename') && (
+                  {(diagnostic.fix?.type === 'textRanges' || (diagnostic.autoFixable && (diagnostic.fix?.type === 'cellText' || diagnostic.fix?.type === 'rename'))) && (
                     <button type="button" disabled={editing} onClick={() => onFix(diagnostic.id)}
                       className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-accent/5 px-3 text-xs font-medium text-accent hover:bg-accent/10 disabled:opacity-60">
                       <Wrench className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
-                      {diagnostic.fix.type === 'rename' ? '规范文件名' : '修复此项'}
+                      {diagnostic.fix.type === 'rename' ? '规范文件名' : diagnostic.code === 'SIGNATURE_DATE_TABS' ? '改为固定空格' : '修复此项'}
                     </button>
                   )}
                   <button

@@ -1,3 +1,4 @@
+import type { TableModel } from '../types';
 import type { BatchItem } from './batch';
 import type { PlagiarismPair } from './crossFileAudit';
 
@@ -20,9 +21,15 @@ export interface CaliberOutlierGroup {
 
 export interface StudentIdOutlierGroup {
   kind: 'length' | 'prefix';
-  majorityLength?: number;
+  majorityLength: number;
   majorityCount: number;
   sampleCount: number;
+  students: Student[];
+}
+
+interface StructureDeviation {
+  signature: string;
+  clues: string[];
   students: Student[];
 }
 
@@ -31,7 +38,7 @@ export interface TableStructureOutlierGroup {
   majoritySignature: string;
   majorityCount: number;
   sampleCount: number;
-  outliers: { signature: string; students: Student[] }[];
+  outliers: StructureDeviation[];
 }
 
 const labels: Record<CaliberKey, RegExp> = {
@@ -103,7 +110,7 @@ export function detectCaliberOutliers(members: (Student & { values: Partial<Reco
       const value = values[key];
       if (!value) continue;
       const group = votes.get(value) ?? [];
-      group.push({ id, name, fileName });
+      group.push({ id, name: name ?? '', fileName });
       votes.set(value, group);
       sampleCount++;
     }
@@ -121,51 +128,44 @@ export function detectCaliberOutliers(members: (Student & { values: Partial<Reco
   return result;
 }
 
-export function detectStudentIdOutliers(members: (Student & { studentId: string })[]): StudentIdOutlierGroup[] {
-  const voters = members
-    .map(member => ({ ...member, studentId: compact(member.studentId) }))
-    .filter(member => /^\d{8,16}$/.test(member.studentId));
-  if (voters.length < 3) return [];
-
-  const lengths = new Map<number, typeof voters>();
-  for (const member of voters) {
-    const group = lengths.get(member.studentId.length) ?? [];
-    group.push(member);
-    lengths.set(member.studentId.length, group);
-  }
-  const sortedLengths = [...lengths].sort((a, b) => b[1].length - a[1].length);
-  if (sortedLengths[1]?.[1].length === sortedLengths[0][1].length) return [];
-  const [majorityLength, majorityLengthMembers] = sortedLengths[0];
-  if (majorityLengthMembers.length / voters.length < 0.6) return [];
-
-  const outliers: StudentIdOutlierGroup[] = [];
-  const lengthStudents = voters.filter(member => member.studentId.length !== majorityLength);
-  if (lengthStudents.length) {
-    outliers.push({ kind: 'length', majorityLength, majorityCount: majorityLengthMembers.length,
-      sampleCount: voters.length, students: lengthStudents.map(({ id, name, fileName }) => ({ id, name, fileName })) });
-  }
-
-  const sameLength = majorityLengthMembers.filter(member => member.studentId.length > 6);
-  const prefixes = new Map<string, typeof voters>();
-  for (const member of sameLength) {
-    const prefix = member.studentId.slice(0, 4);
-    const group = prefixes.get(prefix) ?? [];
-    group.push(member);
-    prefixes.set(prefix, group);
-  }
-  const sortedPrefixes = [...prefixes].sort((a, b) => b[1].length - a[1].length);
-  const [majorityPrefix, majorityPrefixMembers] = sortedPrefixes[0] ?? ['', []];
-  if (sortedPrefixes[1]?.[1].length !== majorityPrefixMembers.length
-    && sameLength.length >= 5 && majorityPrefixMembers.length >= 4
-    && majorityPrefixMembers.length / sameLength.length >= 0.8 && prefixes.size > 1) {
-    const prefixStudents = sameLength.filter(member => member.studentId.slice(0, 4) !== majorityPrefix);
-    outliers.push({ kind: 'prefix', majorityLength, majorityCount: majorityPrefixMembers.length,
-      sampleCount: sameLength.length, students: prefixStudents.map(({ id, name, fileName }) => ({ id, name, fileName })) });
-  }
-  return outliers;
+/** 至少三份有效材料，达到 60% 的值必然唯一。前缀采用更保守的门槛。 */
+function majorityOf<T>(values: T[], minimum = 3, share = 0.6) {
+  if (values.length < minimum) return;
+  const counts = new Map<T, number>();
+  for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
+  return [...counts].find(([, count]) => count / values.length >= share);
 }
 
-const formTitlePattern = /\d{4}-\d{4}学年.{1,80}?申请表/;
+/** 单份诊断和班级透视共用同一轮投票规则，不使用文件名猜测的学号。 */
+export function studentIdLengthVote<T>(members: T[], readId: (member: T) => string) {
+  const voters = members.map(member => ({ member, digits: compact(readId(member)) }))
+    .filter(({ digits }) => /^\d{8,16}$/.test(digits));
+  const majority = majorityOf(voters.map(({ digits }) => digits.length));
+  if (!majority) return;
+  const [majorityLength, majorityCount] = majority;
+  return { majorityLength, majorityCount, sampleCount: voters.length,
+    sameLength: voters.filter(({ digits }) => digits.length === majorityLength),
+    outliers: voters.filter(({ digits }) => digits.length !== majorityLength) };
+}
+
+export function detectStudentIdOutliers(members: (Student & { studentId: string })[]): StudentIdOutlierGroup[] {
+  const vote = studentIdLengthVote(members, member => member.studentId);
+  if (!vote) return [];
+  const { majorityLength, majorityCount, sampleCount, sameLength, outliers } = vote;
+  const student = ({ member: { id, name = '', fileName } }: typeof outliers[number]) => ({ id, name, fileName });
+  const result: StudentIdOutlierGroup[] = [];
+  if (outliers.length) {
+    result.push({ kind: 'length', majorityLength, majorityCount, sampleCount, students: outliers.map(student) });
+  }
+  const prefix = majorityOf(sameLength.map(({ digits }) => digits.slice(0, 4)), 5, 0.8);
+  if (prefix && prefix[1] < sameLength.length) {
+    result.push({ kind: 'prefix', majorityLength, majorityCount: prefix[1], sampleCount: sameLength.length,
+      students: sameLength.filter(({ digits }) => !digits.startsWith(prefix[0])).map(student) });
+  }
+  return result;
+}
+
+const formTitlePattern = /\d{4}-\d{4}学年[^:：@\d]{1,80}?申请表/;
 
 export function extractFormTitle(item: BatchItem): string {
   const doc = item.parsed;
@@ -175,15 +175,40 @@ export function extractFormTitle(item: BatchItem): string {
     ...doc.tables.flatMap(table => table.rows.flatMap(row => row.map(cell => cell.text))),
   ];
   for (const text of texts) {
-    const normalized = text.normalize('NFKC').replace(/[\s\u200b\ufeff]/g, '')
-      .replace(/[—–~～至]/g, '-');
-    const title = normalized.match(formTitlePattern)?.[0];
-    if (title) return title;
+    const title = compact(text).replace(/[—–~至]/g, '-').match(formTitlePattern)?.[0];
+    if (title && !/姓名|学号|身份证|电话/.test(title)) return title;
   }
   return '';
 }
 
-export function detectTableStructureOutliers(members: (Student & { title: string; signature: string })[]): TableStructureOutlierGroup[] {
+/** 只输出行号与固定标签，不拼接可能含姓名、院系或学号的单元格原文。 */
+export function tableStructureClues(tables: TableModel[]): string[] {
+  const clues: string[] = [];
+  tables.forEach((table, index) => {
+    table.rows.forEach((row, r) => {
+      const cells = row.map(cell => cell.continuation ? null : compact(cell.text));
+      const where = `${tables.length > 1 ? `表${index + 1} ` : ''}第${r + 1}行`;
+      if (cells.some((text, i) => text === '年' && cells[i + 1] === '级' && cells[i + 2] === '')) {
+        clues.push(`${where}「年级」拆格（年｜级｜空白）`);
+      }
+      if (cells.some(text => text?.includes('学院学院(系)'))) {
+        clues.push(`${where}「学院学院（系）」粘连`);
+      }
+    });
+  });
+  return clues;
+}
+
+export function formatTableSignature(signature: string) {
+  return signature.replaceAll('x', '×').replaceAll('|', '、');
+}
+
+export function describeStructure({ signature, clues }: StructureDeviation) {
+  const size = formatTableSignature(signature);
+  return clues.length ? `${size} · ${clues.join('；')}，疑似 PDF 转 Word 跑版` : size;
+}
+
+export function detectTableStructureOutliers(members: (Student & { title: string; signature: string; clues?: string[] })[]): TableStructureOutlierGroup[] {
   const titles = new Map<string, typeof members>();
   for (const member of members) {
     if (!member.title || !member.signature) continue;
@@ -194,22 +219,21 @@ export function detectTableStructureOutliers(members: (Student & { title: string
 
   const result: TableStructureOutlierGroup[] = [];
   for (const [title, titledMembers] of titles) {
-    if (titledMembers.length < 3) continue;
-    const votes = new Map<string, Student[]>();
-    for (const { id, name, fileName, signature } of titledMembers) {
-      const group = votes.get(signature) ?? [];
-      group.push({ id, name, fileName });
-      votes.set(signature, group);
+      if (titledMembers.length < 3) continue;
+    const majority = majorityOf(titledMembers.map(member => member.signature));
+    if (!majority || majority[1] === titledMembers.length) continue;
+    const [majoritySignature, majorityCount] = majority;
+    // 只按行列数投票；同尺寸但证据不同的偏离文件不能共用跑版提示。
+    const deviations = new Map<string, StructureDeviation>();
+    for (const { id, name, fileName, signature, clues = [] } of titledMembers) {
+      if (signature === majoritySignature) continue;
+      const key = [signature, ...clues].join('|');
+      const group = deviations.get(key) ?? { signature, clues, students: [] };
+      group.students.push({ id, name: name ?? '', fileName });
+      deviations.set(key, group);
     }
-    if (votes.size < 2) continue;
-    const sortedVotes = [...votes].sort((a, b) => b[1].length - a[1].length);
-    const majority = sortedVotes[0];
-    if (sortedVotes[1]?.[1].length === majority[1].length
-      || majority[1].length / titledMembers.length < 0.6) continue;
-    votes.delete(majority[0]);
-    result.push({ title, majoritySignature: majority[0], majorityCount: majority[1].length,
-      sampleCount: titledMembers.length,
-      outliers: Array.from(votes, ([signature, students]) => ({ signature, students })) });
+    result.push({ title, majoritySignature, majorityCount, sampleCount: titledMembers.length,
+      outliers: [...deviations.values()] });
   }
   return result;
 }
@@ -237,9 +261,8 @@ export function reviewReminder(
   if (structures.length) {
     lines.push('【表格结构 · 请核对】');
     for (const group of structures) {
-      for (const { students } of group.outliers) {
-        lines.push(`${students.length} 份材料的「${group.title}」表格结构与同标题多数不同，请核对是否误删/误增行列。`);
-      }
+      const differences = group.outliers.map(o => `${o.students.length} 份为 ${describeStructure(o)}`);
+      lines.push(`同标题表格主流为 ${formatTableSignature(group.majoritySignature)}，${differences.join('；')}。请对照原表核对行列。`);
     }
   }
   if (pairs.length) {

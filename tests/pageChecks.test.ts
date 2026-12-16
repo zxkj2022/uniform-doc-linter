@@ -63,13 +63,20 @@ describe('分节纸型和版心', () => {
     expect(parsed.page.sizeDeclared).toBe(false);
     expect(pageChecks(parsed).map((issue) => issue.code)).not.toContain('PAGE_NOT_A4');
   });
-  it('版心 9026 twips，超出 283 不报、284 报，忽略首选宽度', async () => {
-    expect(await codes(table(nameRow, 9309, '<w:tblW w:w="12000" w:type="dxa"/>') + section())).toEqual([]);
-    const parsed = await parse(table(nameRow, 9310, '<w:tblW w:w="5000" w:type="pct"/>') + section());
-    expect(pageStatus(parsed.tables[0])).toEqual({ label: 'A4 · 超宽 5.01 mm', abnormal: true });
+  it.each([9252, 9286])('江西制式表：版心 9094，WPS 网格总宽 %i 不误报', async width => {
+    const grid = table(nameRow, width).replace('"2000"', '"727.000000"').replace(`"${width - 2000}"`, `"${width - 727}.000000"`);
+    const parsed = await parse(grid + section(11906, 16838, 1406, 1406));
+    expect(parsed.tables[0].colWidths).toEqual([727, width - 727]);
+    expect(pageStatus(parsed.tables[0])).toEqual({ label: 'A4 · 版心正常', abnormal: false });
+    expect(pageChecks(parsed)).toEqual([]);
+  });
+  it('版心 9026 twips，超出 285 不报、286 报，忽略首选宽度', async () => {
+    expect(await codes(table(nameRow, 9311, '<w:tblW w:w="12000" w:type="dxa"/>') + section())).toEqual([]);
+    const parsed = await parse(table(nameRow, 9312, '<w:tblW w:w="5000" w:type="pct"/>') + section());
+    expect(pageStatus(parsed.tables[0])).toEqual({ label: 'A4 · 超宽 5.04 mm', abnormal: true });
     expect(pageChecks(parsed)).toMatchObject([{ code: 'TABLE_WIDTH_OVERFLOW', autoFixable: false,
-      evidence: { type: 'formula', text: expect.stringContaining('9310 − 9026 = 284') } }]);
-    expect(await codes(table(nameRow, 12190) + section(11906, 16838, 0, 0))).toEqual(['TABLE_WIDTH_OVERFLOW']);
+      evidence: { type: 'formula', text: expect.stringContaining('9312 − 9026 = 286') } }]);
+    expect(await codes(table(nameRow, 12192) + section(11906, 16838, 0, 0))).toEqual(['TABLE_WIDTH_OVERFLOW']);
   });
   it('每表使用所属节，横向由解析层校正，仅定位第二节异常', async () => {
     const parsed = await parse(table(nameRow, 12000) + `<w:p><w:pPr>${section(11906, 16838, 1440, 1440, 'w:orient="landscape"')}</w:pPr></w:p>`

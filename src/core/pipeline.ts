@@ -64,7 +64,7 @@ function hiddenWordOperations(result: ValidationResult): DocxOperation[] {
     if (!autoFixable || fix?.type !== 'docxOp') continue;
     const { kind } = fix.op;
     if (kind === 'acceptRevisions' || kind === 'stripComments' || kind === 'clearAuthorMetadata' ||
-        kind === 'cleanPaste' || kind === 'cleanBlindLayer') {
+        kind === 'clearWpsSaveRecord' || kind === 'cleanPaste' || kind === 'cleanBlindLayer') {
       operations.push(fix.op);
     }
   }

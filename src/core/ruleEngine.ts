@@ -23,9 +23,11 @@ import {
   probeRevisions,
   probeTrailingEmptyParagraphs,
   probeWordStories,
+  probeWpsSaveRecord,
   scanOuterHeaderSlots,
   type RevisionProbe,
 } from './docxEngine';
+import { changedText } from './diagnostics';
 import { descendantElements } from './dom';
 import { studentChecks } from './studentChecks';
 import { pageChecks } from './pageChecks';
@@ -53,6 +55,7 @@ import type {
   RuleSeverity,
   Severity,
   TemplateBaseline,
+  TextChange,
   ValidationResult,
 } from '../types';
 
@@ -744,26 +747,19 @@ function checkField(
   }
 }
 
-function checkCellTextRules(parsed: ParsedDocx, fields: Record<string, FieldExtraction>, out: DiagnosticCollector): void {
-  const assigned = new Set<string>([
-    ...Object.values(fields).flatMap((field) => [`${field.tableIndex}:${field.row}:${field.col}`]),
-    ...parsed.tables.flatMap((table) => table.rows.flatMap((cells) => cells.map((cell) => {
-      const text = cell.text.trim();
-      return /^(?:1[3-9]\d{9}|\d{15}|\d{17}[\dXx])$/.test(text) ? `${table.index}:${cell.row}:${cell.col}` : '';
-    }))),
-  ]);
-  const allowedPunctuationContexts = /(?:https?:\/\/|www\.)/i;
-  const academicYearTitle = /^(\d{4})\s*([－—–])\s*(\d{4}\s*学年.{1,50}申请表)$/;
-  for (let paragraphIndex = 0; paragraphIndex < parsed.paragraphs.length; paragraphIndex += 1) {
-    const text = parsed.paragraphs[paragraphIndex];
-    const match = text.match(academicYearTitle);
+function checkCellTextRules(parsed: ParsedDocx, fields: Record<string, FieldExtraction>, pack: RulePack, out: DiagnosticCollector): void {
+  const shortFields = new Set(pack.fields.filter(field => field.kind !== 'longText').map(field => fields[field.key]?.tc));
+  for (const [paragraphIndex, text] of parsed.paragraphs.entries()) {
+    const match = /^(\d{4}\s*)([－—–])\s*\d{4}\s*学年.{1,50}申请表$/.exec(text);
     if (!match) continue;
-    const fixed = `${match[1]}-${match[3]}`;
+    const changes = [{ start: match[1].length, before: match[2], after: '-' }];
+    const bodyUsesHyphen = parsed.tables.some(table => table.rows.some(row => row.some(cell =>
+      cell.text.includes(text.slice(0, 4) + '-' + text.slice(match[1].length + 1).trimStart().slice(0, 4) + '学年'))));
     out.add({
       code: 'ACADEMIC_YEAR_DASH', layer: 'field', severity: 'warning', title: '学年标题连字符',
-      coordinate: `Paragraph ${paragraphIndex + 1}`, originalValue: text, expected: fixed,
-      message: '学年标题中的全角/长横线与标准半角连字符不一致', autoFixable: true,
-      fix: { type: 'paragraphTextAt', paragraphIndex, newValue: fixed },
+      coordinate: `Paragraph ${paragraphIndex + 1}`, originalValue: text, expected: changedText(text, changes),
+      message: bodyUsesHyphen ? '标题与表内同一学年的连字符不一致，建议统一为半角短横线' : '建议将学年标题的连字符统一为半角短横线',
+      autoFixable: true, fix: { type: 'textRanges', paragraphIndex, changes },
     });
   }
   for (const table of parsed.tables) {
@@ -771,56 +767,49 @@ function checkCellTextRules(parsed: ParsedDocx, fields: Record<string, FieldExtr
       for (const cell of cells) {
         if (cell.continuation) continue;
         const text = cell.text;
-        const signatureContext = /签名|手写|落款|班主任|辅导员|本人|申请人|推荐人|公章|盖章/;
-        const dateLine = text.split('\n').map((line) => line.trim()).filter(Boolean).at(-1) ?? '';
-        const dateMatch = dateLine.match(/^(.*?)(年)(\s*)(月)(\s*)(日)\s*$/);
-        const dateLabel = dateMatch?.[1] ?? '';
-        const dateLabelStamp = /(?:盖章|公章)[：:]?$/.test(dateLabel);
-        const signatureDateContext = /(?:申请人|推荐人|班主任|辅导员|签名|签字|本人)(?:[：:]|（|\s|$)/.test(dateLabel)
-          || dateLabelStamp || signatureContext.test(text);
-        const dateSpacingShort = dateLabelStamp
-          ? (dateMatch?.[3].length ?? 0) < 2 || (dateMatch?.[5].length ?? 0) < 2
-          : (dateMatch?.[3].length ?? 0) < 4 || (dateMatch?.[5].length ?? 0) < 4;
-        if (dateMatch && signatureDateContext && !/\d/.test(dateLine) && !dateLine.includes('\t') && dateSpacingShort) {
-          const fixedLine = dateLine.replace(/年\s*月\s*日/, '年    月    日');
-          const dateLineIndex = text.lastIndexOf(dateLine);
-          const fixed = `${text.slice(0, dateLineIndex)}${fixedLine}${text.slice(dateLineIndex + dateLine.length)}`;
+        if (!text) continue;
+        const report = (code: string, title: string, message: string, changes: TextChange[], autoFixable = true) => {
           out.add({
-            code: 'SIGNATURE_DATE_SPACING', layer: 'field', severity: 'warning', title: '手签日期留白',
+            code, title, message, layer: 'field', severity: 'warning', autoFixable,
             coordinate: coordinateLabel(table.index, cell.row, cell.col),
             location: { tableIndex: table.index, row: cell.row, col: cell.col },
-            originalValue: text, expected: fixed,
-            message: '手签落款日期标签年月日连续，建议留出填写间隔', autoFixable: true,
-            fix: { type: 'cellTextAt', tableIndex: table.index, row: cell.row, col: cell.col, newValue: fixed },
+            originalValue: text, expected: changedText(text, changes), fix: { type: 'textRanges', changes },
           });
-        }
-        if (assigned.has(`${table.index}:${cell.row}:${cell.col}`)) continue;
-        const hasLatin = /[A-Za-z]/.test(text);
-        const repaired = text.replace(/,/g, '，').replace(/!/g, '！');
-        if (repaired !== text && !hasLatin && !allowedPunctuationContexts.test(text)
-          && /[\p{Script=Han}][,!]|[,!][\p{Script=Han}]/u.test(text)) {
-          out.add({
-            code: 'TEXT_PUNCTUATION', layer: 'field', severity: 'warning', title: '文本标点',
-            coordinate: coordinateLabel(table.index, cell.row, cell.col),
-            location: { tableIndex: table.index, row: cell.row, col: cell.col },
-            originalValue: text, expected: repaired,
-            message: '表格文本中疑似使用英文逗号或叹号，请核对中文标点', autoFixable: true,
-            fix: { type: 'cellTextAt', tableIndex: table.index, row: cell.row, col: cell.col, newValue: repaired },
-          });
-        }
-        const anomalous = /^[\p{Script=Han}A-Za-z]{1,8}•[\p{Script=Han}A-Za-z]{1,8}$/u.test(text);
-        if (anomalous) {
-          const fixed = text.replace(/•/g, '·');
-          if (fixed !== text) {
-            out.add({
-              code: 'TEXT_INTERPUNCT', layer: 'field', severity: 'warning', title: '间隔号格式',
-              coordinate: coordinateLabel(table.index, cell.row, cell.col),
-              location: { tableIndex: table.index, row: cell.row, col: cell.col },
-              originalValue: text, expected: fixed,
-              message: '姓名或字段文本中的间隔号疑似使用了非标准字符', autoFixable: true,
-              fix: { type: 'cellTextAt', tableIndex: table.index, row: cell.row, col: cell.col, newValue: fixed },
-            });
+        };
+        const signature = /签名|签字|签章|签署|手签|落款|盖章|公章|印章/;
+        const date = /年([ \t\u3000]*)月([ \t\u3000]*)日$/.exec(text);
+        if (date && !/[\d０-９〇一二三四五六七八九十]/.test(text.slice(text.lastIndexOf('\n') + 1)) &&
+            (signature.test(text) || (date.index === 0 && cells.some(other => signature.test(other.text))))) {
+          const tabs = date[0].includes('\t');
+          if (tabs || [date[1], date[2]].some(gap => gap.replace(/\u3000/g, '  ').length < 2)) {
+            const changes = [
+              { start: date.index, before: '年' + date[1], after: '年    ' },
+              { start: date.index + date[1].length + 1, before: '月' + date[2], after: '月    ' },
+            ];
+            if (tabs) {
+              report('SIGNATURE_DATE_TABS', '手签日期请在打印前核对', '年月日之间使用了制表符，实际留白取决于制表位。预览确认不足时可改为固定空格。', changes, false);
+            } else {
+              report('SIGNATURE_DATE_SPACING', '手签日期留白不足', '年月日之间不足两个空格，建议各留四个空格供手写。', changes);
+            }
           }
+        }
+        const grade = /^(?:19|20)\d{2}( +)级$/.exec(text);
+        if (grade) report('GRADE_SPACING', '年级多余空格', '年份与“级”之间不需要空格。', [{ start: 4, before: grade[1], after: '' }]);
+        if (shortFields.has(cell.tc)) continue;
+
+        const punctuation: TextChange[] = [];
+        for (const match of text.matchAll(/(?<=\p{Script=Han})[,!](?=[ \t]*(?:\p{Script=Han}|[·•”」’）]|$))/gmu)) {
+          const prefix = text.slice(text.lastIndexOf('\n', match.index) + 1, match.index);
+          if (/(?:https?:\/\/|www\.)\S*$/i.test(prefix)) continue;
+          punctuation.push({ start: match.index, before: match[0], after: match[0] === ',' ? '，' : '！' });
+        }
+        if (punctuation.length) report('TEXT_PUNCTUATION', '中文标点', `中文正文中有 ${punctuation.length} 处英文逗号或叹号，建议改为中文标点。`, punctuation);
+        const dot = /(?:^|[。!！?？])\s*([·•])(?=\s*申请人签[名字]\s*[：:])/m.exec(text);
+        if (dot) {
+          report('TEXT_INTERPUNCT', '签名前多余的间隔号', '申请人签名前有孤立的间隔号，可单独删除。',
+            [{ start: dot.index + dot[0].length - 1, before: dot[1], after: '' }]);
+        } else if (/^[\p{Script=Han}A-Za-z]{1,8}•[\p{Script=Han}A-Za-z]{1,8}$/u.test(text)) {
+          report('TEXT_INTERPUNCT', '间隔号格式', '间隔号疑似使用了非标准字符。', [{ start: text.indexOf('•'), before: '•', after: '·' }]);
         }
       }
     }
@@ -2116,9 +2105,10 @@ export async function auditDocumentDeep(
   const out = new DiagnosticCollector();
 
   const body = bodyOf(parsed);
-  const [{ comments, otherRevisions }, authors] = await Promise.all([
+  const [{ comments, otherRevisions }, authors, wpsKeys] = await Promise.all([
     probeWordStories(parsed.zip, body ?? undefined),
     probeCoreAuthors(parsed.zip),
+    probeWpsSaveRecord(parsed.zip),
   ]).catch(() => { throw invalidDocxArchive(parsed.fileName); });
   if (otherRevisions.insertions || otherRevisions.deletions) {
     const main = body && probeRevisions(body);
@@ -2145,18 +2135,42 @@ export async function auditDocumentDeep(
   }
 
   if (authors.length) {
+    const fields = authors.map((node) => {
+      const phone = /(?<!\d)(?:\+?86[\s-]*)?1[3-9]\d{9}(?!\d)/.test(node.textContent ?? '');
+      const label = node.localName === 'creator' ? '作者' : '最后修改者';
+      return { phone, label: `${label}（${node.localName}${phone ? '，高危：含手机号' : ''}）` };
+    });
+    const hasPhone = fields.some((field) => field.phone);
     out.add({
       code: 'AUTHOR_METADATA_RESIDUAL',
       layer: 'file',
-      severity: pack.features?.blindReview ? 'error' : 'warning',
-      title: '文档作者信息未清空',
-      evidence: { type: 'layer', layer: 'core', text: 'core.xml · 作者 / 最后修改者' },
+      severity: hasPhone || pack.features?.blindReview ? 'error' : 'warning',
+      title: hasPhone ? '文档作者信息含手机号（高危）' : '文档作者信息未清空',
+      evidence: { type: 'layer', layer: 'core', text: hasPhone ? 'core.xml · 高危：明文手机号' : 'core.xml · 作者 / 最后修改者' },
       coordinate: '',
-      originalValue: authors.map((node) => node.localName === 'creator' ? '作者（creator）' : '最后修改者（lastModifiedBy）').join('、'),
+      originalValue: fields.map((field) => field.label).join('、'),
       expected: '文档属性中的作者和最后修改者为空',
-      message: 'docProps/core.xml 中的作者信息会在文件属性中显示，可能泄露身份',
+      message: hasPhone ? '高危：docProps/core.xml 中的作者或最后修改者含明文手机号，查看文件属性即可获取'
+        : 'docProps/core.xml 中的作者信息会在文件属性中显示，可能泄露身份',
       autoFixable: true,
       fix: { type: 'docxOp', op: { kind: 'clearAuthorMetadata' } },
+    });
+  }
+
+  if (wpsKeys.length) {
+    const labels = wpsKeys.map((key) => key === 'hdid' ? '设备标识（hdid）' : '用户标识（userId）').join('、');
+    out.add({
+      code: 'WPS_SAVE_RECORD_RESIDUAL',
+      layer: 'file',
+      severity: 'warning',
+      title: 'WPS 保存记录含身份标识',
+      evidence: { type: 'layer', layer: 'custom', text: `custom.xml · KSOTemplateDocerSaveRecord · ${labels}` },
+      coordinate: 'docProps/custom.xml',
+      originalValue: labels,
+      expected: '自定义属性中不保留 WPS 用户或设备标识',
+      message: `WPS 保存记录中含${labels}，可单独移除此属性，不影响其他自定义属性`,
+      autoFixable: true,
+      fix: { type: 'docxOp', op: { kind: 'clearWpsSaveRecord' } },
     });
   }
 
@@ -2212,6 +2226,10 @@ export function validateDocument(parsed: ParsedDocx, pack: RulePack, baseline?: 
     pack = { ...pack, dates: { targetFormat: 'YYYY年MM月' } };
   }
   const fields = extractFields(parsed, pack.fields);
+  if (!pack.dates.locked && pack.dates.targetFormat === 'YYYY.MM' &&
+      [fields.birthYearMonth, fields.enrollmentDate].every(field => /^\d{4}年\d{1,2}月(?:\d{1,2}日)?$/.test(field?.value.replace(/\s/g, '') ?? ''))) {
+    pack = { ...pack, dates: { targetFormat: 'YYYY年MM月' } };
+  }
 
   const suggestedFileName = checkFileName(pack, parsed, fields, out);
   checkLayout(pack, parsed, out, baseline);
@@ -2250,7 +2268,7 @@ export function validateDocument(parsed: ParsedDocx, pack: RulePack, baseline?: 
   checkCleanTable(parsed, out);
   checkOuterHeader(parsed, out);
   checkDetailTables(parsed, pack, out);
-  checkCellTextRules(parsed, fields, out);
+  checkCellTextRules(parsed, fields, pack, out);
   for (const issue of studentChecks(parsed, pack, (value) => checkIdCard(value, pack).valid)) out.add(issue);
   for (const issue of pasteChecks(parsed, baseline)) out.add(issue);
   for (const issue of pageChecks(parsed, baseline)) out.add(issue);

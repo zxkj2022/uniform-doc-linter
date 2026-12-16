@@ -42,6 +42,29 @@ function check(parsed: ParsedDocx, pack: RulePack = award) {
 }
 
 describe('成绩和综测排名', () => {
+  it('国奖学习情况两行中独立校验成绩、同列综排和同格必修课门数', async () => {
+    const study = async ({ grade = 2, assessment = 2, passed = 21 } = {}) => check(await form(national, [
+      ['学习情况', `成绩排名： ${grade} / 57（名次/总人数）`, '实行综合考评排名：是☑；否□'],
+      ['', `必修课21门，其中及格以上${passed}门`, `如是，排名： ${assessment}  / 57  （名次/总人数）`],
+    ]));
+    expect(await study()).toEqual([]);
+    expect(await study({ grade: 6 })).toMatchObject([{
+      code: 'RANK_PERCENT_EXCEEDED', title: '成绩排名', coordinate: 'Table 1 · R1C2', originalValue: '6/57',
+    }]);
+    expect(await study({ assessment: 6 })).toMatchObject([{
+      code: 'RANK_PERCENT_EXCEEDED', title: '综合测评排名', coordinate: 'Table 1 · R2C3', originalValue: '6/57',
+    }]);
+    expect(await study({ assessment: 58 })).toMatchObject([{
+      code: 'RANK_INVALID', title: '综合测评排名', coordinate: 'Table 1 · R2C3', originalValue: '58/57',
+    }]);
+    expect(await study({ passed: 20 })).toMatchObject([{
+      code: 'COURSE_NOT_PASSED', coordinate: 'Table 1 · R2C2', evidence: { text: '及格以上 20 门 < 必修课 21 门' },
+    }]);
+    expect(await study({ passed: 22 })).toMatchObject([{
+      code: 'COURSE_COUNT_INVALID', coordinate: 'Table 1 · R2C2', evidence: { text: '及格以上 22 门 > 必修课 21 门' },
+    }]);
+  });
+
   it('国奖按分数严格比较，只对展示值舍入，定位到填值格', async () => {
     const issues = check(await form(national, [
       ['学习情况', '成绩排名', '５ ／ ４９（名次/总人数）'],
