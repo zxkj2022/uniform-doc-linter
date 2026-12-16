@@ -298,11 +298,11 @@ export function TablePreview({
           }
         }}
         data-prefilled={profileKeys?.includes(key) || undefined}
-        style={profileKeys?.includes(key) ? { backgroundColor: '#eff6ff' } : undefined}
+        style={profileKeys?.includes(key) ? { backgroundColor: 'var(--signal-soft)' } : undefined}
         data-paste-shading={shaded || undefined}
         title={shaded ? '含网页/AI 复制底纹，打印发灰' : profileKeys?.includes(key) ? '档案预填，请核对' : editable ? '双击或按 Enter 可原地改字' : undefined}
         className={[
-          'relative border border-slate-300 px-2 py-2 align-middle text-[13px] leading-[1.55]',
+          'relative border border-line-strong px-2 py-2 align-middle text-[13px] leading-[1.55]',
           date ? 'min-w-[7rem] whitespace-nowrap' : photo ? 'min-w-[6.25rem] whitespace-pre-line text-balance'
             : isLabel || /^出生年[月日]/.test(cell.text) ? 'min-w-[4.5rem] whitespace-pre-wrap text-balance'
             : /^\d{6,18}$/.test(shownText) ? 'whitespace-nowrap' : 'min-w-14 whitespace-pre-wrap break-words',
@@ -355,13 +355,13 @@ export function TablePreview({
               ? isPreviewing
                 ? shownText
                 : renderCheckboxText(shownText, cell.tc, { tableIndex, row: cell.row, col: cell.col })
-              : !structureOnly && <span className="text-muted/50">—</span>}
+              : !structureOnly && <span className="text-muted">—</span>}
           </>
         )}
         {issue && (
           <span
-            className={`absolute right-0 ${shaded ? 'bottom-0 rounded-tl' : 'top-0 rounded-bl'} px-1 font-mono text-[10px] font-medium leading-4 text-white ${
-              issue.severity === 'error' ? 'bg-error' : 'bg-warning'
+            className={`absolute right-0 ${shaded ? 'bottom-0 rounded-tl' : 'top-0 rounded-bl'} px-1 font-mono text-[10px] font-medium leading-4 ${
+              issue.severity === 'error' ? 'bg-error text-white' : 'bg-warning text-ink dark:text-surface'
             }`}
           >
             {issue.items
@@ -415,14 +415,14 @@ export function TablePreview({
               <button key={label} type="button" aria-pressed={current >= 0}
                 onClick={() => onSelect(hits[(current + 1) % hits.length])}
                 className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2 py-1 font-medium text-ink transition-colors hover:border-accent/50 aria-pressed:border-accent/40 aria-pressed:bg-accent/[0.06] aria-pressed:text-accent">
-                {label}<span className="font-mono tabular-nums text-amber-700">{count}</span>
+                {label}<span className="font-mono tabular-nums text-warning">{count}</span>
               </button>
             );
           })}
         </div>
       )}
       <div className="thin-scroll flex-1 overflow-auto bg-canvas px-3 py-4 sm:px-6 sm:py-6">
-        <article className="mx-auto w-full max-w-[900px] border border-slate-200 bg-white px-4 pb-5 pt-8 shadow-sm sm:px-[6%] sm:pb-7 sm:pt-14">
+        <article className="mx-auto w-full max-w-[900px] border border-line bg-surface px-4 pb-5 pt-8 shadow-sm sm:px-[6%] sm:pb-7 sm:pt-14">
           {parsed.blocks.map((block, index) => {
             if (block.kind === 'paragraph') {
               const isTitle = index === 0;
@@ -450,7 +450,7 @@ export function TablePreview({
             return (
               <div key={`t-${table.index}`} className="mb-6">
                 {page?.overflow && (
-                  <p className="mb-2 ml-auto w-fit rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 shadow-sm">
+                  <p className="mb-2 ml-auto w-fit rounded-full border border-warning/30 bg-warning/5 px-2.5 py-1 text-xs font-medium text-warning shadow-sm">
                     表 {table.index} · {page.label}
                   </p>
                 )}
@@ -461,7 +461,7 @@ export function TablePreview({
                 <div className="thin-scroll overflow-x-auto">
                   {/* 自动布局优先使用 tblGrid，窄列按单元格的最小宽度重新分配。 */}
                   <table aria-label={`表 ${table.index} · ${table.rows.length} 行 × ${table.columnCount} 列`}
-                    className="w-full table-auto border-collapse border border-slate-300 tabular-nums">
+                    className="w-full table-auto border-collapse border border-line-strong tabular-nums">
                     {total > 0 && (
                       <colgroup>
                         {table.colWidths.map((width, colIndex) => (
@@ -484,7 +484,7 @@ export function TablePreview({
             );
           })}
           {pages.size > 0 && (
-            <footer aria-label="纸张状态" className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3 font-mono text-xs tabular-nums text-muted">
+            <footer aria-label="纸张状态" className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 font-mono text-xs tabular-nums text-muted">
               <span>{[...pageLabels].join(' / ')}</span>
               {overflowCount > 0 && <span>{overflowCount} 个表格超出版心</span>}
             </footer>

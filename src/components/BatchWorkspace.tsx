@@ -444,7 +444,7 @@ export function BatchWorkspace({
       <section aria-label="全班质检大盘" className="card-surface shrink-0">
         <div aria-busy={busy} className="grid grid-cols-2 gap-y-3 py-4 text-xs text-muted md:grid-cols-3 md:divide-x md:divide-line [&>div]:min-w-0 [&>div]:px-4 lg:[&>div]:px-6">
           {busy ? [0, 1, 2].map(key => <div key={key} aria-hidden className="space-y-4 motion-safe:animate-pulse last:max-md:col-span-2">
-            <div className="h-3 w-24 rounded bg-slate-100" /><div className="h-8 w-1/2 rounded bg-slate-100" /><div className="h-3 rounded bg-slate-100" />
+            <div className="h-3 w-24 rounded bg-instrument" /><div className="h-8 w-1/2 rounded bg-instrument" /><div className="h-3 rounded bg-instrument" />
           </div>) : <>
           <div className="flex flex-wrap items-center justify-between gap-2 max-md:border-r max-md:border-line">
             <div>
@@ -462,7 +462,7 @@ export function BatchWorkspace({
             <span>花名册对账率</span>
             <p className="tabular text-2xl font-semibold leading-tight text-ink">{rosterDiff.rosterSize ? `${rosterSubmittedRate}%` : '—'}</p>
             {rosterDiff.rosterSize ? <>
-              <div className="h-1 rounded-full bg-slate-100"><div className="h-1 rounded-full bg-blue-300" style={{ width: `${rosterSubmittedRate}%` }} /></div>
+              <div className="h-1 rounded-full bg-instrument"><div className="h-1 rounded-full bg-signal-ink" style={{ width: `${rosterSubmittedRate}%` }} /></div>
               <p className="text-2xs">已交 {rosterDiff.rosterSize - rosterDiff.missing.length} / {rosterDiff.rosterSize} 人 · 缺交 {rosterDiff.missing.length} 人</p>
             </> : <button type="button" className="self-start text-accent hover:underline" onClick={() => setBatchTab('roster')}>导入名单进行对账</button>}
           </div>
@@ -483,9 +483,9 @@ export function BatchWorkspace({
                           {entry.count}
                         </span>
                       </div>
-                      <div className="mt-1 h-1 w-full rounded-full bg-slate-100">
+                      <div className="mt-1 h-1 w-full rounded-full bg-instrument">
                         <div
-                          className="h-1 rounded-full bg-blue-200"
+                          className="h-1 rounded-full bg-signal-ink/70"
                           style={{ width: `${width}%` }}
                         />
                       </div>
@@ -498,6 +498,7 @@ export function BatchWorkspace({
           </>}
         </div>
 
+        {busy && <div role="progressbar" aria-label="全班批量质检" className="task-progress" />}
         <div className="flex flex-wrap items-center gap-3 border-t border-line px-4 py-3">
           <div role="group" aria-label="导出材料" className="grid grid-cols-2 gap-2 max-sm:w-full max-sm:[&>button]:!rounded-xl max-sm:[&>button]:!px-2 max-sm:[&>button]:text-xs sm:flex">
           <Button
@@ -522,11 +523,11 @@ export function BatchWorkspace({
           </div>
           <div className="ml-auto grid grid-cols-2 items-center gap-2 max-sm:w-full max-sm:border-t max-sm:border-line max-sm:pt-2 sm:flex sm:border-l sm:border-line sm:pl-4">
             <PrivacyMaskToggle className="min-h-9 justify-center" />
-            <Button variant="ghost" onClick={onReset} disabled={working} className="hover:!bg-red-50 hover:!text-error max-sm:!px-1"
+            <Button variant="ghost" onClick={onReset} disabled={working} className="hover:!bg-error/5 hover:!text-error max-sm:!px-1"
               icon={<RotateCcw className="h-4 w-4" strokeWidth={1.5} aria-hidden />}>重新选择材料</Button>
           </div>
         </div>
-        {archive ? <div role="status" className="border-t border-emerald-100 bg-emerald-50 px-4 py-2 text-xs leading-5 text-emerald-800">
+        {archive ? <div role="status" className="border-t border-pass/20 bg-pass/5 px-4 py-2 text-xs leading-5 text-pass">
           已无损代修并归档 {archive.count} 份，仅剩 {pendingCount} 人需本人补填或补交
           {status && <span className="ml-2">{status}</span>}
         </div> : status || needManualCount > 0 ? (
@@ -648,7 +649,7 @@ export function BatchWorkspace({
         {batchTab === 'roster' && (
           <div className="px-4 py-3">
             <div className="flex flex-wrap items-center gap-2">
-              {busy ? <span className="h-8 w-8 rounded-full bg-slate-100 motion-safe:animate-pulse" /> : <CircularProgress
+              {busy ? <span className="h-8 w-8 rounded-full bg-instrument motion-safe:animate-pulse" /> : <CircularProgress
                 value={rosterSubmittedRate}
                 size={32}
                 strokeWidth={2.5}
@@ -677,6 +678,7 @@ export function BatchWorkspace({
               <Button size="sm" disabled={recognizing} onClick={() => void recognize('demo')}>用内置脱敏截图试用离线 OCR</Button>
               也可按 Ctrl+V 粘贴截图 · 本地离线识别
             </div>
+            {recognizing && <div role="progressbar" aria-label="花名册离线 OCR" className="task-progress mt-3" />}
             <label htmlFor="roster-paste" className="mt-3 block text-2xs text-muted">
               把班级名单整段粘进来（每行「学号 姓名」「姓名 学号」「学号,姓名」或纯姓名都行，表头和序号会自动跳过）
             </label>
@@ -731,7 +733,7 @@ export function BatchWorkspace({
                     >
                       {entry.name || '（未识别姓名）'}
                       {entry.studentId && (
-                        <span className="ml-1 font-mono text-muted">{entry.studentId}</span>
+                        <span className="ml-1 font-mono text-ink">{entry.studentId}</span>
                       )}
                     </li>
                   ))}
@@ -805,9 +807,9 @@ export function BatchWorkspace({
           </h2>
           <div className="ml-auto">
             {focusedIds ? (
-              <div className="inline-flex flex-wrap items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1 text-xs text-accent">
+              <div className="inline-flex flex-wrap items-center gap-2 rounded-lg border border-accent/20 bg-accent/5 px-3 py-1 text-xs text-accent">
                 当前筛选：{activeCaliber ? `${activeCaliber.fieldName}偏离` : '疑似多版本'} · {visible.length} 份
-                <button type="button" className="flex items-center gap-1 rounded-md px-1 py-1 font-medium hover:bg-blue-100" onClick={() => setFocusKey('')}>
+                <button type="button" className="flex items-center gap-1 rounded-md px-1 py-1 font-medium hover:bg-accent/10" onClick={() => setFocusKey('')}>
                   <X className="h-3.5 w-3.5" aria-hidden />清除筛选
                 </button>
               </div>
@@ -854,7 +856,7 @@ export function BatchWorkspace({
               return (
                 <li
                   key={item.id}
-                  className={`grid gap-2 px-4 py-3 hover:bg-slate-50 md:items-center ${memberColumns}`}
+                  className={`grid gap-2 px-4 py-3 hover:bg-canvas md:items-center ${memberColumns}`}
                 >
                   <div className="min-w-0">
                     <p className="flex items-center gap-2">
@@ -863,9 +865,9 @@ export function BatchWorkspace({
                     </p>
                     <p className="truncate font-mono text-2xs text-muted">{item.fileName}</p>
                   </div>
-                  <div className="min-w-0 break-words text-xs leading-5 text-slate-600">
+                  <div className="min-w-0 break-words text-xs leading-5 text-muted">
                     {issue ? <p title={issue.message} className={outlier ? 'text-warning' : 'line-clamp-2'}>{issue.message}</p>
-                      : !item.formatIssue && !item.readOnly && !needsReview && !crossRisk.collisions.has(item.id) && !item.error && <span className="text-slate-300">—</span>}
+                      : !item.formatIssue && !item.readOnly && !needsReview && !crossRisk.collisions.has(item.id) && !item.error && <span className="text-muted">—</span>}
                     {crossRisk.collisions.has(item.id) && (
                       <p className="mt-1 text-2xs text-error">跨文件撞号：与他人号码完全相同</p>
                     )}
@@ -901,11 +903,11 @@ export function BatchWorkspace({
                     <>
                       <div className="flex flex-wrap items-center gap-3 md:contents">
                         {[
-                          { label: '必须改', count: result?.errorCount, color: 'font-semibold text-red-500' },
-                          { label: '建议改', count: result?.warningCount, color: 'text-slate-600' },
-                          { label: '可自动修复', count: result?.autoFixableCount, color: 'font-medium text-blue-400' },
+                          { label: '必须改', count: result?.errorCount, color: 'font-semibold text-error' },
+                          { label: '建议改', count: result?.warningCount, color: 'text-muted' },
+                          { label: '可自动修复', count: result?.autoFixableCount, color: 'font-medium text-accent' },
                         ].map(({ label, count, color }) => (
-                          <span key={label} className={`tabular font-mono text-2xs md:text-sm ${count ? color : 'font-normal text-slate-300'}`}>
+                          <span key={label} className={`tabular font-mono text-2xs md:text-sm ${count ? color : 'font-normal text-muted'}`}>
                             <span className="text-muted md:hidden">{label} </span>{count ?? 0}
                           </span>
                         ))}
@@ -913,7 +915,7 @@ export function BatchWorkspace({
 
                       <div className="flex items-center gap-2 md:justify-end">
                         {result?.passed && needsReview ? (
-                          <span className="rounded-md bg-amber-50 px-2 py-1 text-2xs font-medium text-amber-700">已通过 · 需复核</span>
+                          <span className="rounded-md bg-warning/5 px-2 py-1 text-2xs font-medium text-warning">已通过 · 需复核</span>
                         ) : result?.passed ? (
                           <SeverityChip severity="pass" />
                         ) : (
@@ -977,14 +979,14 @@ function SimilarityDrawer({ pair, members, onClose, onCopy }: {
   return (
     <dialog ref={dialog} aria-modal="true" aria-labelledby="similarity-title" onCancel={onClose}
       onClick={e => { if (e.target === e.currentTarget && e.clientX < e.currentTarget.getBoundingClientRect().left) onClose(); }}
-      className="fixed inset-y-0 left-auto right-0 m-0 h-dvh max-h-none w-full max-w-4xl bg-surface p-0 text-ink shadow-2xl backdrop:bg-slate-950/25">
+      className="fixed inset-y-0 left-auto right-0 m-0 h-dvh max-h-none w-full max-w-4xl bg-surface p-0 text-ink shadow-2xl backdrop:bg-scrim/25">
       <div className="flex h-full flex-col">
         <header className="border-b border-line p-4 sm:px-7 sm:py-5">
           <div className="flex items-center gap-3">
             <h2 id="similarity-title" className="text-base font-semibold">长文雷同对比</h2>
             <span className="rounded-md bg-warning/5 px-2 py-1 text-xs font-medium text-warning">相似度 {Math.round(pair.similarity * 100)}%</span>
             <kbd className="ml-auto text-2xs text-muted">Esc</kbd>
-            <button type="button" className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-slate-100" onClick={onClose} aria-label="关闭对比" title="关闭对比（Esc）"><X className="h-4 w-4" aria-hidden /></button>
+            <button type="button" className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-instrument" onClick={onClose} aria-label="关闭对比" title="关闭对比（Esc）"><X className="h-4 w-4" aria-hidden /></button>
           </div>
           <div className="mt-2 grid gap-2 sm:grid-cols-2">
             {[pair.a, pair.b].map(source => {
@@ -1012,7 +1014,7 @@ function SimilarityDrawer({ pair, members, onClose, onCopy }: {
               <p className="whitespace-pre-wrap break-words p-4 text-sm leading-7 sm:p-7 sm:leading-8">
                 {ranges.map(({ start, end }, index) => <span key={start}>
                   {source.text.slice(ranges[index - 1]?.end ?? 0, start)}
-                  <mark className="box-decoration-clone rounded-[3px] bg-amber-100/70 px-0.5 py-0.5 text-inherit">{source.text.slice(start, end)}</mark>
+                  <mark className="box-decoration-clone rounded-[3px] bg-warning/15 px-0.5 py-0.5 text-inherit">{source.text.slice(start, end)}</mark>
                 </span>)}
                 {source.text.slice(ranges.at(-1)?.end ?? 0)}
               </p>

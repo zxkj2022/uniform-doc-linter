@@ -1,84 +1,109 @@
-import { SlidersHorizontal } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Landmark, Moon, SlidersHorizontal, Sun, UserRoundCheck, UsersRound } from 'lucide-react';
 import { SCENARIO_PRESETS } from '../rules/presets';
 import { BrandLogo } from './BrandLogo';
 
 export type WorkbenchMode = 'single' | 'batch';
-
-/** 三段式核心工作台导航（首页由品牌 Logo 承担）。 */
 export type NavKey = 'home' | 'student' | 'monitor' | 'affairs';
 
-export const NAV_ITEMS: {
-  key: Exclude<NavKey, 'home'>;
-  label: string;
-  shortLabel: string;
-}[] = [
-  { key: 'student', label: '学生自查', shortLabel: '自查' },
-  { key: 'monitor', label: '班委批审', shortLabel: '班委' },
-  { key: 'affairs', label: '学工部工作台', shortLabel: '学工部' },
-];
+export const NAV_ITEMS = [
+  { key: 'student', label: '学生自查', shortLabel: '自查', Icon: UserRoundCheck },
+  { key: 'monitor', label: '班委批审', shortLabel: '班委', Icon: UsersRound },
+  { key: 'affairs', label: '学工部工作台', shortLabel: '学工部', Icon: Landmark },
+] as const;
 
 export interface TopBarProps {
   nav: NavKey;
   onNavChange: (nav: NavKey) => void;
-  /** 打开右侧「场景 / 规则包」抽屉。 */
   onOpenRules?: () => void;
-  /** 顶栏场景按钮上显示的一行紧凑文案。 */
   sceneLabel: string;
 }
 
-export function TopBar({ nav, onNavChange, onOpenRules, sceneLabel }: TopBarProps) {
+function ThemeSwitch() {
+  const [dark, setDark] = useState(() => document.documentElement.dataset.theme === 'dark');
+  const label = dark ? '切换到冷白实验室' : '切换到暗夜实验室';
+  const Icon = dark ? Sun : Moon;
+
+  function toggle() {
+    const theme = dark ? 'light' : 'dark';
+    document.documentElement.dataset.theme = theme;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#F7F9FC' : '#0B1120');
+    setDark(!dark);
+    try {
+      localStorage.setItem('uniform-theme', theme);
+    } catch { /* 仅在当前页面使用选定主题。 */ }
+  }
+
   return (
-    <header id="app-header" className="sticky top-0 z-30 border-b border-line bg-surface/95 backdrop-blur">
-      {/*
-        移动端：品牌 + 场景入口占第一行，3 个核心 Tab 独占第二行（绝不相互挤压）；
-        桌面端：三组元素收敛在同一行。
-      */}
-      <div className="mx-auto grid max-w-[1440px] grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 px-4 py-2 sm:px-6 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:py-3">
-        <button
-          type="button"
-          onClick={() => onNavChange('home')}
-          aria-label="格度 UniForm，返回首页"
-          className="flex items-center justify-self-start gap-2 overflow-visible rounded-[7px] border-0 bg-transparent py-1 text-left shadow-none focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-          title="回到首页概览"
-        >
-          <BrandLogo size={28} />
-          <span className="whitespace-nowrap text-base font-extrabold tracking-[-0.02em] text-ink">格度</span>
-          <span className="whitespace-nowrap font-mono text-2xs text-muted">UniForm</span>
+    <button type="button" aria-label={label} title={label} onClick={toggle}
+      className="grid size-9 shrink-0 place-items-center rounded-lg border border-line bg-surface text-ink transition-colors hover:border-accent/40 hover:text-signal-ink">
+      <Icon className="size-[17px]" strokeWidth={1.75} aria-hidden />
+    </button>
+  );
+}
+
+export function TopBar({ nav, onNavChange, onOpenRules, sceneLabel }: TopBarProps) {
+  const [compact, setCompact] = useState(false);
+
+  useEffect(() => {
+    const mobile = window.matchMedia('(max-width: 767px)');
+    let lastY = window.scrollY;
+    function onScroll() {
+      const y = Math.max(0, window.scrollY);
+      if (y !== lastY) setCompact(y > 80 && y > lastY);
+      lastY = y;
+    }
+    function listen() {
+      lastY = window.scrollY;
+      setCompact(false);
+      if (mobile.matches) window.addEventListener('scroll', onScroll, { passive: true });
+      else window.removeEventListener('scroll', onScroll);
+    }
+    listen();
+    mobile.addEventListener('change', listen);
+    return () => {
+      mobile.removeEventListener('change', listen);
+      window.removeEventListener('scroll', onScroll);
+    };
+  }, []);
+
+  return (
+    <header id="app-header" data-compact={compact}
+      className="sticky top-0 z-30 border-b border-line bg-surface/85 backdrop-blur-md">
+      <div className="mx-auto grid max-w-[1248px] grid-cols-[auto_minmax(0,1fr)] grid-rows-[52px_48px] items-center gap-x-2 px-4 sm:px-6 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:grid-rows-[68px]">
+        <button type="button" onClick={() => onNavChange('home')} aria-label="格度 UniForm，返回首页" title="回到首页概览"
+          className="flex items-center gap-1.5 justify-self-start whitespace-nowrap rounded-md text-ink sm:gap-2">
+          <BrandLogo size={32} />
+          <span className="text-lg font-bold tracking-tight">格度</span>
+          <span className="font-mono text-[13px] font-medium tracking-tight text-muted max-[350px]:hidden">UniForm</span>
         </button>
 
-        <nav
-          aria-label="主导航"
-          className="order-last col-span-2 flex gap-1 overflow-visible rounded-[10px] bg-slate-100/90 p-1 md:order-none md:col-span-1"
-        >
-          {NAV_ITEMS.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              aria-current={item.key === nav ? 'page' : undefined}
-              onClick={() => onNavChange(item.key)}
-              className="h-8 flex-1 overflow-visible whitespace-nowrap rounded-[7px] border-0 px-3 text-[13px] text-muted hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 aria-[current=page]:bg-white aria-[current=page]:font-medium aria-[current=page]:text-ink aria-[current=page]:shadow-[0_1px_3px_rgba(15,23,42,0.10)] md:flex-none lg:px-4"
-            >
-              <span className="hidden sm:inline">{item.label}</span>
-              <span className="sm:hidden">{item.shortLabel}</span>
+        <nav aria-label="主导航" className="segments order-last col-span-2 flex gap-1 rounded-lg bg-instrument p-1 md:order-none md:col-span-1">
+          {NAV_ITEMS.map(({ key, label, shortLabel, Icon }) => (
+            <button key={key} type="button" aria-current={key === nav ? 'page' : undefined}
+              onClick={() => onNavChange(key)}
+              className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[13px] font-medium text-ink/70 transition-colors hover:text-ink dark:text-muted dark:hover:text-ink md:flex-none lg:gap-2 lg:px-4">
+              <Icon className="size-4" strokeWidth={1.7} aria-hidden />
+              <span className="hidden sm:inline">{label}</span>
+              <span className="sm:hidden">{shortLabel}</span>
             </button>
           ))}
         </nav>
 
-        {/* 合并后的单入口：场景 / 规则包 */}
-        {!onOpenRules ? (
-          <span className="max-w-full justify-self-end truncate text-xs font-medium text-muted" title={sceneLabel}>
-            <span className="sm:hidden">制式练习</span>
-            <span className="hidden sm:inline">{sceneLabel}</span>
-          </span>
-        ) : <button
-          type="button"
-          onClick={onOpenRules}
-          title="切换表格场景或查看本表检查标准"
-          className="inline-flex max-w-full items-center justify-self-end gap-1.5 rounded-[10px] border border-slate-200 bg-surface px-2.5 py-1.5 text-xs font-medium text-ink transition-transform duration-150 hover:border-accent/40 hover:bg-accent/[0.04] active:scale-[0.98]"
-        >
-          <span className="truncate">标准：{sceneLabel}</span>
-          <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-muted" strokeWidth={1.75} aria-hidden />
-        </button>}
+        <div className="flex min-w-0 max-w-full items-center justify-self-end gap-2 sm:gap-3">
+          {onOpenRules ? (
+            <button type="button" onClick={onOpenRules} title="切换表格场景或查看本表检查标准"
+              className="inline-flex h-9 min-w-0 items-center gap-2 rounded-lg border border-line bg-surface px-2.5 text-xs font-medium text-ink transition-colors hover:border-accent/40 hover:bg-accent/[0.04] lg:px-3">
+              <SlidersHorizontal className="size-3.5 shrink-0 text-muted" strokeWidth={1.75} aria-hidden />
+              <span className="truncate">标准：{sceneLabel}</span>
+            </button>
+          ) : (
+            <span className="truncate text-xs font-medium text-muted" title={sceneLabel}>
+              <span className="sm:hidden">制式练习</span><span className="hidden sm:inline">{sceneLabel}</span>
+            </span>
+          )}
+          <ThemeSwitch />
+        </div>
       </div>
     </header>
   );

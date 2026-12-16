@@ -4,9 +4,9 @@ export type CircularTone = 'accent' | 'pass' | 'warning' | 'error' | 'muted';
 
 const TONE_STROKE: Record<CircularTone, string> = {
   accent: 'var(--accent)',
-  pass: '#059669',
-  warning: '#D97706',
-  error: '#EF5350',
+  pass: 'var(--pass)',
+  warning: 'var(--warning)',
+  error: 'var(--error)',
   muted: 'var(--subtle)',
 };
 

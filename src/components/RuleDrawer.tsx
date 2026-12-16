@@ -162,7 +162,7 @@ export function RuleDrawer({
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
       {/* 极轻遮罩渐隐过渡（200ms，只动 opacity） */}
-      <div className="fixed inset-0 bg-ink/25 fade-in" onClick={onClose} aria-hidden />
+      <div className="fixed inset-0 bg-scrim/25 fade-in" onClick={onClose} aria-hidden />
       <div
         role="dialog"
         aria-modal="true"

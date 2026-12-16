@@ -75,19 +75,19 @@ function SharedChecklist({ items }: { items: NoticeChecklist }) {
   return (
     <>
       <button type="button" aria-expanded={open} aria-controls="notice-checklist" onClick={() => setOpen(!open)}
-        className="ml-auto rounded-full border border-accent/20 bg-white px-3 py-1.5 text-xs font-medium text-accent hover:border-accent/50">
+        className="ml-auto rounded-full border border-accent/20 bg-surface px-3 py-1.5 text-xs font-medium text-accent hover:border-accent/50">
         {open ? '收起' : '查看'}本院通知要点与装袋清单
       </button>
       <section id="notice-checklist" aria-label="本院通知要点与装袋清单" hidden={!open} className="w-full py-2">
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {CHECKLIST_GROUPS.map(({ key, label }) => items[key].length > 0 && (
-            <fieldset key={key} className="min-w-0 rounded-xl border border-slate-200 bg-white p-3 text-xs">
+            <fieldset key={key} className="min-w-0 rounded-xl border border-line bg-surface p-3 text-xs">
               <legend className="sr-only">{label}</legend>
               <h3 className="mb-1 font-semibold text-ink">{label}</h3>
               {items[key].map((value) => (
-                <label key={value} className="flex cursor-pointer items-start gap-2 py-1.5 leading-5 text-slate-700">
-                  <input type="checkbox" className="peer mt-1 shrink-0 accent-blue-600" />
-                  <span className="break-all peer-checked:text-slate-500 peer-checked:line-through">{value}</span>
+                <label key={value} className="flex cursor-pointer items-start gap-2 py-1.5 leading-5 text-ink">
+                  <input type="checkbox" className="peer mt-1 shrink-0 accent-accent" />
+                  <span className="break-all peer-checked:text-muted peer-checked:line-through">{value}</span>
                 </label>
               ))}
             </fieldset>
@@ -552,7 +552,7 @@ function AppShell() {
     setNav(next);
     setError(null);
     if (next !== 'student') setReview(null);
-    mainRef.current?.scrollTo({ top: 0 });
+    window.scrollTo({ top: 0 });
   }, [applyPack, pack, sceneMode, sharedNotice]);
 
   const handlePickPreset = useCallback(
@@ -560,7 +560,7 @@ function AppShell() {
       handlePresetChange(presetId);
       setNav('student');
       setError(null);
-      mainRef.current?.scrollTo({ top: 0 });
+      window.scrollTo({ top: 0 });
     },
     [handlePresetChange],
   );
@@ -587,7 +587,7 @@ function AppShell() {
     : null;
 
   return (
-    <div className="canvas-grid flex min-h-dvh flex-col">
+    <div className="flex min-h-dvh flex-col">
       <TopBar
         nav={nav}
         onNavChange={handleNavChange}

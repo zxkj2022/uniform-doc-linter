@@ -65,7 +65,7 @@ export function NoticeSamples({ noticeText, sampleIndex, onLoad, onClear }: {
   const groups = [...new Set(entries.map((entry) => entry.scenario))];
   return (
     <div className="mt-3 space-y-2 text-xs">
-      <label className="block font-medium text-slate-700" htmlFor="official-sample">载入真实官方通知样例（9 大场景 · 26 份）</label>
+      <label className="block font-medium text-ink" htmlFor="official-sample">载入真实官方通知样例（9 大场景 · 26 份）</label>
       {current && (
         <div className="inline-flex max-w-full items-center gap-1 rounded-full border border-accent/20 bg-accent/[0.06] pl-3 pr-1 text-accent">
           <span className="truncate" title={current.filename}>已载入 · {current.filename.split('_')[0]} · {current.scenario.split('_')[1]}</span>
@@ -75,7 +75,7 @@ export function NoticeSamples({ noticeText, sampleIndex, onLoad, onClear }: {
           </button>
         </div>
       )}
-      <select id="official-sample" className="block w-full min-w-0 rounded-lg border border-line bg-white px-2 py-2 text-ink focus:border-accent"
+      <select id="official-sample" className="block w-full min-w-0 rounded-lg border border-line bg-surface px-2 py-2 text-ink focus:border-accent"
         value={loadingIndex ?? sampleIndex ?? ''} aria-busy={loadingIndex !== null}
         disabled={!entries.length} onChange={(event) => void load(Number(event.target.value))}>
         <option disabled value="">按场景选择高校 / 省厅通知</option>
@@ -90,7 +90,7 @@ export function NoticeSamples({ noticeText, sampleIndex, onLoad, onClear }: {
       <button type="button" className="rounded-md text-left font-medium text-accent hover:underline" onClick={() => {
         pending.current?.abort(); setLoadingIndex(null); onLoad(SELECTION_NOTICE, '机电学院');
       }}>载入真实评选通知样例（励志/助学金）</button>
-      {error && <p role="alert" className="text-red-700">{error} {!entries.length && <button type="button" onClick={() => { setError(''); setRetry(retry + 1); }}>重试</button>}</p>}
+      {error && <p role="alert" className="text-error">{error} {!entries.length && <button type="button" onClick={() => { setError(''); setRetry(retry + 1); }}>重试</button>}</p>}
     </div>
   );
 }

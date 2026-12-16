@@ -767,7 +767,7 @@ export function DiagnosticsPanel({
       <ul className="thin-scroll flex-1 divide-y divide-line overflow-y-auto">
         {complete && (
           <li className="p-4">
-            <section aria-label="满分完成" className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
+            <section aria-label="满分完成" className="rounded-xl border border-pass/25 bg-pass/5 p-4">
               <h3 className="flex items-center gap-2 text-base font-semibold text-pass">
                 <ShieldCheck className="h-5 w-5" aria-hidden />全部检查通过
               </h3>
@@ -860,8 +860,8 @@ export function DiagnosticsPanel({
                 >
                   <div className="flex items-start gap-2">
                     <span
-                      className={`tabular mt-0.5 inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full px-1 font-mono text-2xs font-medium text-white ${
-                        isError ? 'bg-error' : 'bg-warning'
+                      className={`tabular mt-0.5 inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full px-1 font-mono text-2xs font-medium ${
+                        isError ? 'bg-error text-white' : 'bg-warning text-ink dark:text-surface'
                       }`}
                     >
                       {number}
@@ -886,7 +886,7 @@ export function DiagnosticsPanel({
 
                   {/* 行内 Diff：改前删除线与改后值。 */}
                   {diff && (
-                    <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs">
+                    <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded border border-line bg-canvas px-2.5 py-1.5 font-mono text-xs">
                       {diff.before && (
                         <span className="break-all text-muted line-through decoration-error/70">
                           {displayText(diff.before)}
@@ -922,7 +922,7 @@ export function DiagnosticsPanel({
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   {diagnostic.autoFixable && (diagnostic.fix?.type === 'cellText' || diagnostic.fix?.type === 'rename') && (
                     <button type="button" disabled={editing} onClick={() => onFix(diagnostic.id)}
-                      className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-blue-50 px-3 text-xs font-medium text-accent-hover hover:bg-blue-100 disabled:opacity-60">
+                      className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-accent/5 px-3 text-xs font-medium text-accent hover:bg-accent/10 disabled:opacity-60">
                       <Wrench className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
                       {diagnostic.fix.type === 'rename' ? '规范文件名' : '修复此项'}
                     </button>
