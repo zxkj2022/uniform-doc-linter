@@ -485,7 +485,7 @@ export function classPerspective(items: BatchItem[]) {
   const calibers = detectCaliberOutliers(votingMembers);
   return {
     ...auditCrossFiles(members, { includePartial: false }),
-    calibers: [...calibers, ...detectStudentIdOutliers(members)],
+    calibers: [...calibers, ...detectStudentIdOutliers(votingMembers)],
     tableStructures: detectTableStructureOutliers(tableMembers),
   };
 }

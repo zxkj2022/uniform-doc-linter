@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
-import { applyStudentIdOutliers, buildRejectMessage, classPerspective, collectBatchFiles, computeStats, crossFileMembersOf, inspectBatch, isBatchJunk, STUDENT_ID_OUTLIER_CODE } from '../src/core/batch';
-import { detectCaliberOutliers, reviewReminder } from '../src/core/classPerspective';
-import type { BatchItem } from '../src/core/batch';
+import { buildRejectMessage, classPerspective, collectBatchFiles, computeStats, crossFileMembersOf, expandZip, inspectBatch, isBatchJunk } from '../src/core/batch';
+import { detectCaliberOutliers, detectTableStructureOutliers, reviewReminder } from '../src/core/classPerspective';
 import { auditCrossFiles, denoiseForSimilarity, sharedTextRanges, trigramSet, type CrossFileMember } from '../src/core/crossFileAudit';
 import { buildDemoDocx, DEMO_SAMPLES, generateClassDemo } from '../src/core/demoGenerator';
 import { buildRosterDiff, findDuplicates, parseRosterText } from '../src/core/rosterDiff';
@@ -63,6 +64,70 @@ describe('各栏独立投票', () => {
       key: 'college', fieldName: '学院全称', majorityValue: '甲', majorityCount: 2, sampleCount: 3,
       outliers: [{ value: '乙', students: [student(1)] }],
     }]);
+  });
+
+  it('学号长度按班级主流投票，提供摘要但不包含具体学号', async () => {
+    const values = ['240203030138', '240203030127', '24020303010121'];
+    const files = await Promise.all(values.map(async (studentId, i) => ({
+      name: `文件${i}.docx`,
+      bytes: await buildDemoDocx({ ...DEMO_SAMPLES[0].spec, values: { ...DEMO_SAMPLES[0].spec.values, studentId } }),
+    })));
+    const items = await inspectBatch(files, pack);
+    const result = classPerspective(items);
+    expect(result.calibers).toEqual([expect.objectContaining({
+      key: 'studentId.length', fieldName: '学号位数', majorityValue: '12 位', majorityCount: 2, sampleCount: 3,
+      outliers: [expect.objectContaining({ value: '14 位', students: [expect.objectContaining({ id: items[2].id })] })],
+    })]);
+    const diagnostic = items[2].result!.diagnostics.find(item => item.code === 'STUDENT_ID_LENGTH_OUTLIER');
+    expect(diagnostic?.message).toBe('学号为 14 位，与全班主流 12 位不一致，请核对是否误输');
+    expect(diagnostic?.message).not.toContain(values[2]);
+  });
+
+  it('同标题助学申请表按主体结构对照，发现少数跑版形状', () => {
+    const members = [
+      { ...student(0), tableStructures: [{ schema: 'aid-form:国家助学金申请表', rowCount: 9, columnCount: 7 }] },
+      { ...student(1), tableStructures: [{ schema: 'aid-form:国家助学金申请表', rowCount: 9, columnCount: 7 }] },
+      { ...student(2), tableStructures: [{ schema: 'aid-form:国家助学金申请表', rowCount: 9, columnCount: 9 }] },
+    ];
+    expect(detectTableStructureOutliers(members)).toMatchObject([{
+      majorityShape: { rowCount: 9, columnCount: 7 }, majorityCount: 2, sampleCount: 3,
+      outliers: [{ rowCount: 9, columnCount: 9, students: [{ id: '2' }] }],
+    }]);
+  });
+
+  it('上传的三份样本仅以匿名汇总加入回归', async ({ skip }) => {
+    const archivePath = process.env.JX_AID_SAMPLE_ZIP;
+    if (!archivePath || !existsSync(archivePath)) return skip();
+    const files = await expandZip(new Uint8Array(await readFile(archivePath)));
+    const items = await inspectBatch(files, pack);
+    const shapeCounts = new Map<string, number>();
+    for (const item of items) {
+      for (const table of item.parsed?.tables ?? []) {
+        const shape = `${table.rows.length}x${table.columnCount}`;
+        shapeCounts.set(shape, (shapeCounts.get(shape) ?? 0) + 1);
+      }
+    }
+    const ids = classPerspective(items);
+    expect(items).toHaveLength(3);
+    expect(items.every(item => item.parsed)).toBe(true);
+    expect([...shapeCounts.entries()].sort()).toEqual([['9x7', 2], ['9x9', 1]]);
+    expect(ids.calibers.map(group => ({ key: group.key, majorityValue: group.majorityValue, majorityCount: group.majorityCount, sampleCount: group.sampleCount })))
+      .toEqual([{ key: 'studentId.length', majorityValue: '12 位', majorityCount: 2, sampleCount: 3 }]);
+    expect(ids.tableStructures.map(group => ({ majorityShape: group.majorityShape, majorityCount: group.majorityCount, sampleCount: group.sampleCount,
+      outliers: group.outliers.map(outlier => ({ rowCount: outlier.rowCount, columnCount: outlier.columnCount, count: outlier.students.length })) })))
+      .toEqual([{ majorityShape: { rowCount: 9, columnCount: 7 }, majorityCount: 2, sampleCount: 3,
+        outliers: [{ rowCount: 9, columnCount: 9, count: 1 }] }]);
+    const diagnosticCounts = items.flatMap(item => item.result?.diagnostics ?? []).reduce<Record<string, number>>((counts, diagnostic) => {
+      counts[diagnostic.code] = (counts[diagnostic.code] ?? 0) + 1;
+      return counts;
+    }, {});
+    expect(diagnosticCounts).toMatchObject({
+      FILE_NAME_INVALID: 3,
+      STUDENT_ID_LENGTH_OUTLIER: 1,
+      ETHNIC_MISSING_SUFFIX: 1,
+      DATE_IRREGULAR: 3,
+      AUTHOR_METADATA_RESIDUAL: 3,
+    });
   });
 
   it('恰好 60% 时分离不同写法，保留同一写法的全部文件标识', () => {

@@ -50,10 +50,11 @@ export function classFields(item: BatchItem) {
   const values: Partial<Record<CaliberKey, string>> = {};
   const texts = new Map<string, string>();
   const extracted = item.result!.fields;
+  const fieldLabels = new Map<CaliberKey, string>(keys.map(key => [key, extracted[key]?.label ?? '']));
   function add(key: CaliberKey, raw: string) {
     const value = compact(raw);
     if (key === 'college' || key === 'major' || key === 'className') {
-      if (value.length > 50 || !/[\u4e00-\u9fffa-z0-9]/i.test(value) || /示例|请填|填写|样例|^无$/.test(value)) return;
+      if (value.length > 50 || !/[\u4e00-\u9fffa-z0-9]/i.test(value) || /示例|请填|填写|样例|^无$|^(?:意见|学院意见|学校意见|院系意见|推荐意见|推荐理由)$/.test(value)) return;
       if (keys.some(k => labels[k].test(value))) return;
       values[key] = value;
     } else {
@@ -63,10 +64,12 @@ export function classFields(item: BatchItem) {
   }
   for (const key of keys) {
     const field = extracted[key];
-    if (field && !(key === 'college' && field.coordinate && field.coordinate === extracted.className?.coordinate)) add(key, field.value);
+    if (field && !(key === 'college' && field.coordinate && field.coordinate === extracted.className?.coordinate)
+      && !(key === 'college' && /(?:推荐理由|院系意见|学校意见|学院意见|评审意见)/.test(fieldLabels.get(key) ?? field.label))) add(key, field.value);
   }
   for (const table of item.parsed?.tables ?? []) {
     for (const row of table.rows) {
+      const rowContext = compact(row.map(cell => cell.text).join(' '));
       row.forEach(({ text }, i) => {
         const [, heading, inline] = text.match(/^([^:：\n]{1,40})(?:[:：\n]\s*([\s\S]*))?$/) ?? [];
         if (!heading) return;
@@ -74,7 +77,8 @@ export function classFields(item: BatchItem) {
         const value = (inline || row[i + 1]?.text || '').trim();
         if (proseLabel.test(label) && value) texts.set(value, label);
         const key = keys.find(k => labels[k].test(label));
-        if (key) add(key, value);
+        if (key) fieldLabels.set(key, label);
+        if (key && !(key === 'college' && /(?:推荐理由|院系意见|学校意见|学院意见|评审意见)/.test(rowContext))) add(key, value);
         else if (/^(?:专业|班级)?(?:学习|综合)?成绩排名(?:\/总人数|\(名次\/总人数\))?$/.test(label)) {
           const total = compact(value).match(/^第?\d+名?\/(\d+)人?$/)?.[1];
           if (total) add(label.startsWith('专业') ? 'majorSize' : label.startsWith('班级') ? 'classSize' : 'totalStudents', total);
