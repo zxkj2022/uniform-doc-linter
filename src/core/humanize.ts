@@ -67,6 +67,9 @@ export const HUMANIZED_CODES: readonly string[] = [
   'ID_INVALID',
   'PHONE_INVALID',
   'LONG_TEXT_TOO_SHORT',
+  'APPLICATION_REASON_PUNCTUATION',
+  'YEAR_RANGE_DASH_MIXED',
+  'CLOSING_DATE_MARK_SPACING',
   'CROSS_GENDER_MISMATCH',
   'CROSS_BIRTH_MISMATCH',
   'CROSS_OK',
@@ -361,6 +364,29 @@ export function humanizeDiagnostic(diagnostic: Diagnostic, pack: RulePack): Huma
         `「${diagnostic.title}」字数不够`,
         `学院要求「${diagnostic.title}」${diagnostic.expected}，你现在写得还不够长`,
         '回到这一格把内容写足；别套模板，写自己的真实经历更容易过',
+      );
+
+    case 'APPLICATION_REASON_PUNCTUATION':
+      return build(
+        '申请理由里用了英文标点',
+        '检测到英半角标点，中文正式材料通常使用全角标点；这只是提醒，需结合原文人工核对。',
+        '人工检查这一格的英文标点，确认需要时再改成中文全角标点；系统不会自动替换',
+      );
+
+    case 'YEAR_RANGE_DASH_MIXED':
+      return build(
+        '年份范围的连字符不统一',
+        '表格里的年份范围混用了半角和全角连字符。',
+        '人工核对并统一表格中年份范围的连字符写法',
+      );
+
+    case 'CLOSING_DATE_MARK_SPACING':
+      return build(
+        '落款日期的填写位置挤在一起',
+        '签字或审核区域的“年、月、日”标记连在一起，不方便填写。',
+        diagnostic.autoFixable
+          ? '点「一键展开日期位置」，改成「年    月    日」'
+          : '在 Word 里把日期栏改为「年    月    日」',
       );
 
     /* ---------------- 交叉核验 ---------------- */
