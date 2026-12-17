@@ -8,6 +8,18 @@ const fields = {
 } as const;
 type CaliberKey = keyof typeof fields;
 type Student = Pick<BatchItem, 'id' | 'fileName'> & { name: string };
+export type TableStructureMember = Student & {
+  tableStructures: { schema: string; rowCount: number; columnCount: number }[];
+};
+
+export interface TableStructureOutlierGroup {
+  key: string;
+  schema: string;
+  majorityShape: { rowCount: number; columnCount: number };
+  majorityCount: number;
+  sampleCount: number;
+  outliers: { rowCount: number; columnCount: number; students: Student[] }[];
+}
 
 export interface CaliberOutlierGroup {
   key: CaliberKey;
@@ -103,7 +115,36 @@ export function detectCaliberOutliers(members: (Student & { values: Partial<Reco
   return result;
 }
 
-export function reviewReminder(groups: CaliberOutlierGroup[], pairs: PlagiarismPair[]) {
+export function detectTableStructureOutliers(members: TableStructureMember[]): TableStructureOutlierGroup[] {
+  const samples = members.flatMap(member => {
+    const table = member.tableStructures.find(candidate => candidate.schema === 'main-form');
+    return table ? [{ member, shape: `${table.rowCount}x${table.columnCount}` }] : [];
+  });
+  if (samples.length < 3) return [];
+  const counts = new Map<string, number>();
+  for (const sample of samples) counts.set(sample.shape, (counts.get(sample.shape) ?? 0) + 1);
+  const majority = [...counts].sort((a, b) => b[1] - a[1])[0];
+  if (!majority || majority[1] * 5 < samples.length * 3 || counts.size < 2) return [];
+  const outliers = [...counts].filter(([shape]) => shape !== majority[0]).map(([shape]) => {
+    const [rowCount, columnCount] = shape.split('x').map(Number);
+    return {
+      rowCount,
+      columnCount,
+      students: samples.filter(sample => sample.shape === shape).map(({ member }) => ({
+        id: member.id, name: member.name, fileName: member.fileName,
+      })),
+    };
+  });
+  const [rowCount, columnCount] = majority[0].split('x').map(Number);
+  return [{ key: 'main-form', schema: '申请表', majorityShape: { rowCount, columnCount },
+    majorityCount: majority[1], sampleCount: samples.length, outliers }];
+}
+
+export function reviewReminder(
+  groups: CaliberOutlierGroup[],
+  pairs: PlagiarismPair[],
+  structures: TableStructureOutlierGroup[] = [],
+) {
   const lines: string[] = [];
   if (groups.length) {
     lines.push('【口径校准 · 请核对】');
@@ -117,6 +158,12 @@ export function reviewReminder(groups: CaliberOutlierGroup[], pairs: PlagiarismP
   if (pairs.length) {
     lines.push('【长文雷同 · 请核对】');
     for (const { a, b } of pairs) lines.push(`@${a.name || a.fileName} 与 @${b.name || b.fileName} 的长文有较多相同表述，请核对个人经历，统一模板内容可忽略。`);
+  }
+  for (const group of structures) {
+    for (const { rowCount, columnCount, students } of group.outliers) {
+      const names = students.map(s => `@${s.name || s.fileName}`).join(' ');
+      lines.push(`${names} 的申请表结构为 ${rowCount} 行 × ${columnCount} 列，班级多数为 ${group.majorityShape.rowCount} 行 × ${group.majorityShape.columnCount} 列，请核对是否误删或增添单元格。`);
+    }
   }
   return lines.join('\n');
 }
