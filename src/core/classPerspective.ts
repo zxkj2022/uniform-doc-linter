@@ -18,6 +18,22 @@ export interface CaliberOutlierGroup {
   outliers: { value: string; students: Student[] }[];
 }
 
+export interface StructureOutlierGroup {
+  title: string;
+  majorityRowCount: number;
+  majorityColumnCount: number;
+  majorityCount: number;
+  sampleCount: number;
+  outliers: { rowCount: number; columnCount: number; students: Student[] }[];
+}
+
+export interface TableStructureVote {
+  title: string;
+  key: string;
+  rowCount: number;
+  columnCount: number;
+}
+
 const labels: Record<CaliberKey, RegExp> = {
   college: /^(?:所属|所在|就读)?(?:学院|院系|院\(系\)|系部)(?:名称|全称)?$/,
   major: /^(?:所学|所属|就读|学科)?专业(?:名称|全称)?$/,

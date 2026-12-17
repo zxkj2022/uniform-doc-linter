@@ -764,7 +764,7 @@ export function applyCheckboxSelectionLossless(
 function intAttr(el: Element | null, name: string): number {
   const raw = wAttr(el, name);
   if (!raw) return 0;
-  const parsed = Number.parseInt(raw, 10);
+  const parsed = Number.parseFloat(raw);
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
@@ -808,7 +808,13 @@ function geometryOfSectPr(sectPr: Element | null): PageGeometry {
     [widthTwips, heightTwips] = [heightTwips, widthTwips];
   }
 
-  const sideMargin = (name: string) => /^\d+$/.test(wAttr(pgMar, name) ?? '') ? intAttr(pgMar, name) : DEFAULT_PAGE_MARGIN;
+  const declaredMargin = (name: string): number | null => {
+    const raw = wAttr(pgMar, name) ?? '';
+    if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw)) return null;
+    const value = intAttr(pgMar, name);
+    return Number.isFinite(value) ? value : null;
+  };
+  const sideMargin = (name: string) => declaredMargin(name) ?? DEFAULT_PAGE_MARGIN;
   const marginLeft = sideMargin('left');
   const marginRight = sideMargin('right');
   const marginTop = pgMar ? intAttr(pgMar, 'top') || DEFAULT_PAGE_MARGIN : DEFAULT_PAGE_MARGIN;
@@ -820,7 +826,7 @@ function geometryOfSectPr(sectPr: Element | null): PageGeometry {
     widthTwips,
     heightTwips,
     sizeDeclared: intAttr(pgSz, 'w') > 0 && intAttr(pgSz, 'h') > 0,
-    marginsDeclared: ['left', 'right'].every((side) => /^\d+$/.test(wAttr(pgMar, side) ?? '')),
+    marginsDeclared: ['left', 'right'].every((side) => declaredMargin(side) !== null),
     orientation: landscape ? 'landscape' : 'portrait',
     marginLeft,
     marginRight,

@@ -55,6 +55,22 @@ describe('分节纸型和版心', () => {
       evidence: { type: 'formula', text: expect.stringContaining('9310 − 9026 = 284') } }]);
     expect(await codes(table(nameRow, 12190) + section(11906, 16838, 0, 0))).toEqual(['TABLE_WIDTH_OVERFLOW']);
   });
+  it('浮点网格列宽求和不改变 5 mm 溢出容差', async () => {
+    const body = `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="727.000000"/><w:gridCol w:w="8582.5"/></w:tblGrid>${nameRow}</w:tbl>${section()}`;
+    const parsed = await parse(body);
+    expect(parsed.tables[0].colWidths).toEqual([727, 8582.5]);
+    expect(pageStatus(parsed.tables[0])).toEqual({ label: 'A4 · 超宽 5 mm', abnormal: true });
+    expect(pageChecks(parsed)).toMatchObject([{ code: 'TABLE_WIDTH_OVERFLOW', evidence: { type: 'formula',
+      text: expect.stringContaining('9309.5 − 9026 = 283.5') } }]);
+  });
+  it('浮点 A4 纸型和页边距可被解析', async () => {
+    const floatSection = '<w:sectPr><w:pgSz w:w="11906.5" w:h="16838.5"/><w:pgMar w:top="1440.25" w:bottom="1440.75" w:left="1440.25" w:right="1440.75" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>';
+    const parsed = await parse(table(nameRow, 9000) + floatSection);
+    expect(parsed.tables[0].pageGeometry).toMatchObject({ widthTwips: 11906.5, heightTwips: 16838.5,
+      sizeDeclared: true, marginsDeclared: true, marginLeft: 1440.25, marginRight: 1440.75,
+      marginTop: 1440.25, marginBottom: 1440.75 });
+    expect(pageStatus(parsed.tables[0])).toEqual({ label: 'A4 · 版心正常', abnormal: false });
+  });
   it('每表使用所属节，横向由解析层校正，仅定位第二节异常', async () => {
     const parsed = await parse(table(nameRow, 12000) + `<w:p><w:pPr>${section(11906, 16838, 1440, 1440, 'w:orient="landscape"')}</w:pPr></w:p>`
       + table(nameRow, 12000) + section(12240, 15840));
