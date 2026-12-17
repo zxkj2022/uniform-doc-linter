@@ -1430,6 +1430,125 @@ function checkStudySpan(
   });
 }
 
+function checkApplicationReasonPunctuation(
+  pack: RulePack,
+  fields: Record<string, FieldExtraction>,
+  out: DiagnosticCollector,
+): void {
+  const field = pack.fields.find((item) => item.label === '申请理由' || item.aliases.includes('申请理由'));
+  if (!field) return;
+  const extraction = fields[field.key];
+  if (!extraction) return;
+  const halfwidthPunctuation = /[,.!?;:'"()[\]{}<>/\\]/g;
+  const hasHalfwidthPunctuation = [...extraction.value.matchAll(halfwidthPunctuation)].some((match) => {
+    const index = match.index ?? 0;
+    return match[0] !== '.' || !/\d\.\d/.test(extraction.value.slice(Math.max(0, index - 1), index + 2));
+  });
+  if (!hasHalfwidthPunctuation) return;
+
+  out.add({
+    code: 'APPLICATION_REASON_PUNCTUATION',
+    layer: 'field',
+    severity: 'warning',
+    title: '申请理由标点',
+    fieldKey: field.key,
+    coordinate: extraction.coordinate,
+    location: { tableIndex: extraction.tableIndex, row: extraction.row, col: extraction.col },
+    originalValue: extraction.value.trim(),
+    expected: '中文全角标点',
+    message: '申请理由中出现英半角标点，请人工核对是否应改为中文全角标点；系统不会自动替换。',
+    autoFixable: false,
+  });
+}
+
+const YEAR_RANGE_PATTERN = /\b(\d{4})\s*([-－])\s*(\d{4})(?:\s*(?:学年|年|级|届))?/g;
+
+function checkYearRangeDashConsistency(parsed: ParsedDocx, out: DiagnosticCollector): void {
+  const ranges: { separator: '-' | '－'; value: string; tableIndex: number; row: number; col: number }[] = [];
+  for (const table of parsed.tables) {
+    for (const cells of table.rows) {
+      for (const cell of cells) {
+        if (cell.continuation) continue;
+        for (const match of cell.text.matchAll(YEAR_RANGE_PATTERN)) {
+          ranges.push({
+            separator: match[2] as '-' | '－',
+            value: match[0],
+            tableIndex: table.index,
+            row: cell.row,
+            col: cell.col,
+          });
+        }
+      }
+    }
+  }
+
+  const separators = new Set(ranges.map((range) => range.separator));
+  if (separators.size < 2) return;
+  for (const range of ranges) {
+    const coordinate = coordinateLabel(range.tableIndex, range.row, range.col);
+    out.add({
+      code: 'YEAR_RANGE_DASH_MIXED',
+      layer: 'field',
+      severity: 'warning',
+      title: '年份范围连字符',
+      coordinate,
+      location: { tableIndex: range.tableIndex, row: range.row, col: range.col },
+      originalValue: range.value,
+      expected: '年份范围统一使用半角连字符 - 或全角连字符 －',
+      message: `表格年份范围中混用了半角和全角连字符（如「${range.value}」），请人工统一格式。`,
+      autoFixable: false,
+    });
+  }
+}
+
+const CLOSING_ROW_LABEL = /签字|签名|签章|盖章|审核|审查|审批|评审|负责人/;
+const CLOSING_DATE_LABEL = /^(?:(?:填表|申请|落款|签字|审核|审查|审批|评审)?日期|年月日)$/;
+const CLOSING_DATE_WITH_MARKER = /^(?:(?:填表|申请|落款|签字|审核|审查|审批|评审)?日期)[：:]?年月日$/;
+
+function checkClosingDateMarkers(parsed: ParsedDocx, out: DiagnosticCollector): void {
+  for (const table of parsed.tables) {
+    for (let rowIndex = 0; rowIndex < table.rows.length; rowIndex += 1) {
+      const cells = table.rows[rowIndex];
+      const hasClosingLabel = (row: CellModel[] | undefined) =>
+        row?.some((cell) => CLOSING_ROW_LABEL.test(cell.text.replace(/\s/g, ''))) ?? false;
+      if (!hasClosingLabel(cells) && !hasClosingLabel(table.rows[rowIndex - 1]) && !hasClosingLabel(table.rows[rowIndex + 1])) continue;
+      const targets = new Map<CellModel, string>();
+      for (let index = 0; index < cells.length; index += 1) {
+        const cell = cells[index];
+        if (cell.continuation) continue;
+        const text = cell.text;
+        const compact = text.replace(/\s/g, '');
+        if (CLOSING_DATE_WITH_MARKER.test(compact)) {
+          targets.set(cell, text.replace(/年\s*月\s*日/g, '年    月    日'));
+        } else if (CLOSING_DATE_LABEL.test(compact.replace(/[：:]$/, ''))) {
+          const valueCell = cells[index + 1];
+          if (valueCell && !valueCell.continuation && valueCell.text.replace(/\s/g, '') === '年月日') {
+            targets.set(valueCell, valueCell.text.replace(/年\s*月\s*日/g, '年    月    日'));
+          }
+        }
+      }
+
+      for (const [cell, newValue] of targets) {
+        if (newValue === cell.text) continue;
+        const { row, col } = cell;
+        out.add({
+          code: 'CLOSING_DATE_MARK_SPACING',
+          layer: 'field',
+          severity: 'warning',
+          title: '落款日期填写位置',
+          coordinate: coordinateLabel(table.index, row, col),
+          location: { tableIndex: table.index, row, col },
+          originalValue: cell.text,
+          expected: '年    月    日',
+          message: '签字或审核落款日期的“年月日”标记连在一起，不方便填写；展开日期栏后再填写。',
+          autoFixable: true,
+          fix: { type: 'cellTextAt', tableIndex: table.index, row, col, newValue },
+        });
+      }
+    }
+  }
+}
+
 function checkTimeline(
   pack: RulePack,
   parsed: ParsedDocx,
@@ -2151,6 +2270,9 @@ export function validateDocument(parsed: ParsedDocx, pack: RulePack, baseline?: 
   }
 
   checkCrossField(pack, fields, out);
+  checkApplicationReasonPunctuation(pack, fields, out);
+  checkYearRangeDashConsistency(parsed, out);
+  checkClosingDateMarkers(parsed, out);
 
   // v1.4 · 4 类校园隐形雷区
   checkPhotoCells(pack, parsed, out);

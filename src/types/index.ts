@@ -198,6 +198,8 @@ export interface RowHeightRisk {
 export interface TableModel {
   /** 1-based table ordinal inside the document. */
   index: number;
+  /** Heading paragraph immediately preceding this table, if present. */
+  title?: string;
   rows: CellModel[][];
   /** Dense logical matrix; merged continuations point at their origin cell. */
   matrix: (CellModel | null)[][];

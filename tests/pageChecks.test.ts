@@ -55,6 +55,13 @@ describe('分节纸型和版心', () => {
       evidence: { type: 'formula', text: expect.stringContaining('9310 − 9026 = 284') } }]);
     expect(await codes(table(nameRow, 12190) + section(11906, 16838, 0, 0))).toEqual(['TABLE_WIDTH_OVERFLOW']);
   });
+  it('净宽 9094 twips 时官方表 9252–9286 twips 不报，超过 5 mm 阈值后报告', async () => {
+    const page = section(11906, 16838, 1406, 1406);
+    for (const width of [9252, 9286]) {
+      expect(await codes(table(nameRow, width) + page)).toEqual([]);
+    }
+    expect(await codes(table(nameRow, 9378) + page)).toEqual(['TABLE_WIDTH_OVERFLOW']);
+  });
   it('每表使用所属节，横向由解析层校正，仅定位第二节异常', async () => {
     const parsed = await parse(table(nameRow, 12000) + `<w:p><w:pPr>${section(11906, 16838, 1440, 1440, 'w:orient="landscape"')}</w:pPr></w:p>`
       + table(nameRow, 12000) + section(12240, 15840));

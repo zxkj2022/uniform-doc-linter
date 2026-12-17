@@ -13,7 +13,9 @@ import { describe, expect, it } from 'vitest';
 import JSZip from 'jszip';
 
 import {
+  applyDiagnosticFixes,
   cellMarginsOf,
+  cellText,
   parseDocx,
   readPageGeometry,
   readTableSectionGeometries,
@@ -39,7 +41,7 @@ import {
   PLAGIARISM_MIN_SUBSTRING,
   PLAGIARISM_THRESHOLD,
 } from '../src/core/crossFileAudit';
-import { formatPassSummary, passSummaryOf } from '../src/core/humanize';
+import { formatPassSummary, humanizeDiagnostic, passSummaryOf, HUMANIZED_CODES } from '../src/core/humanize';
 import { auditBatchCrossFiles } from '../src/core/batch';
 import {
   DEMO_SAMPLES,
@@ -139,6 +141,86 @@ describe('v1.5.2 · GENERAL_FALLBACK_RULE_PACK', () => {
     const result = validateDocument(doc, GENERAL_FALLBACK_RULE_PACK);
     expect(result.errorCount).toBe(0);
     expect(result.diagnostics.some((item) => item.code === 'FIELD_REQUIRED')).toBe(false);
+  });
+
+  it('申请理由半角标点只发人工核对警告，普通正文不触发', async () => {
+    const reason = await buildColdForm('奖学金申请表', [
+      ['申请理由', `本人学习认真,积极参加活动${'并完成学业'.repeat(35)}.`],
+    ]);
+    const result = validateDocument(reason, { ...GENERAL_FALLBACK_RULE_PACK, fields: [
+      { key: 'reason', label: '申请理由', aliases: ['申请理由'], required: false, kind: 'longText' },
+    ] });
+    const punctuation = result.diagnostics.find((item) => item.code === 'APPLICATION_REASON_PUNCTUATION');
+    expect(punctuation?.severity).toBe('warning');
+    expect(punctuation?.autoFixable).toBe(false);
+    expect(punctuation?.fix).toBeUndefined();
+    expect(humanizeDiagnostic(punctuation!, GENERAL_FALLBACK_RULE_PACK).howToFix).toContain('不会自动替换');
+
+    const body = await parseDocx(await buildDocx(
+      `<w:p><w:r><w:t>普通正文：申请注意事项 2024-2025 学年；另一段 2025－2026 学年。</w:t></w:r></w:p>${tableXml([['姓名', '陆知行']])}<w:sectPr/>`,
+    ), '正文.docx');
+    const bodyResult = validateDocument(body, GENERAL_FALLBACK_RULE_PACK);
+    expect(bodyResult.diagnostics.some((item) => item.code === 'APPLICATION_REASON_PUNCTUATION')).toBe(false);
+    expect(bodyResult.diagnostics.some((item) => item.code === 'YEAR_RANGE_DASH_MIXED')).toBe(false);
+  });
+
+  it('表格可见正文混用年份范围半角与全角连字符时提示', async () => {
+    const parsed = await buildColdForm('奖学金申请表', [
+      ['学年', '2024-2025 学年'],
+      ['说明', '2025－2026 学年'],
+    ]);
+    const diagnostics = validateDocument(parsed, GENERAL_FALLBACK_RULE_PACK).diagnostics;
+    const ranges = diagnostics.filter((item) => item.code === 'YEAR_RANGE_DASH_MIXED');
+    expect(ranges).toHaveLength(2);
+    expect(ranges.map((item) => item.originalValue)).toEqual(['2024-2025 学年', '2025－2026 学年']);
+    expect(ranges.every((item) => item.severity === 'warning' && !item.autoFixable)).toBe(true);
+  });
+
+  it('仅展开签字审核落款日期格的年月日标记，普通正文不改', async () => {
+    const bytes = await buildDocx(
+      `${tableXml([
+        ['辅导员签字', '王老师', '日期', '年月日'],
+        ['说明', '年月日', '', ''],
+      ])}<w:sectPr/>`,
+    );
+    const parsed = await parseDocx(bytes, '落款日期.docx');
+    const result = validateDocument(parsed, GENERAL_FALLBACK_RULE_PACK);
+    const closing = result.diagnostics.find((item) => item.code === 'CLOSING_DATE_MARK_SPACING');
+    expect(closing?.coordinate).toBe('Table 1 · R1C4');
+    expect(closing?.autoFixable).toBe(true);
+    expect(closing?.fix?.type).toBe('cellTextAt');
+    expect(result.diagnostics.some((item) => item.code === 'CLOSING_DATE_MARK_SPACING' && item.coordinate === 'Table 1 · R2C2')).toBe(false);
+
+    const applied = applyDiagnosticFixes(result.fields, [closing!], parsed);
+    expect(applied).toHaveLength(1);
+    expect(cellText(parsed.tables[0].rows[0][3].tc)).toBe('年    月    日');
+    expect(cellText(parsed.tables[0].rows[1][1].tc)).toBe('年月日');
+  });
+
+  it('落款单元格内连写年月日时原位展开；普通正文年月日不触发', async () => {
+    const parsed = await buildColdForm('普通表', [
+      ['审核意见', '同意。'],
+      ['填表日期：年月日', ''],
+      ['申请理由', '内容年月日。'],
+    ]);
+    const result = validateDocument(parsed, GENERAL_FALLBACK_RULE_PACK);
+    const closing = result.diagnostics.find((item) => item.code === 'CLOSING_DATE_MARK_SPACING');
+    expect(closing?.coordinate).toBe('Table 1 · R2C1');
+    expect(closing?.fix?.type).toBe('cellTextAt');
+    expect(result.diagnostics.some((item) => item.code === 'CLOSING_DATE_MARK_SPACING' && item.coordinate === 'Table 1 · R3C2')).toBe(false);
+  });
+
+  it('新增规则码具备专属人话文案', () => {
+    for (const code of ['APPLICATION_REASON_PUNCTUATION', 'YEAR_RANGE_DASH_MIXED', 'CLOSING_DATE_MARK_SPACING']) {
+      expect(HUMANIZED_CODES).toContain(code);
+      const human = humanizeDiagnostic({
+        id: `${code}#0`, code, layer: 'field', severity: 'warning', title: '测试项',
+        coordinate: 'Table 1 · R1C1', originalValue: '原值', expected: '期望值',
+        message: '诊断说明', autoFixable: false,
+      }, GENERAL_FALLBACK_RULE_PACK);
+      expect(human.headline).not.toBe(code);
+      expect(human.howToFix.length).toBeGreaterThan(0);
+    }
   });
 
   it('身份证号只在表内填写时校验：填错必报、留空不报', async () => {

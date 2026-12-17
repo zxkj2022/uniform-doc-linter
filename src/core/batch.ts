@@ -3,7 +3,13 @@
  * the paste-ready reject list, and batch fix + ZIP export.
  */
 import JSZip from 'jszip';
-import { classFields, detectCaliberOutliers } from './classPerspective';
+import {
+  classFields,
+  compactSchemaLabel,
+  detectCaliberOutliers,
+  detectStudentIdOutliers,
+  detectTableStructureOutliers,
+} from './classPerspective';
 import { BinaryFormatError, inspectBinaryFormat } from './docxEngine';
 import { fixDocument, inspectBytesDeep } from './pipeline';
 import { inspectPdf, isPdfDocument } from './pdfInspector';
@@ -89,6 +95,10 @@ function rescore(
   };
 }
 
+function participatesInStudentIdVote(item: BatchItem): boolean {
+  return Boolean(item.parsed && item.result && !item.error && !item.formatIssue && !item.readOnly && !isBatchJunk(item.fileName));
+}
+
 function withOutlierWarning(item: BatchItem, modeLength: number, pack: RulePack): BatchItem {
   const result = item.result!;
   const field = result.fields.studentId;
@@ -104,7 +114,7 @@ function withOutlierWarning(item: BatchItem, modeLength: number, pack: RulePack)
     location: field
       ? { tableIndex: field.tableIndex, row: field.row, col: field.col }
       : undefined,
-    originalValue: value,
+    originalValue: '',
     expected: `${modeLength} 位（全班主流）`,
     message: `学号为 ${value.length} 位，与全班主流 ${modeLength} 位不一致，请核对是否误输`,
     autoFixable: false,
@@ -122,13 +132,16 @@ function withOutlierWarning(item: BatchItem, modeLength: number, pack: RulePack)
 export function applyStudentIdOutliers(items: BatchItem[], pack: RulePack): BatchItem[] {
   const lengths = new Map<number, number>();
   for (const item of items) {
-    const value = item.result?.fields.studentId?.value.trim();
+    if (!participatesInStudentIdVote(item)) continue;
+    const value = item.result!.fields.studentId?.value.trim();
     if (!value) continue;
-    lengths.set(value.length, (lengths.get(value.length) ?? 0) + 1);
+    if (!/^\d+$/.test(value)) continue;
+    const length = value.length;
+    lengths.set(length, (lengths.get(length) ?? 0) + 1);
   }
 
   const total = [...lengths.values()].reduce((sum, count) => sum + count, 0);
-  if (items.length < OUTLIER_MIN_FILES || total === 0) return items;
+  if (total < OUTLIER_MIN_FILES || total === 0) return items;
 
   let modeLength = 0;
   let modeCount = 0;
@@ -141,8 +154,9 @@ export function applyStudentIdOutliers(items: BatchItem[], pack: RulePack): Batc
   if (modeCount / total < OUTLIER_MODE_SHARE) return items;
 
   return items.map((item) => {
-    const value = item.result?.fields.studentId?.value.trim();
-    if (!value || value.length === modeLength || item.result?.diagnostics.some(d => d.code === STUDENT_ID_OUTLIER_CODE)) return item;
+    if (!participatesInStudentIdVote(item)) return item;
+    const value = item.result!.fields.studentId?.value.trim();
+    if (!value || !/^\d+$/.test(value) || value.length === modeLength || item.result!.diagnostics.some(d => d.code === STUDENT_ID_OUTLIER_CODE)) return item;
     return withOutlierWarning(item, modeLength, pack);
   });
 }
@@ -425,9 +439,9 @@ export function crossFileMembersOf(items: BatchItem[]) {
         id: item.id,
         fileName: item.fileName,
         name: fields.name?.value.trim() || extractNameFromFileName(item.fileName),
+        studentId: fields.studentId?.value.trim() ?? '',
         idCard: fields.idCard?.value.trim() ?? '',
         phone: fields.phone?.value.trim() ?? '',
-        studentId: fields.studentId?.value.trim() ?? '',
         reasonText: fields.reason?.value ?? '',
         ...classFields(item),
       };
@@ -441,7 +455,39 @@ export function auditBatchCrossFiles(items: BatchItem[]): CrossFileAuditResult {
 
 export function classPerspective(items: BatchItem[]) {
   const members = crossFileMembersOf(items);
-  return { ...auditCrossFiles(members, { includePartial: false }), calibers: detectCaliberOutliers(members) };
+  const votingMembers = crossFileMembersOf(items.filter(item => item.parsed && !item.readOnly));
+  const tableMembers = items
+    .filter(item => item.result && item.parsed && !item.readOnly && !item.error && !item.formatIssue && !isBatchJunk(item.fileName))
+    .map(item => {
+      const titleText = item.parsed!.paragraphs.slice(0, 4).join(' ');
+      const titleMatch = titleText.match(/((?:国家助学金|国家励志奖学金|国家奖学金)(?:申请表)?)/);
+      const titleSignature = titleMatch ? compactSchemaLabel(titleMatch[1]) : '';
+      const mainColumns = item.parsed!.tables.map(table => {
+        const labels = table.rows.flat().map(cell => compactSchemaLabel(cell.text));
+        const hasIdentity = labels.some(label => /^(?:姓名|学号|身份证号|性别)$/.test(label));
+        const hasApplication = labels.some(label => /^(?:申请理由|申请事由|个人总结)$/.test(label));
+        const schema = titleSignature && hasIdentity && hasApplication ? `aid-form:${titleSignature}` : '';
+        return { table, schema };
+      });
+      const studentId = item.result!.fields.studentId?.value.trim() ?? '';
+      return {
+        id: item.id,
+        fileName: item.fileName,
+        name: item.result!.fields.name?.value.trim() || extractNameFromFileName(item.fileName),
+        studentId,
+        tableStructures: mainColumns.map(({ table, schema }) => ({
+          schema: schema || `unclassified:${table.columnCount}c:${table.rows.length}r`,
+          rowCount: table.rows.length,
+          columnCount: table.columnCount,
+        })),
+      };
+    });
+  const calibers = detectCaliberOutliers(votingMembers);
+  return {
+    ...auditCrossFiles(members, { includePartial: false }),
+    calibers: [...calibers, ...detectStudentIdOutliers(votingMembers)],
+    tableStructures: detectTableStructureOutliers(tableMembers),
+  };
 }
 
 /** 命中撞号 / 雷同的成员 id 集合，供大盘标红。 */
