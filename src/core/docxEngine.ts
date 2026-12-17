@@ -764,8 +764,14 @@ export function applyCheckboxSelectionLossless(
 function intAttr(el: Element | null, name: string): number {
   const raw = wAttr(el, name);
   if (!raw) return 0;
-  const parsed = Number.parseInt(raw, 10);
+  const parsed = Number.parseFloat(raw);
   return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function positiveAttr(el: Element | null, name: string): boolean {
+  const value = wAttr(el, name);
+  const parsed = value === null ? Number.NaN : Number.parseFloat(value);
+  return Number.isFinite(parsed) && parsed > 0;
 }
 
 /**
@@ -808,7 +814,7 @@ function geometryOfSectPr(sectPr: Element | null): PageGeometry {
     [widthTwips, heightTwips] = [heightTwips, widthTwips];
   }
 
-  const sideMargin = (name: string) => /^\d+$/.test(wAttr(pgMar, name) ?? '') ? intAttr(pgMar, name) : DEFAULT_PAGE_MARGIN;
+  const sideMargin = (name: string) => positiveAttr(pgMar, name) ? intAttr(pgMar, name) : DEFAULT_PAGE_MARGIN;
   const marginLeft = sideMargin('left');
   const marginRight = sideMargin('right');
   const marginTop = pgMar ? intAttr(pgMar, 'top') || DEFAULT_PAGE_MARGIN : DEFAULT_PAGE_MARGIN;
@@ -819,8 +825,8 @@ function geometryOfSectPr(sectPr: Element | null): PageGeometry {
   return {
     widthTwips,
     heightTwips,
-    sizeDeclared: intAttr(pgSz, 'w') > 0 && intAttr(pgSz, 'h') > 0,
-    marginsDeclared: ['left', 'right'].every((side) => /^\d+$/.test(wAttr(pgMar, side) ?? '')),
+    sizeDeclared: positiveAttr(pgSz, 'w') && positiveAttr(pgSz, 'h'),
+    marginsDeclared: ['left', 'right'].every((side) => positiveAttr(pgMar, side)),
     orientation: landscape ? 'landscape' : 'portrait',
     marginLeft,
     marginRight,
@@ -1136,6 +1142,7 @@ function buildTable(
   index: number,
   cellIndex: Map<Element, CellModel>,
   page: PageGeometry,
+  title = '',
   styleCellMar: Element | null = null,
 ): TableModel {
   const tblGrid = firstElement(tbl, 'tblGrid');
@@ -1213,7 +1220,7 @@ function buildTable(
     }
   }
 
-  return { index, rows, matrix, columnCount, colWidths, rowHeightRisks, pageGeometry: page, tbl };
+  return { index, title, rows, matrix, columnCount, colWidths, rowHeightRisks, pageGeometry: page, tbl };
 }
 
 /* ------------------------------------------------------------------ */
@@ -1281,9 +1288,11 @@ export async function parseDocx(
     throw invalidDocxArchive(fileName);
   }
   const tables = descendantElements(body, 'tbl').map((tbl, i) => {
+    const previous = tbl.previousSibling;
+    const title = previous && isElement(previous) && localNameOf(previous) === 'p' ? paragraphText(previous).trim() : '';
     const styleId = tableStyleId(tbl);
     const styleCellMar = styleId ? (styleCellMargins.get(styleId) ?? null) : null;
-    return buildTable(tbl, i + 1, cellIndex, tableGeometry.get(tbl) ?? page, styleCellMar);
+    return buildTable(tbl, i + 1, cellIndex, tableGeometry.get(tbl) ?? page, title, styleCellMar);
   });
   const tableIndexByEl = new Map<Element, number>();
   tables.forEach((table) => tableIndexByEl.set(table.tbl, table.index));
