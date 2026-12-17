@@ -123,6 +123,22 @@ describe('docxEngine · 解析与矩阵还原', () => {
     expect(table.matrix[2][8]).toBe(photo);
   });
 
+  it('解析浮点格式的 gridCol 宽度并正确合计', async () => {
+    const zip = await JSZip.loadAsync(samples[0].bytes);
+    const xml = await zip.file('word/document.xml')!.async('string');
+    const grid = xml.match(/<w:tblGrid>[\s\S]*?<\/w:tblGrid>/)![0];
+    const expectedWidths = [...grid.matchAll(/w:w="(\d+)"/g)].map(match => Number(match[1]));
+    const decimalGrid = grid.replace(/w:w="(\d+)"/, 'w:w="727.000000"');
+    zip.file('word/document.xml', xml.replace(grid, decimalGrid));
+
+    const parsed = await parseDocx(await zip.generateAsync({ type: 'uint8array' }), 'floating-width.docx');
+    const widths = parsed.tables[0].colWidths;
+    expectedWidths[0] = 727;
+    expect(widths).toEqual(expectedWidths);
+    expect(widths.reduce((sum, width) => sum + width, 0))
+      .toBe(expectedWidths.reduce((sum, width) => sum + width, 0));
+  });
+
   it('采集字体与分页标记', async () => {
     const { parsed } = await inspectBytes(samples[4].bytes, samples[4].fileName, pack);
     expect(parsed.fonts).toContain('微软雅黑');

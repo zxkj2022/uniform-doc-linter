@@ -774,6 +774,12 @@ function positiveAttr(el: Element | null, name: string): boolean {
   return Number.isFinite(parsed) && parsed > 0;
 }
 
+function nonNegativeAttr(el: Element | null, name: string): boolean {
+  const value = wAttr(el, name);
+  const parsed = value === null ? Number.NaN : Number.parseFloat(value);
+  return Number.isFinite(parsed) && parsed >= 0;
+}
+
 /**
  * Read a numeric property stored as a child element, e.g.
  * `<w:gridSpan w:val="3"/>` inside `<w:tcPr>`.
@@ -814,7 +820,7 @@ function geometryOfSectPr(sectPr: Element | null): PageGeometry {
     [widthTwips, heightTwips] = [heightTwips, widthTwips];
   }
 
-  const sideMargin = (name: string) => positiveAttr(pgMar, name) ? intAttr(pgMar, name) : DEFAULT_PAGE_MARGIN;
+  const sideMargin = (name: string) => nonNegativeAttr(pgMar, name) ? intAttr(pgMar, name) : DEFAULT_PAGE_MARGIN;
   const marginLeft = sideMargin('left');
   const marginRight = sideMargin('right');
   const marginTop = pgMar ? intAttr(pgMar, 'top') || DEFAULT_PAGE_MARGIN : DEFAULT_PAGE_MARGIN;
@@ -826,7 +832,7 @@ function geometryOfSectPr(sectPr: Element | null): PageGeometry {
     widthTwips,
     heightTwips,
     sizeDeclared: positiveAttr(pgSz, 'w') && positiveAttr(pgSz, 'h'),
-    marginsDeclared: ['left', 'right'].every((side) => positiveAttr(pgMar, side)),
+    marginsDeclared: ['left', 'right'].every((side) => nonNegativeAttr(pgMar, side)),
     orientation: landscape ? 'landscape' : 'portrait',
     marginLeft,
     marginRight,

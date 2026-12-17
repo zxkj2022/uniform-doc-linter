@@ -2,8 +2,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
-import { buildRejectMessage, classPerspective, collectBatchFiles, computeStats, crossFileMembersOf, inspectBatch, isBatchJunk } from '../src/core/batch';
+import { applyStudentIdOutliers, buildRejectMessage, classPerspective, collectBatchFiles, computeStats, crossFileMembersOf, inspectBatch, isBatchJunk, STUDENT_ID_OUTLIER_CODE } from '../src/core/batch';
 import { detectCaliberOutliers, reviewReminder } from '../src/core/classPerspective';
+import type { BatchItem } from '../src/core/batch';
 import { auditCrossFiles, denoiseForSimilarity, sharedTextRanges, trigramSet, type CrossFileMember } from '../src/core/crossFileAudit';
 import { buildDemoDocx, DEMO_SAMPLES, generateClassDemo } from '../src/core/demoGenerator';
 import { buildRosterDiff, findDuplicates, parseRosterText } from '../src/core/rosterDiff';
@@ -160,12 +161,12 @@ it('90 份原始空表按场景及混合批审，校名、填表说明和样例�
       .map(t => ({ name: t.filename, bytes: readFileSync(join(root, t.arcname)) }));
     const items = await inspectBatch(files, getPresetById(`cn-uni-${preset}-v1`)!.pack);
     expect(crossFileMembersOf(items)).toHaveLength(files.length);
-    expect(classPerspective(items), preset).toEqual({ calibers: [], plagiarism: [], collisions: [] });
+    expect(classPerspective(items), preset).toEqual({ calibers: [], plagiarism: [], collisions: [], tableStructures: [] });
     expect(buildRosterDiff(items, []).duplicates, preset).toEqual([]);
     all.push(...items);
   }
   expect(all).toHaveLength(90);
-  expect(classPerspective(all)).toEqual({ calibers: [], plagiarism: [], collisions: [] });
+  expect(classPerspective(all)).toEqual({ calibers: [], plagiarism: [], collisions: [], tableStructures: [] });
   expect(buildRosterDiff(all, []).duplicates).toEqual([]);
 }, 30_000);
 

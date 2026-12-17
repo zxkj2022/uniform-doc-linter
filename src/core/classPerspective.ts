@@ -93,8 +93,9 @@ export function classFields(item: BatchItem) {
 
 /** 各字段独立计算分母，缺填、无效文件和缺交均不投票。 */
 export function detectStudentIdOutliers(members: Student[]): CaliberOutlierGroup[] {
-  const samples = members.map(member => ({ member, length: member.studentId?.replace(/\D/g, '').length ?? 0 }))
-    .filter(sample => sample.length > 0);
+  const samples = members.map(member => ({ member, value: member.studentId?.trim() ?? '' }))
+    .filter(sample => /^\d+$/.test(sample.value))
+    .map(sample => ({ member: sample.member, length: sample.value.length }));
   if (samples.length < 3) return [];
   const counts = new Map<number, number>();
   for (const sample of samples) counts.set(sample.length, (counts.get(sample.length) ?? 0) + 1);

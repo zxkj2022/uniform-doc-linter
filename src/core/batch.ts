@@ -95,6 +95,10 @@ function rescore(
   };
 }
 
+function participatesInStudentIdVote(item: BatchItem): boolean {
+  return Boolean(item.parsed && item.result && !item.error && !item.formatIssue && !item.readOnly && !isBatchJunk(item.fileName));
+}
+
 function withOutlierWarning(item: BatchItem, modeLength: number, pack: RulePack): BatchItem {
   const result = item.result!;
   const field = result.fields.studentId;
@@ -110,9 +114,9 @@ function withOutlierWarning(item: BatchItem, modeLength: number, pack: RulePack)
     location: field
       ? { tableIndex: field.tableIndex, row: field.row, col: field.col }
       : undefined,
-    originalValue: value,
+    originalValue: '',
     expected: `${modeLength} 位（全班主流）`,
-    message: `学号为 ${value.replace(/\D/g, '').length} 位，与全班主流 ${modeLength} 位不一致，请核对是否误输`,
+    message: `学号为 ${value.length} 位，与全班主流 ${modeLength} 位不一致，请核对是否误输`,
     autoFixable: false,
   };
   return {
@@ -128,10 +132,11 @@ function withOutlierWarning(item: BatchItem, modeLength: number, pack: RulePack)
 export function applyStudentIdOutliers(items: BatchItem[], pack: RulePack): BatchItem[] {
   const lengths = new Map<number, number>();
   for (const item of items) {
-    if (!item.parsed || !item.result || item.error || item.formatIssue || isBatchJunk(item.fileName)) continue;
-    const value = item.result.fields.studentId?.value.trim();
+    if (!participatesInStudentIdVote(item)) continue;
+    const value = item.result!.fields.studentId?.value.trim();
     if (!value) continue;
-    const length = value.replace(/\D/g, '').length;
+    if (!/^\d+$/.test(value)) continue;
+    const length = value.length;
     lengths.set(length, (lengths.get(length) ?? 0) + 1);
   }
 
@@ -149,8 +154,9 @@ export function applyStudentIdOutliers(items: BatchItem[], pack: RulePack): Batc
   if (modeCount / total < OUTLIER_MODE_SHARE) return items;
 
   return items.map((item) => {
-    const value = item.result?.fields.studentId?.value.trim();
-    if (!value || value.replace(/\D/g, '').length === modeLength || item.result?.diagnostics.some(d => d.code === STUDENT_ID_OUTLIER_CODE)) return item;
+    if (!participatesInStudentIdVote(item)) return item;
+    const value = item.result!.fields.studentId?.value.trim();
+    if (!value || !/^\d+$/.test(value) || value.length === modeLength || item.result!.diagnostics.some(d => d.code === STUDENT_ID_OUTLIER_CODE)) return item;
     return withOutlierWarning(item, modeLength, pack);
   });
 }
@@ -449,8 +455,9 @@ export function auditBatchCrossFiles(items: BatchItem[]): CrossFileAuditResult {
 
 export function classPerspective(items: BatchItem[]) {
   const members = crossFileMembersOf(items);
+  const votingMembers = crossFileMembersOf(items.filter(item => item.parsed && !item.readOnly));
   const tableMembers = items
-    .filter(item => item.result && item.parsed && !item.error && !item.formatIssue && !isBatchJunk(item.fileName))
+    .filter(item => item.result && item.parsed && !item.readOnly && !item.error && !item.formatIssue && !isBatchJunk(item.fileName))
     .map(item => {
       const titleText = item.parsed!.paragraphs.slice(0, 4).join(' ');
       const titleMatch = titleText.match(/((?:国家助学金|国家励志奖学金|国家奖学金)(?:申请表)?)/);
@@ -475,7 +482,7 @@ export function classPerspective(items: BatchItem[]) {
         })),
       };
     });
-  const calibers = detectCaliberOutliers(members);
+  const calibers = detectCaliberOutliers(votingMembers);
   return {
     ...auditCrossFiles(members, { includePartial: false }),
     calibers: [...calibers, ...detectStudentIdOutliers(members)],
