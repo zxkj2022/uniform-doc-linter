@@ -78,11 +78,13 @@ export function TopBar({ nav, onNavChange, onOpenRules, sceneLabel }: TopBarProp
           <span className="font-mono text-[13px] font-medium tracking-tight text-muted max-[350px]:hidden">UniForm</span>
         </button>
 
-        <nav aria-label="主导航" className="segments order-last col-span-2 flex gap-1 rounded-lg bg-instrument p-1 md:order-none md:col-span-1">
+        <nav aria-label="主导航" className="segments relative isolate order-last col-span-2 grid grid-cols-3 rounded-lg bg-instrument p-1 md:order-none md:col-span-1">
+          <span aria-hidden className="nav-pill pointer-events-none absolute inset-y-1 left-1 -z-10 rounded-md border border-line bg-surface shadow-sm"
+            style={{ opacity: nav === 'home' ? 0 : 1, transform: `translateX(${Math.max(0, NAV_ITEMS.findIndex(item => item.key === nav)) * 100}%)` }} />
           {NAV_ITEMS.map(({ key, label, shortLabel, Icon }) => (
             <button key={key} type="button" aria-current={key === nav ? 'page' : undefined}
               onClick={() => onNavChange(key)}
-              className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[13px] font-medium text-ink/70 transition-colors hover:text-ink dark:text-muted dark:hover:text-ink md:flex-none lg:gap-2 lg:px-4">
+              className="relative z-[1] inline-flex h-8 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[13px] font-medium text-ink/70 transition-colors hover:text-ink dark:text-muted dark:hover:text-ink md:flex-none lg:gap-2 lg:px-4">
               <Icon className="size-4" strokeWidth={1.7} aria-hidden />
               <span className="hidden sm:inline">{label}</span>
               <span className="sm:hidden">{shortLabel}</span>

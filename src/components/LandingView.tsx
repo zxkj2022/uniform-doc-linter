@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from 'react';
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ArrowRight,
   Check,
@@ -213,6 +213,28 @@ function TelemetryBar() {
   );
 }
 
+function useReveal() {
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!window.IntersectionObserver || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (entry.intersectionRatio < 0.12) continue;
+        entry.target.classList.remove('pending-reveal');
+        observer.unobserve(entry.target);
+      }
+    }, { threshold: 0.12 });
+    root.current!.querySelectorAll('.band > :first-child, .band li').forEach(node => {
+      node.classList.add('pending-reveal');
+      observer.observe(node);
+    });
+    return () => observer.disconnect();
+  }, []);
+  return root;
+}
+
+const card = 'group relative flex h-full w-full flex-col overflow-hidden rounded-xl border border-line bg-surface p-5 text-left transition-all duration-200 ease-out motion-safe:hover:-translate-y-1 hover:shadow-lift hover:border-accent/40 before:absolute before:inset-x-0 before:top-0 before:h-0.5 before:bg-accent before:opacity-0 before:transition-opacity before:duration-200 hover:before:opacity-100 focus-visible:before:opacity-100';
+
 export function LandingView({
   onEnterStudent,
   onWatchDemo,
@@ -223,6 +245,7 @@ export function LandingView({
   busy,
 }: LandingViewProps) {
   const [group, setGroup] = useState<ScenarioGroupId | 'all'>('all');
+  const revealRoot = useReveal();
   const matrix = group === 'all' ? SCENARIO_CARDS : SCENARIO_CARDS.filter((entry) => entry.group === group);
   const roles = [
     {
@@ -244,8 +267,8 @@ export function LandingView({
 
   return (
     <>
-      <div className="mx-auto w-full max-w-[1248px] px-4 sm:px-6">
-        <section aria-label="首屏" className="hero-grid grid items-center gap-7 py-8 sm:gap-10 sm:py-12 lg:grid-cols-[46fr_54fr] lg:py-16 xl:gap-12">
+      <div ref={revealRoot}>
+        <section aria-label="首屏" className="hero-grid mx-auto grid max-w-[1248px] items-center px-4 sm:px-6 gap-7 py-8 sm:gap-10 sm:py-12 lg:grid-cols-[46fr_54fr] lg:py-16 xl:gap-12">
           <div className="min-w-0">
             <p className="inline-flex items-center gap-2 text-xs font-medium text-muted sm:text-[13px]">
               <span className="h-3 w-0.5 bg-accent" aria-hidden />
@@ -273,22 +296,24 @@ export function LandingView({
           <HeroInspectionCard />
         </section>
 
-        <section aria-label="三端协同" className="pb-12 sm:pb-16">
-          <h2 className={SECTION_HEADING}>三端各干各的活</h2>
+        <section aria-label="三端协同" className="band border-t border-line bg-surface px-4 py-10 sm:px-6 sm:py-12">
+          <div><p className="eyebrow">01 · 三端协同</p>
+            <h2 className={SECTION_HEADING}>三端各干各的活</h2>
+          </div>
           <ul className="mt-4 grid auto-rows-fr gap-3 sm:mt-5 sm:gap-5 md:grid-cols-3">
             {roles.map(({ code, title, Icon, body, tag, cta, action }) => (
               <li key={code}>
                 <button type="button" onClick={action}
-                  className="group relative flex h-full w-full flex-col overflow-hidden rounded-xl border border-line bg-surface p-5 text-left transition-colors duration-200 before:absolute before:inset-x-0 before:top-0 before:h-0.5 before:bg-accent before:opacity-0 before:transition-opacity hover:border-accent/40 hover:before:opacity-100 focus-visible:before:opacity-100 sm:p-6 md:max-lg:p-4">
+                  className={`${card} sm:p-6 md:max-lg:p-4`}>
                   <span className="flex w-full items-center justify-between font-mono text-xs font-medium tracking-wider text-signal-ink">
-                    {code}<Icon className="size-[22px]" strokeWidth={1.6} aria-hidden />
+                    {code}<Icon className="size-[22px] opacity-80 transition-opacity duration-200 group-hover:opacity-100" strokeWidth={1.6} aria-hidden />
                   </span>
                   <span className="mt-3 text-lg font-semibold text-ink">{title}</span>
                   <span className="mt-2 flex-1 text-pretty text-sm leading-6 text-muted">{body}</span>
                   <span className="mt-5 flex w-full flex-wrap items-center justify-between gap-2 border-t border-line pt-4">
                     <span className="text-xs text-muted">{tag}</span>
                     <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-signal-ink">
-                      {cta}<ArrowRight className="size-3.5 motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5" aria-hidden />
+                      {cta}<ArrowRight className="size-3.5 motion-safe:transition-transform duration-200 motion-safe:group-hover:translate-x-1" aria-hidden />
                     </span>
                   </span>
                 </button>
@@ -297,8 +322,10 @@ export function LandingView({
           </ul>
         </section>
 
-        <section aria-labelledby="capabilities-title" className="pb-12 sm:pb-16">
-          <h2 id="capabilities-title" className={SECTION_HEADING}>6 项高校专属硬核细节</h2>
+        <section aria-labelledby="capabilities-title" className="band border-t border-line bg-canvas px-4 py-10 sm:px-6 sm:py-12">
+          <div><p className="eyebrow">02 · 检查能力</p>
+            <h2 id="capabilities-title" className={SECTION_HEADING}>6 项高校专属硬核细节</h2>
+          </div>
           <ol className="mt-4 grid grid-cols-1 border-l border-t border-line-strong bg-surface sm:mt-5 sm:grid-cols-2 lg:grid-cols-3 dark:border-line">
             {CAPABILITIES.map(({ Icon, spec, title, detail, visual }) => (
               <li key={spec} className="flex min-w-0 flex-col border-b border-r border-line-strong p-5 transition-colors hover:bg-canvas/80 dark:border-line dark:hover:bg-instrument/40 xl:p-6">
@@ -316,9 +343,10 @@ export function LandingView({
           </ol>
         </section>
 
-        <section aria-label="大一到大四表格索引" className="pb-12 sm:pb-16">
+        <section aria-label="大一到大四表格索引" className="band border-t border-line bg-surface px-4 py-10 sm:px-6 sm:py-12">
           <div className="flex flex-col items-start justify-between gap-4 md:flex-row">
             <div>
+              <p className="eyebrow">03 · 校园场景</p>
               <h2 className={SECTION_HEADING}>大一到大四 · 9 张最常翻车的表</h2>
               <p className="mt-2 text-sm leading-6 text-muted">选一张表，按对应标准自查。也可以直接上传，让系统自动认表。</p>
             </div>
@@ -339,17 +367,17 @@ export function LandingView({
               </button>
             ))}
           </div>
-          <ol className="mt-4 grid grid-cols-1 gap-4 md:auto-rows-fr md:grid-cols-2 lg:grid-cols-3 lg:gap-x-5">
+          <ol key={group} className="scenario-grid mt-4 grid grid-cols-1 gap-4 md:auto-rows-fr md:grid-cols-2 lg:grid-cols-3 lg:gap-x-5">
             {matrix.map(entry => (
               <li key={entry.presetId} className="min-w-0">
                 <button type="button" data-preset-id={entry.presetId} onClick={() => onPickPreset(entry.presetId)}
-                  className="group flex h-full w-full flex-col items-stretch gap-4 rounded-xl border border-line bg-surface p-5 text-left transition-colors duration-200 hover:border-accent/40">
+                  className={`${card} items-stretch gap-4`}>
                   <span className="flex-1">
                     <span className="flex items-center justify-between gap-2 text-xs text-muted">
                       {entry.grade}<span className="font-mono text-2xs tracking-wider tabular-nums">{entry.code}</span>
                     </span>
                     <span className="mt-2 flex items-center justify-between gap-2 text-lg font-semibold leading-7 text-ink">
-                      {entry.title}<ArrowRight className="size-4 shrink-0 text-muted group-hover:text-signal-ink motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5" strokeWidth={1.75} aria-hidden />
+                      {entry.title}<ArrowRight className="size-4 shrink-0 text-muted group-hover:text-signal-ink motion-safe:transition-transform duration-200 motion-safe:group-hover:translate-x-1" strokeWidth={1.75} aria-hidden />
                     </span>
                     <span className="mt-1 block text-sm leading-5 text-muted">{entry.tagline}</span>
                   </span>

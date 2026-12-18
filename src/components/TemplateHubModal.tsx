@@ -57,7 +57,7 @@ async function copyText(text: string): Promise<boolean> {
 
 export function TemplateHubModal({
   open,
-  onClose,
+  onClose: finishClose,
   initialScenario,
   initialLibrary,
   onCalibrate,
@@ -70,11 +70,20 @@ export function TemplateHubModal({
   const [group, setGroup] = useState<ScenarioGroupId | 'all'>('all');
   const [library, setLibrary] = useState(initialLibrary);
   const dialog = useRef<HTMLDialogElement>(null);
+  const onClose = () => {
+    const node = dialog.current!;
+    if (node.dataset.closing) return;
+    node.dataset.closing = 'true';
+    const exit = node.getAnimations().find(animation => animation instanceof CSSAnimation && animation.animationName === 'fade-out');
+    if (exit) void exit.finished.then(finishClose, finishClose);
+    else finishClose();
+  };
   useEffect(() => {
     if (!open) return;
     const node = dialog.current!;
     const previous = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
+    delete node.dataset.closing;
     node.showModal();
     return () => {
       node.close();
@@ -123,12 +132,12 @@ export function TemplateHubModal({
   return (
     <dialog
       ref={dialog}
-      onCancel={onClose}
+      onCancel={event => { event.preventDefault(); onClose(); }}
       aria-modal="true"
       aria-label="标准空表与避坑指南"
       className="fixed inset-0 m-0 flex h-dvh max-h-none w-full max-w-none items-end justify-center bg-scrim/40 p-0 backdrop:bg-transparent sm:items-center sm:p-4"
     >
-      <div className="card-surface flex max-h-[92dvh] w-full max-w-[1040px] flex-col overflow-hidden">
+      <div className="dialog-panel card-surface flex max-h-[92dvh] w-full max-w-[1040px] flex-col overflow-hidden">
         <header className="flex items-center gap-2 border-b border-line px-4 py-3">
           <FileText className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.75} aria-hidden />
           <h2 className="min-w-0 truncate text-sm font-semibold text-ink">

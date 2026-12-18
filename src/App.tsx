@@ -693,7 +693,7 @@ function AppShell() {
         )}
 
       {/* 整页自然纵向滚动：外层不再锁死视口高度，任何面板都不会被父容器裁切。 */}
-      <main ref={mainRef} className="min-w-0 flex-1">
+      <main key={nav} ref={mainRef} className={`min-w-0 flex-1 ${nav === 'home' ? '' : 'view-enter'}`}>
         <Suspense fallback={<RouteSkeleton />}>
           {nav === 'home' ? (
             <LandingView

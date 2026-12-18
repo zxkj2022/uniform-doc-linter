@@ -123,16 +123,61 @@
     border: 1px solid transparent;
   }
 
-  .segments > button:is([aria-current='page'], [aria-pressed='true']) {
+  .segments > button[aria-pressed='true'] {
     color: var(--ink);
     background-color: var(--surface);
     border-color: var(--border);
     box-shadow: inset 0 1px var(--highlight), 0 1px 2px rgb(15 23 42 / 0.08);
   }
 
+  .segments > button[aria-current='page'] { color: var(--ink); }
   .segments > button[aria-current='page'] svg { color: var(--signal-ink); }
+  .nav-pill {
+    width: calc((100% - 8px) / 3);
+    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .view-enter { animation: view-in 180ms ease-out; }
+    .scenario-grid { animation: scale-in 180ms ease-out; }
+    dialog[open]:has(.dialog-panel) { animation: fade-in 200ms ease-out; }
+    .dialog-panel { --start-scale: 0.97; animation: scale-in 200ms cubic-bezier(0.16, 1, 0.3, 1); }
+    dialog[open][data-closing] { animation: fade-out 160ms ease-in forwards; }
+    dialog[data-closing] .dialog-panel { animation: scale-in 160ms ease-out reverse forwards; }
+
+    .band > :first-child, .band li {
+      transition: opacity 400ms, transform 400ms, background-color 180ms;
+      transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .band li:nth-child(2) { --delay: 50ms; }
+    .band li:nth-child(3) { --delay: 100ms; }
+    .band li:nth-child(4) { --delay: 150ms; }
+    .band li:nth-child(5) { --delay: 200ms; }
+    .band li:nth-child(n+6) { --delay: 240ms; }
+    .band li { transition-delay: var(--delay, 0ms), var(--delay, 0ms), 0ms; }
+    .band .pending-reveal:not(:focus-within) {
+      opacity: 0;
+      transform: translateY(14px);
+      transition: none;
+    }
+  }
+
+  @keyframes view-in { from { opacity: 0; transform: translateY(6px); } }
+  @keyframes scale-in { from { opacity: 0; transform: scale(var(--start-scale, 0.985)); } }
+
+  .band > * { max-width: 1200px; margin-inline: auto; }
+  .band .segments { width: 100%; background: transparent; padding-inline: 0; }
+  .eyebrow {
+    margin-bottom: 8px;
+    padding-left: 10px;
+    border-left: 2px solid var(--accent);
+    font: 500 12px/14px var(--font-mono);
+    color: var(--signal-ink);
+    letter-spacing: 0.06em;
+  }
 
   .hero-grid {
+    opacity: 1;
     position: relative;
     isolation: isolate;
   }

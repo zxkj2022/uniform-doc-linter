@@ -498,20 +498,15 @@ function buildDocumentXml(spec: DemoSpec): string {
       { align: 'left', spacing: { before: 0, after: 160, line: 260 } },
     ),
     table(GRID_MAIN, mainRows),
-    paragraph(
-      run(
-        bodyBreak
-          ? '注：本表一式两份，辅导员与院系各留存一份。'
-          : '注：本表一式两份，辅导员与院系各留存一份。',
-        { size: 18, breakMark: bodyBreak },
-      ),
-      { align: 'left', spacing: { before: 160, after: 160, line: 260 } },
-    ),
     table(GRID_OPINION, opinionRows),
     paragraph(run('申请人承诺：以上内容真实有效。', { size: 18 }), {
       align: 'left',
       spacing: { before: 160, after: 0, line: 260 },
     }),
+    paragraph(
+      run('注：本表一式两份，辅导员与院系各留存一份。', { size: 18, breakMark: bodyBreak }),
+      { align: 'left', spacing: { before: 160, after: 0, line: 260 } },
+    ),
     '<w:sectPr>' +
       '<w:pgSz w:w="11906" w:h="16838"/>' +
       '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="851" w:footer="992" w:gutter="0"/>' +
