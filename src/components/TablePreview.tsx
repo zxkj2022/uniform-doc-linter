@@ -38,6 +38,7 @@ interface TablePreviewProps {
   onCommitCellEdit?: (patch: CellEditPatch) => Promise<void>;
   onToggleCheckbox?: (edit: UnicodeCheckboxEdit) => Promise<void>;
   checkboxDisabled?: boolean;
+  inspectionScan?: boolean;
   /** 悬停「修复」时的淡色预览态：`cellKey → 修复后文本`。 */
   preview?: Map<string, string> | null;
   /** 一键修复后在目标坐标显示确认微弹。 */
@@ -112,6 +113,7 @@ export function TablePreview({
   onCommitCellEdit,
   onToggleCheckbox,
   checkboxDisabled = false,
+  inspectionScan = false,
   preview = null,
   confirm = null,
 }: TablePreviewProps) {
@@ -123,6 +125,16 @@ export function TablePreview({
   /** 正在原地编辑的单元格。 */
   const [editing, setEditing] = useState<{ key: string; draft: string } | null>(null);
   const [imageUrls, setImageUrls] = useState<Record<string, string>>({});
+  const scanUsed = useRef(false);
+  const [scanVisible, setScanVisible] = useState(false);
+
+  useEffect(() => {
+    if (!inspectionScan || scanUsed.current) return;
+    scanUsed.current = true;
+    setScanVisible(true);
+    const timer = window.setTimeout(() => setScanVisible(false), 300);
+    return () => window.clearTimeout(timer);
+  }, [inspectionScan]);
 
   /** 单元格里的图片（证件照）→ Blob URL，用于实时渲染缩略图。 */
   const cellImages = useMemo(() => probeCellImages(parsed), [parsed]);
@@ -468,8 +480,9 @@ export function TablePreview({
         </div>
       )}
       <div className="thin-scroll flex-1 overflow-auto bg-canvas px-3 py-4 sm:px-6 sm:py-6">
-        <article className="mx-auto w-full max-w-[900px] border border-line bg-surface px-4 pb-5 pt-8 shadow-sm sm:px-[6%] sm:pb-7 sm:pt-14">
-          {parsed.blocks.map((block, index) => {
+        <div className="relative mx-auto w-full max-w-[900px]">
+          <article className="w-full border border-line bg-surface px-4 pb-5 pt-8 shadow-sm sm:px-[6%] sm:pb-7 sm:pt-14">
+            {parsed.blocks.map((block, index) => {
             if (block.kind === 'paragraph') {
               const isTitle = index === 0;
               const paragraphIndex = nextParagraph++;
@@ -525,13 +538,15 @@ export function TablePreview({
               </div>
             );
           })}
-          {pages.size > 0 && (
-            <footer aria-label="纸张状态" className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 font-mono text-xs tabular-nums text-muted">
-              <span>{[...pageLabels].join(' / ')}</span>
-              {overflowCount > 0 && <span>{overflowCount} 个表格超出版心</span>}
-            </footer>
-          )}
-        </article>
+            {pages.size > 0 && (
+              <footer aria-label="纸张状态" className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 font-mono text-xs tabular-nums text-muted">
+                <span>{[...pageLabels].join(' / ')}</span>
+                {overflowCount > 0 && <span>{overflowCount} 个表格超出版心</span>}
+              </footer>
+            )}
+          </article>
+          <div aria-hidden className={`inspection-scan pointer-events-none absolute inset-0 overflow-hidden ${inspectionScan ? 'inspection-scan-active' : 'inspection-scan-idle'} ${scanVisible ? '' : 'inspection-scan-done'}`} />
+        </div>
       </div>
     </div>
   );

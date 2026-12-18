@@ -95,7 +95,7 @@ export function TopBar({ nav, onNavChange, onOpenRules, sceneLabel, inlineStanda
 
         <div className="flex min-w-0 max-w-full items-center justify-self-end gap-2 sm:gap-3">
           {onOpenRules ? (
-            <button type="button" onClick={onOpenRules} title="切换表格场景或查看本表检查标准"
+            <button type="button" aria-label={inlineStandard ? '本表检查标准' : `切换表格场景：${sceneLabel}`} onClick={onOpenRules} title="切换表格场景或查看本表检查标准"
               className={`inline-flex h-9 min-w-0 items-center gap-2 rounded-lg text-xs transition-colors ${inlineStandard
                 ? 'px-1 text-muted hover:bg-instrument hover:text-ink'
                 : 'border border-line bg-surface px-2.5 font-medium text-ink hover:border-accent/40 hover:bg-accent/[0.04] lg:px-3'}`}>

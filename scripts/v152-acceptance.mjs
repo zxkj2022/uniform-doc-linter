@@ -118,6 +118,23 @@ async function checkCalibration(page, context, triggerName) {
     await trigger.evaluate(button => document.activeElement === button && button.getAttribute('aria-expanded') === 'false'));
 }
 
+async function checkGlobalHeader(page, width) {
+  const controls = await page.evaluate(() => {
+    const header = document.querySelector('#app-header');
+    const visibleEnabled = (node) => Boolean(node && !node.disabled && node.getClientRects().length && getComputedStyle(node).visibility === 'visible');
+    return {
+      brand: visibleEnabled(header?.querySelector('button[aria-label="格度 UniForm，返回首页"]')),
+      navigation: Array.from(header?.querySelectorAll('nav[aria-label="主导航"] button') ?? []).filter(visibleEnabled),
+      standard: visibleEnabled(header?.querySelector('button[aria-label^="切换表格场景："]')),
+      theme: visibleEnabled(header?.querySelector('button[aria-label="切换到暗夜实验室"], button[aria-label="切换到冷白实验室"]')),
+    };
+  });
+  check(`${width}px 全局顶栏品牌可见且启用`, controls.brand);
+  check(`${width}px 全局顶栏三项导航可见且启用`, controls.navigation.length === 3);
+  check(`${width}px 全局顶栏标准入口可见且启用`, controls.standard);
+  check(`${width}px 全局顶栏主题切换可见且启用`, controls.theme);
+}
+
 async function checkStudentToolbar(page, width, fallback = false) {
   const toolbar = documentToolbar(page);
   const badge = toolbar.getByRole('button', { name: /^改选场景/ });
@@ -230,10 +247,7 @@ const CLIPPED = `(() => {
   );
   check('顶栏默认显示「标准：自动识别」', sceneLabel === '标准：自动识别', sceneLabel);
 
-  const headerButtons = await page.evaluate(
-    `Array.from(document.querySelectorAll('header button')).length`,
-  );
-  check('顶栏按钮总数收敛（品牌 + 3 Tab + 1 场景入口 = 5）', headerButtons === 5, `实际 ${headerButtons}`);
+  await checkGlobalHeader(page, 1440);
 
   // ---------- Hero Split Slider ----------
   const slider = page.locator('[role="slider"][aria-label="修复前后对比滑块"]');
@@ -633,6 +647,7 @@ const CLIPPED = `(() => {
     `Array.from(document.querySelectorAll('header nav[aria-label="主导航"] button')).map((b) => b.textContent.trim())`,
   );
   check('390px 顶栏仍为 3 个核心 Tab', navTabs.length === 3, navTabs.join(' | '));
+  await checkGlobalHeader(page, 390);
 
   // 390px 下两层图层仍须逐行对齐，且中线与 clip-path 裁切边界重合
   const mobileLayers = await page.evaluate(`(() => {
@@ -1254,8 +1269,24 @@ for (const [width, height] of [[1440, 900], [1280, 800], [390, 844], [1024, 900]
   const repaired = toolbar.getByRole('button', { name: '已全部修复', exact: true });
   check('stage2 修复结束显示「已全部修复」且可导出规范文档', await repaired.isVisible() &&
     await exportDocx.isVisible() && await exportDocx.isEnabled());
-  check('stage2 满分后「导出 .docx」晋升主按钮，修复按钮退为禁用态', await repaired.isDisabled() &&
-    await repaired.evaluate(background) !== primary && await exportDocx.evaluate(background) === primary);
+  const completionExport = page.locator('.canonical-docx-export');
+  const toolbarExport = toolbar.locator('.toolbar-docx-export');
+  const exportAction = async (locator, expectedName) => {
+    const downloadPromise = page.waitForEvent('download');
+    await locator.click();
+    const download = await downloadPromise;
+    return download.suggestedFilename().includes(expectedName);
+  };
+  const solidBlueButtons = await page.locator('button').evaluateAll((buttons) => buttons.filter((button) => {
+    const style = getComputedStyle(button);
+    return style.backgroundColor === 'rgb(37, 99, 235)' && style.color === 'rgb(255, 255, 255)' && style.visibility === 'visible' && !button.disabled;
+  }).length);
+  check('stage2 满分卡「导出规范 .docx」为唯一实心蓝主按钮，工具栏导出描边次级',
+    await repaired.isDisabled() && await completionExport.isVisible() && await completionExport.isEnabled() &&
+    await completionExport.evaluate(background) === primary && await toolbarExport.isVisible() && await toolbarExport.isEnabled() &&
+    await toolbarExport.evaluate((button) => getComputedStyle(button).backgroundColor !== 'rgb(37, 99, 235)' && getComputedStyle(button).borderStyle !== 'none') && solidBlueButtons === 1,
+    `实心蓝按钮 ${solidBlueButtons}`);
+  check('stage2 满分卡与工具栏导出按钮均可触发 .docx 下载', await exportAction(completionExport, '.docx') && await exportAction(toolbarExport, '.docx'));
 
   const diffButton = page.locator('button[aria-controls="edit-diff-body"]');
   await diffButton.click();
