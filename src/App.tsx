@@ -586,13 +586,19 @@ function AppShell() {
     ? sharedNotice.label ?? getPresetById(sharedNotice.presetId)?.scenario ?? '本院'
     : null;
 
+  const inlineScene = nav === 'student' && singleSource && !practice && !PDF_PATTERN.test(singleSource.fileName)
+    ? sharedLabel ?? (autoNotice?.kind === 'high' ? `自动 · ${sceneModeLabel(autoNotice.presetId)}`
+      : autoNotice ? '通用公文基础校验' : sceneLabel)
+    : null;
+
   return (
     <div className="flex min-h-dvh flex-col">
       <TopBar
         nav={nav}
         onNavChange={handleNavChange}
         onOpenRules={practice ? undefined : () => setRulesOpen(true)}
-        sceneLabel={practice?.pack.name ?? sceneLabel}
+        inlineStandard={!!inlineScene}
+        sceneLabel={practice?.pack.name ?? inlineScene ?? sceneLabel}
       />
 
       {!practice && sharedNotice && (
@@ -777,9 +783,7 @@ function AppShell() {
                 source={singleSource}
                 pack={singleSource.practice?.pack ?? pack}
                 onAutoDetect={singleSource.practice ? undefined : handleSingleAutoDetect}
-                scene={sharedLabel ?? (autoNotice?.kind === 'high'
-                  ? `自动 · ${sceneModeLabel(autoNotice.presetId)}`
-                  : autoNotice ? '通用公文基础校验' : sceneLabel)}
+                scene={inlineScene ?? sceneLabel}
                 sceneHint={sharedLabel ? `专属标准 · ${sharedLabel}` : autoNotice?.kind === 'high'
                   ? `已自动识别为《${getPresetById(autoNotice.presetId)?.scenario}》`
                   : autoNotice ? '未归入常见 9 类表，已启用「通用公文基础校验」防误报' : sceneLabel}

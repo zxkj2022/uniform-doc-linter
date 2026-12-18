@@ -658,9 +658,9 @@ export function AffairsWorkspace({
             </p>
           )}
           {!noticeText.trim() ? (
-            <section className="mt-5 text-xs" aria-label="四维编译示例">
-              <h3 className="font-medium text-ink">编译示例</h3>
-              <p className="mt-2 rounded-lg bg-canvas px-3 py-3 leading-6 text-muted">“请专业排名前 10% 的同学于 10 月 19 日 17:00 前提交申请表和成绩单，出生年月统一写成 YYYY.MM。”</p>
+            <section className="mt-4 rounded-xl border border-dashed border-muted/40 bg-canvas/60 p-3 text-xs text-muted sm:p-4" aria-label="四维编译示例">
+              <h3 className="inline-flex rounded-md bg-instrument px-2 py-1 text-2xs font-medium text-ink">示例预览 · 导入通知后自动替换</h3>
+              <p className="mt-3 leading-6">“请专业排名前 10% 的同学于 10 月 19 日 17:00 前提交申请表和成绩单，出生年月统一写成 YYYY.MM。”</p>
               <dl className="mt-2 divide-y divide-line">
                 {[
                   ['格式规范', '出生年月统一为 YYYY.MM'],
@@ -669,7 +669,7 @@ export function AffairsWorkspace({
                   ['材料清单', '申请表、成绩单'],
                 ].map(([label, example]) => (
                   <div key={label} className="flex items-baseline gap-5 py-3">
-                    <dt className="shrink-0 font-medium text-ink">{label}</dt><dd className="text-muted">{example}</dd>
+                    <dt className="shrink-0 font-medium">{label}</dt><dd>{example}</dd>
                   </div>
                 ))}
               </dl>

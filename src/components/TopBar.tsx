@@ -16,6 +16,7 @@ export interface TopBarProps {
   nav: NavKey;
   onNavChange: (nav: NavKey) => void;
   onOpenRules?: () => void;
+  inlineStandard?: boolean;
   sceneLabel: string;
 }
 
@@ -42,7 +43,7 @@ function ThemeSwitch() {
   );
 }
 
-export function TopBar({ nav, onNavChange, onOpenRules, sceneLabel }: TopBarProps) {
+export function TopBar({ nav, onNavChange, onOpenRules, sceneLabel, inlineStandard = false }: TopBarProps) {
   const [compact, setCompact] = useState(false);
 
   useEffect(() => {
@@ -95,9 +96,11 @@ export function TopBar({ nav, onNavChange, onOpenRules, sceneLabel }: TopBarProp
         <div className="flex min-w-0 max-w-full items-center justify-self-end gap-2 sm:gap-3">
           {onOpenRules ? (
             <button type="button" onClick={onOpenRules} title="切换表格场景或查看本表检查标准"
-              className="inline-flex h-9 min-w-0 items-center gap-2 rounded-lg border border-line bg-surface px-2.5 text-xs font-medium text-ink transition-colors hover:border-accent/40 hover:bg-accent/[0.04] lg:px-3">
+              className={`inline-flex h-9 min-w-0 items-center gap-2 rounded-lg text-xs transition-colors ${inlineStandard
+                ? 'px-1 text-muted hover:bg-instrument hover:text-ink'
+                : 'border border-line bg-surface px-2.5 font-medium text-ink hover:border-accent/40 hover:bg-accent/[0.04] lg:px-3'}`}>
               <SlidersHorizontal className="size-3.5 shrink-0 text-muted" strokeWidth={1.75} aria-hidden />
-              <span className="truncate">标准：{sceneLabel}</span>
+              <span className="truncate">{inlineStandard ? `本表：${sceneLabel}` : `标准：${sceneLabel}`}</span>
             </button>
           ) : (
             <span className="truncate text-xs font-medium text-muted" title={sceneLabel}>

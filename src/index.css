@@ -108,13 +108,25 @@
     border-color: var(--border);
   }
 
+  #app-header button,
+  #app-header button * {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  #app-header button:focus:not(:focus-visible) {
+    outline: none;
+    box-shadow: none;
+  }
+
   #app-header {
-    transition: transform 200ms ease, background-color 180ms, border-color 180ms;
+    transition: background-color 180ms, border-color 180ms;
   }
 
   @media (max-width: 767px) {
+    #app-header, .toast-stack { transition: transform 200ms ease, background-color 180ms, border-color 180ms; }
     /* 整体上移第一行的高度，保留文档占位，避免滚动锚点来回跳动。 */
-    #app-header[data-compact='true']:not(:has(:focus-visible)) {
+    #app-header[data-compact='true']:not(:has(:focus-visible)),
+    #root:has(#app-header[data-compact='true']:not(:has(:focus-visible))) .toast-stack {
       transform: translateY(-52px);
     }
   }

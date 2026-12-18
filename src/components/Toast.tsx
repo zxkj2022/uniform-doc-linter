@@ -53,7 +53,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     const header = document.getElementById('app-header');
     if (!header) return;
     const update = () => {
-      if (stack.current) stack.current.style.top = `${header.getBoundingClientRect().bottom + 16}px`;
+      if (stack.current) stack.current.style.top = `${header.offsetHeight + 16}px`;
     };
     update();
     const observer = new ResizeObserver(update);
@@ -98,7 +98,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         role="status"
         aria-live="polite"
         ref={stack}
-        className="pointer-events-none fixed inset-x-0 z-50 flex flex-col items-center gap-2 px-4 sm:items-end"
+        className="toast-stack pointer-events-none fixed inset-x-0 z-50 flex flex-col items-center gap-2 px-4 sm:items-end"
       >
         {items.map((item) => (
           <div

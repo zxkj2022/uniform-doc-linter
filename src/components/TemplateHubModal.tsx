@@ -68,6 +68,8 @@ export function TemplateHubModal({
     initialScenario ?? BLANK_TEMPLATES[0].id,
   );
   const [group, setGroup] = useState<ScenarioGroupId | 'all'>('all');
+  const [expanded, setExpanded] = useState(false);
+  const picker = useRef<HTMLButtonElement>(null);
   const [library, setLibrary] = useState(initialLibrary);
   const dialog = useRef<HTMLDialogElement>(null);
   const onClose = () => {
@@ -167,10 +169,14 @@ export function TemplateHubModal({
           ))}
         </nav>
 
-        {library ? <TemplateLibrary onLoad={onLoad} onCalibrate={(baseline) => { onCalibrate(baseline); onClose(); }} /> : <>
-        {/* 9 大场景切换（按「评优资助 / 毕业实践 / 学业深造」轻量分组） */}
-        <nav aria-label="9 大场景" className="border-b border-line px-4 py-2.5">
-          <div className="flex flex-wrap items-center gap-1.5">
+        {library ? <TemplateLibrary onLoad={onLoad} onCalibrate={(baseline) => { onCalibrate(baseline); onClose(); }} /> : <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+        <button ref={picker} type="button" aria-expanded={expanded} aria-controls="template-scenes"
+          onClick={() => setExpanded(!expanded)}
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-4 py-3 text-xs text-ink lg:hidden">
+          {meta.scenario}<span className="shrink-0 text-accent">{expanded ? '收起场景' : '切换场景'}</span>
+        </button>
+        <nav id="template-scenes" aria-label="9 大场景" className={`${expanded ? 'block' : 'hidden'} thin-scroll max-h-[34dvh] shrink-0 overflow-y-auto border-b border-line px-3 py-3 lg:block lg:max-h-none lg:w-[284px] lg:border-b-0 lg:border-r`}>
+          <div className="flex flex-wrap items-center gap-1.5 lg:grid lg:grid-cols-2">
             <button
               type="button"
               aria-pressed={group === 'all'}
@@ -200,7 +206,7 @@ export function TemplateHubModal({
             ))}
           </div>
 
-          <div className="mt-2 flex flex-wrap gap-1.5">
+          <div className="mt-3 flex flex-wrap gap-1.5 lg:flex-col">
             {visibleTemplates.map((item) => {
               const active = item.id === meta.id;
               return (
@@ -210,13 +216,15 @@ export function TemplateHubModal({
                   aria-pressed={active}
                   onClick={() => {
                     setScenarioId(item.id);
+                    setExpanded(false);
+                    picker.current?.focus();
                     setStatus(null);
                     setCopiedId(null);
                   }}
-                  className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors duration-150 ${
+                  className={`rounded-lg border px-3 py-2 text-left text-xs font-medium transition-colors duration-150 lg:text-sm ${
                     active
-                      ? 'border-accent bg-accent text-white shadow-panel'
-                      : 'border-line bg-canvas text-muted hover:border-accent/40 hover:text-ink'
+                      ? 'border-accent/40 bg-accent/10 text-accent'
+                      : 'border-line text-muted hover:border-accent/40 hover:text-ink lg:border-transparent'
                   }`}
                 >
                   {item.scenario}
@@ -226,7 +234,7 @@ export function TemplateHubModal({
           </div>
         </nav>
 
-        <div className="thin-scroll min-h-0 flex-1 overflow-y-auto px-4 py-4">
+        <div key={meta.id} className="thin-scroll min-h-0 min-w-0 flex-1 overflow-y-auto p-4 lg:border-l-0 lg:p-5">
           {/* 场景头 + 下载 */}
           <section aria-label="标准空表" className="rounded-lg border border-line bg-canvas p-4">
             <p className="text-2xs uppercase tracking-wide text-muted">标准干净空表</p>
@@ -371,7 +379,7 @@ export function TemplateHubModal({
           </section>
         </div>
 
-        </>}
+        </div>}
         <footer className="flex shrink-0 items-center gap-2 border-t border-line px-4 py-3">
           <span className="min-w-0 flex-1 text-2xs text-muted">
             {library

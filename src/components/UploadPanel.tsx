@@ -225,8 +225,11 @@ export function UploadPanel({
   const lockedStandard = scenario
     ? `${scenario.title}${activePresetId === null ? '（自定义标准）' : ''}`
     : '自定义标准';
-  const scenarioPickLabel = autoDetect ? '自动识别（默认）' : `已锁定 · ${lockedStandard}`;
-  const steps = [
+  const steps = isBatch ? [
+    { n: '1', title: '批量导入材料', hint: '选择多份文件或拖入 .zip 压缩包' },
+    { n: '2', title: '核对全班提交情况', hint: '查看质检结果，导入花名册核对缺交名单' },
+    { n: '3', title: '生成催改清单', hint: '复制催改通知，或打包导出修复后的材料' },
+  ] : [
     { n: '1', title: '选择或拖入文件', hint: '支持 .docx 申请表和 .pdf 终稿' },
     {
       n: '2',
@@ -243,9 +246,8 @@ export function UploadPanel({
 
   return (
     <div className="mx-auto w-full max-w-[1120px] px-4 py-8 sm:px-6 sm:py-10">
-      {!isBatch && (
         <ol
-          aria-label="三步完成自查"
+          aria-label={isBatch ? '三步完成批审' : '三步完成自查'}
           className="grid gap-2 sm:grid-cols-3"
         >
           {steps.map((step) => (
@@ -265,9 +267,8 @@ export function UploadPanel({
             </li>
           ))}
         </ol>
-      )}
 
-      <div className={isBatch ? 'mx-auto max-w-3xl sm:mt-8' : 'mt-6 grid gap-6 lg:grid-cols-12'}>
+      <div className={isBatch ? 'mx-auto mt-6 max-w-3xl sm:mt-8' : 'mt-6 grid gap-6 lg:grid-cols-12'}>
         <section className="lg:col-span-7">
           <span
             className="mb-3 block h-1.5 w-10 rounded bg-signal-ink"
@@ -363,14 +364,10 @@ export function UploadPanel({
                 onClick={() => setScenarioListOpen((open) => !open)}
                 aria-expanded={scenarioListOpen}
                 aria-controls="scenario-pick-list"
-                className="flex w-full items-center gap-2 rounded-md border border-line bg-surface px-3.5 py-2.5 text-left transition-transform duration-150 hover:border-muted/40 active:scale-[0.98]"
+                className="inline-flex min-h-9 items-center gap-1 rounded-md text-xs font-medium text-muted hover:text-accent"
               >
-                <span className="min-w-0 flex-1 text-xs leading-relaxed text-ink">
-                  <span className="font-semibold">当前标准：</span>
-                  {scenarioPickLabel}
-                </span>
-                <span className="shrink-0 text-xs text-muted">
-                  {scenarioListOpen ? '收起' : autoDetect ? '手动指定' : '切换标准'}
+                <span>
+                  {scenarioListOpen ? '收起场景' : autoDetect ? '手动指定场景' : `切换场景 · ${lockedStandard}`}
                 </span>
                 <ChevronDown
                   className={`h-4 w-4 shrink-0 text-muted transition-transform duration-150 ${
