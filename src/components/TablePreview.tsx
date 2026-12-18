@@ -38,6 +38,7 @@ interface TablePreviewProps {
   onCommitCellEdit?: (patch: CellEditPatch) => Promise<void>;
   onToggleCheckbox?: (edit: UnicodeCheckboxEdit) => Promise<void>;
   checkboxDisabled?: boolean;
+  inspectionScan?: boolean;
   /** 悬停「修复」时的淡色预览态：`cellKey → 修复后文本`。 */
   preview?: Map<string, string> | null;
   /** 一键修复后在目标坐标显示确认微弹。 */
@@ -52,6 +53,53 @@ interface CellIssue {
 const SEVERITY_RANK: Record<Severity, number> = { error: 0, warning: 1, pass: 2 };
 const DATE_VALUE = /^\d{4}(?:年\d{1,2}月(?:\d{1,2}日)?|[./-]\d{1,2}(?:[./-]\d{1,2})?)$/;
 
+function TableViewport({ children, width }: { children: ReactNode; width: number }) {
+  const viewport = useRef<HTMLDivElement>(null);
+  const [actual, setActual] = useState(false);
+  const [available, setAvailable] = useState(0);
+  const [overflow, setOverflow] = useState(false);
+  const [more, setMore] = useState(false);
+
+  useEffect(() => {
+    const node = viewport.current!;
+    const measure = () => {
+      setAvailable(node.clientWidth);
+      setOverflow(node.scrollWidth > node.clientWidth);
+      setMore(node.scrollWidth - node.clientWidth - node.scrollLeft > 1);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    observer.observe(node.querySelector('table')!);
+    node.addEventListener('scroll', measure);
+    return () => {
+      observer.disconnect();
+      node.removeEventListener('scroll', measure);
+    };
+  }, []);
+
+  return (
+    <div className="relative">
+      {available > 0 && (width > available || overflow || actual) && (
+        <div className="mb-1 flex flex-wrap items-center justify-end gap-1 text-2xs text-muted">
+          {overflow && <span className="mr-auto inline-flex items-center gap-1">
+            <MoveHorizontal className="size-3.5" aria-hidden />表格可左右滑动查看
+          </span>}
+          {['适合宽度', '100%'].map((label, i) => (
+            <button key={label} type="button" aria-pressed={actual === !!i} onClick={() => setActual(!!i)}
+              className="rounded px-2 py-1 hover:text-ink aria-pressed:bg-signal-soft aria-pressed:text-accent">{label}</button>
+          ))}
+        </div>
+      )}
+      <div className="relative">
+        <div ref={viewport} className="thin-scroll overflow-x-auto" style={{ '--table-width': actual ? `${width}px` : '100%' } as React.CSSProperties}>
+          {children}
+        </div>
+        {more && <span aria-hidden className="pointer-events-none absolute inset-y-0 right-0 w-5 bg-gradient-to-l from-scrim/20 dark:from-ink/15" />}
+      </div>
+    </div>
+  );
+}
+
 export function TablePreview({
   parsed,
   pack,
@@ -65,6 +113,7 @@ export function TablePreview({
   onCommitCellEdit,
   onToggleCheckbox,
   checkboxDisabled = false,
+  inspectionScan = false,
   preview = null,
   confirm = null,
 }: TablePreviewProps) {
@@ -303,9 +352,8 @@ export function TablePreview({
         title={shaded ? '含网页/AI 复制底纹，打印发灰' : profileKeys?.includes(key) ? '档案预填，请核对' : editable ? '双击或按 Enter 可原地改字' : undefined}
         className={[
           'relative border border-line-strong px-2 py-2 align-middle text-[13px] leading-[1.55]',
-          date ? 'min-w-[7rem] whitespace-nowrap' : photo ? 'min-w-[6.25rem] whitespace-pre-line text-balance'
-            : isLabel || /^出生年[月日]/.test(cell.text) ? 'min-w-[4.5rem] whitespace-pre-wrap text-balance'
-            : /^\d{6,18}$/.test(shownText) ? 'whitespace-nowrap' : 'min-w-14 whitespace-pre-wrap break-words',
+          'whitespace-pre-wrap [overflow-wrap:anywhere]',
+          (date || photo || isLabel) ? 'text-balance' : '',
           issue ? 'pr-5' : '',
           center ? 'text-center' : 'text-left',
           isLabel ? 'bg-canvas font-medium text-ink' : 'bg-surface text-ink',
@@ -422,8 +470,9 @@ export function TablePreview({
         </div>
       )}
       <div className="thin-scroll flex-1 overflow-auto bg-canvas px-3 py-4 sm:px-6 sm:py-6">
-        <article className="mx-auto w-full max-w-[900px] border border-line bg-surface px-4 pb-5 pt-8 shadow-sm sm:px-[6%] sm:pb-7 sm:pt-14">
-          {parsed.blocks.map((block, index) => {
+        <div className="relative mx-auto w-full max-w-[900px]">
+          <article className="w-full border border-line bg-surface px-4 pb-5 pt-8 shadow-sm sm:px-[6%] sm:pb-7 sm:pt-14">
+            {parsed.blocks.map((block, index) => {
             if (block.kind === 'paragraph') {
               const isTitle = index === 0;
               const paragraphIndex = nextParagraph++;
@@ -448,20 +497,16 @@ export function TablePreview({
             const total = page?.grid ?? 0;
 
             return (
-              <div key={`t-${table.index}`} className="mb-6">
+              <div key={`t-${table.index}`} className={parsed.blocks[index + 1]?.kind === 'table' ? 'mb-1' : 'mb-4'}>
                 {page?.overflow && (
                   <p className="mb-2 ml-auto w-fit rounded-full border border-warning/30 bg-warning/5 px-2.5 py-1 text-xs font-medium text-warning shadow-sm">
                     表 {table.index} · {page.label}
                   </p>
                 )}
-                <p className="mb-1 flex items-center gap-1.5 text-2xs text-muted sm:hidden">
-                  <MoveHorizontal className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden />
-                  表格可左右滑动查看
-                </p>
-                <div className="thin-scroll overflow-x-auto">
-                  {/* 自动布局优先使用 tblGrid，窄列按单元格的最小宽度重新分配。 */}
+                {/* Word 网格宽度为 twip，96 CSS px 对应 1440 twip。 */}
+                <TableViewport width={total ? total / 15 : table.columnCount * 80}>
                   <table aria-label={`表 ${table.index} · ${table.rows.length} 行 × ${table.columnCount} 列`}
-                    className="w-full table-auto border-collapse border border-line-strong tabular-nums">
+                    className="w-[var(--table-width)] table-auto border-collapse border border-line-strong tabular-nums">
                     {total > 0 && (
                       <colgroup>
                         {table.colWidths.map((width, colIndex) => (
@@ -479,17 +524,19 @@ export function TablePreview({
                       ))}
                     </tbody>
                   </table>
-                </div>
+                </TableViewport>
               </div>
             );
           })}
-          {pages.size > 0 && (
-            <footer aria-label="纸张状态" className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 font-mono text-xs tabular-nums text-muted">
-              <span>{[...pageLabels].join(' / ')}</span>
-              {overflowCount > 0 && <span>{overflowCount} 个表格超出版心</span>}
-            </footer>
-          )}
-        </article>
+            {pages.size > 0 && (
+              <footer aria-label="纸张状态" className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 font-mono text-xs tabular-nums text-muted">
+                <span>{[...pageLabels].join(' / ')}</span>
+                {overflowCount > 0 && <span>{overflowCount} 个表格超出版心</span>}
+              </footer>
+            )}
+          </article>
+          {inspectionScan && <div aria-hidden className="inspection-scan pointer-events-none absolute inset-0 overflow-hidden" />}
+        </div>
       </div>
     </div>
   );

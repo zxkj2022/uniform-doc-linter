@@ -16,6 +16,7 @@ export interface TopBarProps {
   nav: NavKey;
   onNavChange: (nav: NavKey) => void;
   onOpenRules?: () => void;
+  inlineStandard?: boolean;
   sceneLabel: string;
 }
 
@@ -42,7 +43,7 @@ function ThemeSwitch() {
   );
 }
 
-export function TopBar({ nav, onNavChange, onOpenRules, sceneLabel }: TopBarProps) {
+export function TopBar({ nav, onNavChange, onOpenRules, sceneLabel, inlineStandard = false }: TopBarProps) {
   const [compact, setCompact] = useState(false);
 
   useEffect(() => {
@@ -78,11 +79,13 @@ export function TopBar({ nav, onNavChange, onOpenRules, sceneLabel }: TopBarProp
           <span className="font-mono text-[13px] font-medium tracking-tight text-muted max-[350px]:hidden">UniForm</span>
         </button>
 
-        <nav aria-label="主导航" className="segments order-last col-span-2 flex gap-1 rounded-lg bg-instrument p-1 md:order-none md:col-span-1">
+        <nav aria-label="主导航" className="segments relative isolate order-last col-span-2 grid grid-cols-3 rounded-lg bg-instrument p-1 md:order-none md:col-span-1">
+          <span aria-hidden className="nav-pill pointer-events-none absolute inset-y-1 left-1 -z-10 rounded-md border border-line bg-surface shadow-sm"
+            style={{ opacity: nav === 'home' ? 0 : 1, transform: `translateX(${Math.max(0, NAV_ITEMS.findIndex(item => item.key === nav)) * 100}%)` }} />
           {NAV_ITEMS.map(({ key, label, shortLabel, Icon }) => (
             <button key={key} type="button" aria-current={key === nav ? 'page' : undefined}
               onClick={() => onNavChange(key)}
-              className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[13px] font-medium text-ink/70 transition-colors hover:text-ink dark:text-muted dark:hover:text-ink md:flex-none lg:gap-2 lg:px-4">
+              className="relative z-[1] inline-flex h-8 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[13px] font-medium text-ink/70 transition-colors hover:text-ink dark:text-muted dark:hover:text-ink md:flex-none lg:gap-2 lg:px-4">
               <Icon className="size-4" strokeWidth={1.7} aria-hidden />
               <span className="hidden sm:inline">{label}</span>
               <span className="sm:hidden">{shortLabel}</span>
@@ -92,10 +95,12 @@ export function TopBar({ nav, onNavChange, onOpenRules, sceneLabel }: TopBarProp
 
         <div className="flex min-w-0 max-w-full items-center justify-self-end gap-2 sm:gap-3">
           {onOpenRules ? (
-            <button type="button" onClick={onOpenRules} title="切换表格场景或查看本表检查标准"
-              className="inline-flex h-9 min-w-0 items-center gap-2 rounded-lg border border-line bg-surface px-2.5 text-xs font-medium text-ink transition-colors hover:border-accent/40 hover:bg-accent/[0.04] lg:px-3">
+            <button type="button" aria-label={inlineStandard ? '本表检查标准' : `切换表格场景：${sceneLabel}`} onClick={onOpenRules} title="切换表格场景或查看本表检查标准"
+              className={`inline-flex h-9 min-w-0 items-center gap-2 rounded-lg text-xs transition-colors ${inlineStandard
+                ? 'px-1 text-muted hover:bg-instrument hover:text-ink'
+                : 'border border-line bg-surface px-2.5 font-medium text-ink hover:border-accent/40 hover:bg-accent/[0.04] lg:px-3'}`}>
               <SlidersHorizontal className="size-3.5 shrink-0 text-muted" strokeWidth={1.75} aria-hidden />
-              <span className="truncate">标准：{sceneLabel}</span>
+              <span className="truncate">{inlineStandard ? `本表：${sceneLabel}` : `标准：${sceneLabel}`}</span>
             </button>
           ) : (
             <span className="truncate text-xs font-medium text-muted" title={sceneLabel}>

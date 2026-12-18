@@ -549,8 +549,8 @@ export function SingleWorkspace({ source, pack, calibration, scene, sceneHint, o
           >
             <span>{fixCompleted ? '已全部修复' : '一键无损修复'}</span>
           </Button>
-          <Button size="sm" className="min-h-8 max-sm:min-h-9 max-sm:!px-2 max-[360px]:[&>svg]:hidden"
-            variant={result?.score === 100 ? 'primary' : 'secondary'}
+          <Button size="sm" className="toolbar-docx-export min-h-8 max-sm:min-h-9 max-sm:!px-2 max-[360px]:[&>svg]:hidden"
+            variant="secondary"
             onClick={() => void handleDownload()}
             disabled={fixing || busy || editing || !result}
             icon={<Download className="h-4 w-4" strokeWidth={1.75} aria-hidden />}
@@ -682,6 +682,7 @@ export function SingleWorkspace({ source, pack, calibration, scene, sceneHint, o
               onCommitCellEdit={(patch) => applyEdits([patch])}
               onToggleCheckbox={(edit) => applyEdits([edit])}
               checkboxDisabled={busy || editing || fixing}
+              inspectionScan={source.origin === 'demo' && !source.practice}
               profileKeys={source.profileKeys}
               preview={previewMap}
               confirm={confirm}

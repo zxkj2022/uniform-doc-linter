@@ -65,9 +65,9 @@ export default {
       },
       transitionProperty: {
         DEFAULT: 'transform, opacity',
-        all: 'transform, opacity',
+        all: 'all',
         colors: 'color, background-color, border-color, fill, stroke',
-        shadow: 'transform, opacity',
+        shadow: 'box-shadow, transform',
       },
       animation: {
         spin: 'spin 300ms linear infinite',

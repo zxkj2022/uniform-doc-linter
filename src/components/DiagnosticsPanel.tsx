@@ -774,7 +774,7 @@ export function DiagnosticsPanel({
               <p className="mb-3 mt-1 text-xs leading-5 text-muted">
                 已按当前标准核验 {result.passCount} 项，保留原表排版，可直接提交。
               </p>
-              <Button variant="primary" onClick={onDownload} disabled={editing}
+              <Button variant="primary" className="canonical-docx-export" onClick={onDownload} disabled={editing}
                 icon={<Download className="h-4 w-4" aria-hidden />}>
                 导出规范 .docx
               </Button>

@@ -98,7 +98,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         role="status"
         aria-live="polite"
         ref={stack}
-        className="pointer-events-none fixed inset-x-0 z-50 flex flex-col items-center gap-2 px-4 sm:items-end"
+        className="toast-stack pointer-events-none fixed inset-x-4 z-50 flex flex-col items-center gap-2 sm:w-max sm:left-auto sm:right-4 sm:items-end"
       >
         {items.map((item) => (
           <div

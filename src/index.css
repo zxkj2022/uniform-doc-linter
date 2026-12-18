@@ -32,7 +32,7 @@
     --signal-soft: rgb(var(--accent-rgb) / 0.10);
     --signal-soft-alpha: 0.10;
     --technical-bg: rgb(var(--technical-bg-rgb));
-    --technical-bg-rgb: var(--instrument-rgb);
+    --technical-bg-rgb: 248 250 252;
     --technical-ink-rgb: var(--ink-rgb);
     --technical-signal-rgb: var(--accent-hover-rgb);
     --error-rgb: 220 38 38;
@@ -66,6 +66,7 @@
     --signal-ink-rgb: 6 182 212;
     --signal-ink: var(--cyan);
     --technical-signal-rgb: var(--signal-ink-rgb);
+    --technical-bg-rgb: var(--instrument-rgb);
     --error-ink: color-mix(in srgb, var(--error) 70%, var(--ink));
     --warning-ink: var(--warning);
     --pass-ink: color-mix(in srgb, var(--pass) 85%, var(--ink));
@@ -108,31 +109,109 @@
     border-color: var(--border);
   }
 
+  #app-header button,
+  #app-header button * {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  #app-header button:focus:not(:focus-visible) {
+    outline: none;
+    box-shadow: none;
+  }
+
+  #app-header button:focus-visible {
+    box-shadow: 0 0 0 2px rgb(var(--accent-rgb) / 0.4);
+  }
+
   #app-header {
-    transition: transform 200ms ease, background-color 180ms, border-color 180ms;
+    transition: background-color 180ms, border-color 180ms;
   }
 
   @media (max-width: 767px) {
+    #app-header, .toast-stack { transition: transform 200ms ease, background-color 180ms, border-color 180ms; }
     /* 整体上移第一行的高度，保留文档占位，避免滚动锚点来回跳动。 */
-    #app-header[data-compact='true']:not(:has(:focus-visible)) {
+    #app-header[data-compact='true']:not(:has(:focus-visible)),
+    #root:has(#app-header[data-compact='true']:not(:has(:focus-visible))) .toast-stack {
       transform: translateY(-52px);
     }
   }
 
-  .segments > button {
-    border: 1px solid transparent;
-  }
+  .segments { border-radius: 10px; }
+  .segments > button, .segments > .nav-pill { border-radius: 7px; }
+  .segments > button[aria-pressed] { border: 1px solid transparent; }
 
-  .segments > button:is([aria-current='page'], [aria-pressed='true']) {
+  .segments > button[aria-pressed='true'] {
     color: var(--ink);
     background-color: var(--surface);
     border-color: var(--border);
     box-shadow: inset 0 1px var(--highlight), 0 1px 2px rgb(15 23 42 / 0.08);
   }
 
+  .segments > button[aria-current='page'] { color: var(--ink); }
   .segments > button[aria-current='page'] svg { color: var(--signal-ink); }
+  .nav-pill {
+    width: calc((100% - 8px) / 3);
+    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .view-enter { animation: view-in 180ms ease-out; }
+    .scenario-grid { animation: scale-in 180ms ease-out; }
+    dialog[open]:has(.dialog-panel) { animation: fade-in 200ms ease-out; }
+    .dialog-panel { --start-scale: 0.97; animation: scale-in 200ms cubic-bezier(0.16, 1, 0.3, 1); }
+    dialog[open][data-closing] { animation: fade-out 160ms ease-in forwards; }
+    dialog[data-closing] .dialog-panel { animation: scale-in 160ms ease-out reverse forwards; }
+
+    .band > :first-child, .band li {
+      transition: opacity 400ms, transform 400ms, background-color 180ms;
+      transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .band li:nth-child(2) { --delay: 50ms; }
+    .band li:nth-child(3) { --delay: 100ms; }
+    .band li:nth-child(4) { --delay: 150ms; }
+    .band li:nth-child(5) { --delay: 200ms; }
+    .band li:nth-child(n+6) { --delay: 240ms; }
+    .band li { transition-delay: var(--delay, 0ms), var(--delay, 0ms), 0ms; }
+    .band .pending-reveal:not(:focus-within) {
+      opacity: 0;
+      transform: translateY(14px);
+      transition: none;
+    }
+  }
+
+  @keyframes view-in { from { opacity: 0; transform: translateY(6px); } }
+  @keyframes scale-in { from { opacity: 0; transform: scale(var(--start-scale, 0.985)); } }
+
+  .band > * { max-width: 1200px; margin-inline: auto; }
+  .band .segments, #app-header .segments { border-radius: 10px; }
+  .hero-grid p.rounded-full { border-radius: 9999px; }
+
+  /* 矮屏桌面保留完整对比表和三端入口，避免把操作挤到折叠线下。 */
+  @media (min-width: 1024px) and (max-height: 880px) {
+    section.hero-grid { padding-block: clamp(20px, 10vh - 54px, 34px); }
+    .band.role-band { padding-top: 16px; }
+    .role-band ul { margin-top: 12px; }
+    .role-band button { padding: 16px; }
+    .role-band button > span:last-child { margin-top: 12px; padding-top: 10px; }
+  }
+  @media (min-width: 1024px) and (max-height: 760px) {
+    .inspection-card > div:first-child, .inspection-card figcaption { padding-block: 7px; }
+    .inspection-card > ul + div { padding-bottom: 12px; }
+    .inspection-card .inspection-row { height: 38px; }
+    .role-band button > span:nth-child(2) { margin-top: 6px; }
+    .role-band button > span:nth-child(3) { margin-top: 4px; line-height: 20px; }
+  }
+  .eyebrow {
+    margin-bottom: 8px;
+    padding-left: 10px;
+    border-left: 2px solid var(--accent);
+    font: 500 12px/14px var(--font-mono);
+    color: var(--signal-ink);
+    letter-spacing: 0.06em;
+  }
 
   .hero-grid {
+    opacity: 1;
     position: relative;
     isolation: isolate;
   }
@@ -143,22 +222,10 @@
     inset: 0;
     z-index: -1;
     pointer-events: none;
-    background-image: linear-gradient(var(--grid-line) 1px, transparent 1px),
-      linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+    background-image: radial-gradient(rgb(var(--ink-rgb) / 0.07) 1px, transparent 1.2px);
     background-position: center;
-    background-size: 32px 32px;
+    background-size: 20px 20px;
     mask-image: radial-gradient(ellipse 70% 60% at 50% 38%, #000 30%, transparent 80%);
-  }
-
-  .hero-card-glow::before {
-    content: '';
-    position: absolute;
-    z-index: -1;
-    inset: 0;
-    background: radial-gradient(ellipse at 42% 56%, var(--accent) 24%, var(--cyan) 60%, transparent 85%);
-    filter: blur(64px);
-    opacity: var(--glow-opacity);
-    pointer-events: none;
   }
 
   .engineering-grid {
@@ -183,6 +250,24 @@
 
   .score-pop {
     animation: score-pop 220ms cubic-bezier(0.16, 1, 0.3, 1) 1;
+  }
+
+  .inspection-scan::after {
+    content: '';
+    position: absolute;
+    inset: 0 0 auto;
+    height: 24%;
+    pointer-events: none;
+    background: linear-gradient(180deg, transparent, rgb(var(--accent-rgb) / 0.12), transparent);
+    opacity: 0;
+    animation: inspection-scan 300ms ease-out 1;
+  }
+
+  @keyframes inspection-scan {
+    0% { transform: translateY(-100%); opacity: 0; }
+    15% { transform: translateY(-25%); opacity: 0.75; }
+    70% { transform: translateY(150%); opacity: 0.75; }
+    100% { transform: translateY(500%); opacity: 0; }
   }
 
   .inspection-card {
@@ -491,7 +576,7 @@ td[data-paste-shading]::before {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .demo-scanline, .cta-sheen::after, .task-progress::after {
+  .demo-scanline, .cta-sheen::after, .task-progress::after, .inspection-scan {
     display: none;
   }
 
