@@ -251,79 +251,26 @@ const CLIPPED = `(() => {
 
   await checkGlobalHeader(page, 1440);
 
-  // ---------- Hero Split Slider ----------
-  const slider = page.locator('[role="slider"][aria-label="修复前后对比滑块"]');
-  check('Hero 存在可拖拽对比滑块', (await slider.count()) === 1);
-  const before = await slider.getAttribute('aria-valuenow');
-  await slider.focus();
-  for (let i = 0; i < 5; i += 1) await page.keyboard.press('ArrowRight');
-  const afterKeyboard = await slider.getAttribute('aria-valuenow');
-  check('键盘方向键可调节分割比例', Number(afterKeyboard) > Number(before), `${before} → ${afterKeyboard}`);
-
-  const box = await slider.boundingBox();
-  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(box.x + box.width * 0.85, box.y + box.height / 2, { steps: 6 });
-  await page.mouse.up();
-  const afterDrag = Number(await slider.getAttribute('aria-valuenow'));
-  check('鼠标拖拽可改变分割比例', afterDrag > 70, `aria-valuenow=${afterDrag}`);
-
-  // 两层图层必须逐行像素级对齐（否则裁切边界会与中线错位）
-  const layerRows = await page.evaluate(`(() => {
-    const root = document.querySelector('[role="slider"][aria-label="修复前后对比滑块"] > div');
-    const [afterLayer, beforeLayer, divider] = Array.from(root.children);
-    const rect = (node) => {
-      const r = node.getBoundingClientRect();
-      return { x: r.left, y: r.top, w: r.width, h: r.height };
-    };
-    const afterRows = Array.from(afterLayer.querySelectorAll('li')).map(rect);
-    const beforeRows = Array.from(beforeLayer.querySelectorAll('li')).map(rect);
-    const rootRect = rect(root);
-    const dividerRect = rect(divider);
-    return {
-      afterRows,
-      beforeRows,
-      rootRect,
-      dividerCenterX: dividerRect.x + dividerRect.w / 2,
-      position: Number(root.parentElement.getAttribute('aria-valuenow')),
-    };
-  })()`);
-  const rowMisaligned = layerRows.afterRows.some((row, index) => {
-    const other = layerRows.beforeRows[index];
-    return (
-      !other ||
-      Math.abs(row.x - other.x) > 0.5 ||
-      Math.abs(row.y - other.y) > 0.5 ||
-      Math.abs(row.w - other.w) > 0.5 ||
-      Math.abs(row.h - other.h) > 0.5
-    );
+  // ---------- Hero 自动逐行扫描 ----------
+  const heroCard = page.locator('[aria-label="首屏"] figure[aria-label="实时无损体检演示"]');
+  const modeButtons = heroCard.getByRole('group', { name: '自动 / 修复前 / 修复后三态切换' }).getByRole('button');
+  check('Hero 演示卡提供自动 / 修复前 / 修复后三态', (await modeButtons.allTextContents()).map(text => text.replace(/\s+/g, ' ').trim()).join('|') === '自动|修复前 60|修复后 100');
+  await page.waitForFunction(() => {
+    const scan = document.querySelector('[aria-label="实时无损体检演示"] .demo-scanline');
+    return scan && getComputedStyle(scan).animationName === 'demo-sweep' && scan.getAnimations().some(animation => animation.playState === 'running');
   });
-  check('修复前 / 修复后两层图层逐行像素级对齐', !rowMisaligned, `rows=${layerRows.afterRows.length}`);
-
-  const expectedCenterX =
-    layerRows.rootRect.x + (layerRows.rootRect.w * layerRows.position) / 100;
-  check(
-    '分割中线与 clip-path 裁切边界重合',
-    Math.abs(layerRows.dividerCenterX - expectedCenterX) <= 1,
-    `中线 ${layerRows.dividerCenterX.toFixed(1)}px / 期望 ${expectedCenterX.toFixed(1)}px`,
-  );
-
-  // 指针坐标换算必须以「无内边距的图层坐标系」为基准
-  const innerBox = await page.evaluate(`(() => {
-    const root = document.querySelector('[role="slider"][aria-label="修复前后对比滑块"] > div');
-    const r = root.getBoundingClientRect();
-    return { x: r.left, y: r.top, w: r.width, h: r.height };
-  })()`);
-  await page.mouse.move(innerBox.x + innerBox.w * 0.5, innerBox.y + innerBox.h / 2);
-  await page.mouse.down();
-  await page.mouse.move(innerBox.x + innerBox.w * 0.8, innerBox.y + innerBox.h / 2, { steps: 6 });
-  await page.mouse.up();
-  const mapped = Number(await slider.getAttribute('aria-valuenow'));
-  check(
-    '指针坐标换算与图层坐标系一致（拖到 80% 处）',
-    Math.abs(mapped - 80) <= 2,
-    `aria-valuenow=${mapped}`,
-  );
+  const heroScan = await heroCard.locator('.demo-scanline').evaluate(node => ({
+    name: getComputedStyle(node).animationName,
+    duration: getComputedStyle(node).animationDuration,
+    running: node.getAnimations().some(animation => animation.playState === 'running'),
+  }));
+  check('Hero 自动扫描以 4.8 秒周期逐行运行', heroScan.name === 'demo-sweep' && heroScan.duration === '4.8s' && heroScan.running && await heroCard.getAttribute('data-mode') === 'auto', JSON.stringify(heroScan));
+  await modeButtons.nth(1).click();
+  check('Hero 可定格修复前状态', await modeButtons.nth(1).getAttribute('aria-pressed') === 'true' && await heroCard.getAttribute('data-mode') === 'before');
+  await modeButtons.nth(2).click();
+  check('Hero 可定格修复后状态', await modeButtons.nth(2).getAttribute('aria-pressed') === 'true' && await heroCard.getAttribute('data-mode') === 'after');
+  await modeButtons.nth(0).click();
+  check('Hero 可从定格恢复自动扫描', await modeButtons.nth(0).getAttribute('aria-pressed') === 'true' && await heroCard.getAttribute('data-mode') === 'auto');
 
   await page.screenshot({ path: `${OUT}/1440-home.png`, fullPage: false });
 
@@ -651,62 +598,14 @@ const CLIPPED = `(() => {
   check('390px 顶栏仍为 3 个核心 Tab', navTabs.length === 3, navTabs.join(' | '));
   await checkGlobalHeader(page, 390);
 
-  // 390px 下两层图层仍须逐行对齐，且中线与 clip-path 裁切边界重合
-  const mobileLayers = await page.evaluate(`(() => {
-    const root = document.querySelector('[role="slider"][aria-label="修复前后对比滑块"] > div');
-    const [afterLayer, beforeLayer, divider] = Array.from(root.children);
-    const rect = (node) => {
-      const r = node.getBoundingClientRect();
-      return { x: r.left, y: r.top, w: r.width, h: r.height };
-    };
-    return {
-      afterRows: Array.from(afterLayer.querySelectorAll('li')).map(rect),
-      beforeRows: Array.from(beforeLayer.querySelectorAll('li')).map(rect),
-      rootRect: rect(root),
-      dividerCenterX: rect(divider).x + rect(divider).w / 2,
-      position: Number(root.parentElement.getAttribute('aria-valuenow')),
-    };
-  })()`);
-  const mobileMisaligned = mobileLayers.afterRows.some((row, index) => {
-    const other = mobileLayers.beforeRows[index];
-    return (
-      !other ||
-      Math.abs(row.x - other.x) > 0.5 ||
-      Math.abs(row.y - other.y) > 0.5 ||
-      Math.abs(row.w - other.w) > 0.5 ||
-      Math.abs(row.h - other.h) > 0.5
-    );
-  });
-  check('390px 两层图层逐行像素级对齐', !mobileMisaligned, `rows=${mobileLayers.afterRows.length}`);
-
-  const mobileExpectedX =
-    mobileLayers.rootRect.x + (mobileLayers.rootRect.w * mobileLayers.position) / 100;
-  check(
-    '390px 分割中线与裁切边界重合',
-    Math.abs(mobileLayers.dividerCenterX - mobileExpectedX) <= 1,
-    `中线 ${mobileLayers.dividerCenterX.toFixed(1)}px / 期望 ${mobileExpectedX.toFixed(1)}px`,
-  );
-
-  // 触控滑动：指针坐标换算与图层坐标系一致
-  await page.mouse.move(
-    mobileLayers.rootRect.x + mobileLayers.rootRect.w * 0.3,
-    mobileLayers.rootRect.y + mobileLayers.rootRect.h / 2,
-  );
-  await page.mouse.down();
-  await page.mouse.move(
-    mobileLayers.rootRect.x + mobileLayers.rootRect.w * 0.7,
-    mobileLayers.rootRect.y + mobileLayers.rootRect.h / 2,
-    { steps: 6 },
-  );
-  await page.mouse.up();
-  const mobileMapped = Number(
-    await page.locator('[role="slider"][aria-label="修复前后对比滑块"]').getAttribute('aria-valuenow'),
-  );
-  check(
-    '390px 拖到 70% 处换算准确',
-    Math.abs(mobileMapped - 70) <= 2,
-    `aria-valuenow=${mobileMapped}`,
-  );
+  const mobileFigure = page.locator('[aria-label="首屏"] figure[aria-label="实时无损体检演示"]');
+  const mobileModes = mobileFigure.locator('[role="group"] button');
+  check('390px 自动 / 修复前 / 修复后三态完整显示', await mobileModes.count() === 3 && await mobileModes.nth(0).isVisible() && await mobileModes.nth(1).isVisible() && await mobileModes.nth(2).isVisible());
+  const fileValue = mobileFigure.locator('.demo-after .truncate').first();
+  check('390px 文件名省略号与 .docx 紧邻', await fileValue.evaluate(node => {
+    const suffix = node.nextElementSibling;
+    return node.textContent.endsWith('…') && suffix?.textContent === '.docx' && node.getBoundingClientRect().right <= suffix.getBoundingClientRect().left + 0.5;
+  }));
 
   await page.screenshot({ path: `${OUT}/390-home.png`, fullPage: false });
 
@@ -755,6 +654,7 @@ async function openStage2Page(width, height, reducedMotion = 'no-preference') {
   page.on('pageerror', (error) => consoleIssues.push(`[stage2 ${width} ${reducedMotion}] pageerror: ${error.message}`));
   await page.addInitScript(() => {
     window.__stage2Animations = [];
+    window.__heroDemoAnimations = [];
     document.addEventListener('animationstart', (event) => {
       const element = event.target;
       if (!(element instanceof Element)) return;
@@ -791,14 +691,16 @@ async function openStage2Page(width, height, reducedMotion = 'no-preference') {
           bottom = Math.min(bottom, bounds.bottom);
         }
       }
-      window.__stage2Animations.push({
+      const record = {
         name: event.animationName,
         pseudo: event.pseudoElement,
         classes: Array.from(element.classList),
-        duration: style.animationDuration.split(',').map((value) => parseFloat(value) * (value.trim().endsWith('ms') ? 1 : 1000)),
+        duration: style.animationDuration,
         properties: Array.from(properties),
         visible: visible && right > left && bottom > top,
-      });
+      };
+      window.__stage2Animations.push(record);
+      if (element.closest('[aria-label="实时无损体检演示"]')) window.__heroDemoAnimations.push(record);
     }, true);
   });
   return { context, page };
@@ -936,51 +838,51 @@ async function checkLandingLayout(page, width) {
     const gradient = getComputedStyle(lines[1].querySelector('span'));
     const eyebrow = hero.querySelector('p');
     const [upload, demo] = hero.querySelectorAll('button');
-    const slider = hero.querySelector('[role="slider"]');
-    const [after, before, divider] = slider.firstElementChild.children;
-    const center = (rect(slider).left + rect(slider).right) / 2;
-    const scores = Array.from(hero.querySelectorAll('figure p'));
+    const figure = hero.querySelector('figure');
+    const modes = Array.from(figure.querySelectorAll('[role="group"] button'));
+    const rowNodes = Array.from(figure.querySelectorAll('.inspection-row'));
+    const scores = Array.from(figure.querySelectorAll('.demo-status'));
+    const scan = figure.querySelector('.demo-scanline');
     const cards = Array.from(document.querySelectorAll('[aria-label="三端协同"] button'));
-    const aligned = (a, b) => ['x', 'y', 'width', 'height'].every((key) => Math.abs(rect(a)[key] - rect(b)[key]) < 0.5);
-    const textFits = (el, left, right) => {
-      if (el.title.endsWith('.docx')) {
-        const [prefix, suffix] = el.children;
-        return el.title === el.textContent && getComputedStyle(prefix).textOverflow === 'ellipsis' &&
-          getComputedStyle(prefix).overflow === 'hidden' && prefix.clientWidth > 0 && suffix.textContent.endsWith('.docx') &&
-          rect(prefix).left >= left && rect(suffix).right <= right && rect(prefix).right <= rect(suffix).left;
-      }
-      const range = document.createRange();
-      range.selectNodeContents(el);
-      const bounds = range.getBoundingClientRect();
-      return bounds.left >= left && bounds.right <= right && bounds.width > 0;
+    const rows = rowNodes.map(row => row.querySelector('.demo-before'));
+    const afterRows = rowNodes.map(row => row.querySelector('.demo-after'));
+    const noGapDocx = Array.from(figure.querySelectorAll('.demo-after .truncate')).every(node => {
+      const suffix = node.nextElementSibling;
+      return suffix?.textContent === '.docx' && rect(node).right <= rect(suffix).left + 0.5;
+    });
+    const dark = document.documentElement.dataset.theme === 'dark';
+    const colors = dark ? ['rgb(96, 165, 250)', 'rgb(56, 189, 248)', 'rgb(96, 165, 250)'] :
+      ['rgb(29, 78, 216)', 'rgb(37, 99, 235)', 'rgb(29, 78, 216)'];
+    const textContrast = color => {
+      const channel = value => { value /= 255; return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4; };
+      const rgb = color.match(/[\d.]+/g).slice(0, 3).map(Number).map(channel);
+      const bg = dark ? [11, 17, 32] : [247, 249, 252];
+      const luminance = values => 0.2126 * values[0] + 0.7152 * values[1] + 0.0722 * values[2];
+      const ink = luminance(rgb), paper = luminance(bg.map(channel));
+      return (Math.max(ink, paper) + 0.05) / (Math.min(ink, paper) + 0.05);
     };
-    const rows = Array.from(before.querySelectorAll('li'));
-    const otherRows = after.querySelectorAll('li');
     return {
       title: lines.map((el) => el.textContent.trim()).join('|'),
       twoLines: lines.length === 2 && lines.every((line) => fits(line) &&
         Math.abs(rect(line).height - parseFloat(getComputedStyle(line).lineHeight)) < 1),
       gradient: gradient.backgroundClip === 'text' && gradient.backgroundImage.includes('linear-gradient') &&
-        gradient.backgroundColor === 'rgba(0, 0, 0, 0)' && gradient.textDecorationLine === 'none',
+        gradient.backgroundColor === 'rgba(0, 0, 0, 0)' && gradient.textDecorationLine === 'none' &&
+        colors.every((color, i) => gradient.backgroundImage.includes(color) && textContrast(color) >= 4.5),
+      scoreLabel: figure.querySelector('[role="img"][aria-label="合规总分 60 / 100"]') !== null,
+      modes: modes.length === 3 && modes.map(button => button.textContent.trim().replace(/\s+/g, ' ')).join('|') === '自动|修复前 60|修复后 100',
+      animation: figure.dataset.mode === 'auto' && getComputedStyle(scan).animationDuration === '4.8s' &&
+        getComputedStyle(scan).animationName === 'demo-sweep' && scan.getAnimations().some(animation => animation.playState === 'running'),
+      fileName: noGapDocx,
       pill: parseFloat(getComputedStyle(eyebrow).borderRadius) >= rect(eyebrow).height / 2,
       buttons: rect(upload).height === rect(demo).height && getComputedStyle(demo).borderWidth === '1px' &&
         getComputedStyle(demo).backgroundColor === 'rgb(255, 255, 255)',
-      scores: slider.getAttribute('aria-valuenow') === '50' && Math.abs(rect(divider).left + rect(divider).width / 2 - center) < 0.5 &&
-        scores.length === 2 && scores[0].textContent.trim() === '60 分 · 3 处必须改 + 1 处建议改' &&
-        scores[1].textContent.trim() === '100 分 · 0 错误，可直接交' &&
-        textFits(scores[0], rect(slider).left, center - 1) && textFits(scores[1], center + 1, rect(slider).right),
-      birth: rows.some((row, i) => row.textContent.includes('出生年月') &&
-        row.firstElementChild.lastElementChild.textContent === '2005/9/15' &&
-        otherRows[i].lastElementChild.firstElementChild.textContent === '2005年09月'),
-      table: rows.length === 4 && otherRows.length === 4 && rows.every((row, i) => {
-        const other = otherRows[i];
-        const oldValue = row.firstElementChild.lastElementChild;
-        const newValue = other.lastElementChild.firstElementChild;
-        return aligned(row, other) && aligned(row.firstElementChild, other.firstElementChild) &&
-          aligned(row.lastElementChild, other.lastElementChild) && getComputedStyle(oldValue).fontSize === getComputedStyle(newValue).fontSize &&
-          textFits(oldValue, rect(row).left, center - 1) && textFits(newValue, center + 1, rect(other.lastElementChild.lastElementChild).left - 8) &&
-          (i === 0 || i === rows.length - 1 || (rect(oldValue).right <= center - 28 && rect(newValue).left >= center + 28)) &&
-          rect(oldValue).height <= rect(row).height && rect(newValue).height <= rect(other).height;
+      scores: figure.dataset.mode === 'auto' && scores.length === 2 && scores[0].textContent.trim() === '3 处必须改 + 1 处建议改' &&
+        scores[1].textContent.trim() === '0 错误，可直接交',
+      birth: rows.some((row, i) => row.textContent.includes('出生年月') && row.querySelector('.demo-after').textContent.includes('2005年09月')),
+      table: rows.length === 4 && afterRows.length === 4 && rows.every((row, i) => {
+        const other = afterRows[i];
+        return Math.abs(rect(row).top - rect(other).top) < 0.5 && Math.abs(rect(row).height - rect(other).height) < 0.5 &&
+          Math.abs(rect(row).left - rect(other).left) < 0.5 && Math.abs(rect(row).right - rect(other).right) < 0.5;
       }),
       cards: cards.length === 3 && cards.every((card, i) => fits(card) &&
         Math.abs(rect(card).width - rect(cards[0]).width) < 0.5 && rect(card).height === rect(cards[0]).height &&
@@ -988,11 +890,13 @@ async function checkLandingLayout(page, width) {
           : rect(card).top === rect(cards[0]).top && rect(card).bottom <= innerHeight)),
     };
   });
-  check(`${width} Hero 标题恰好两行且文字渐变无底块`, layout.title === '大学四年的 Word 表格|一次填对，零返工' && layout.twoLines && layout.gradient, layout.title);
+  check(`${width} Hero 标题恰好两行、双主题渐变对比度 ≥ 4.5`, layout.title === '大学四年的 Word 表格|一次填对，零返工' && layout.twoLines && layout.gradient, layout.title);
+  check(`${width} Hero 自动 / 修复前 / 修复后三态与 4.8s 扫描`, layout.modes && layout.animation);
+  check(`${width} 长文件名省略号与 .docx 紧邻`, layout.fileName);
   check(`${width} Hero 微胶囊与等高主次按钮`, layout.pill && layout.buttons);
-  check(`${width} 默认 50% 中线左右分数与说明完整`, layout.scores);
-  check(`${width} 出生年月演示 2005/9/15 → 2005年09月`, layout.birth);
-  check(`${width} 四行表格等宽等高、字号一致且值避开中线`, layout.table);
+  check(`${width} 自动演示显示修复前后分数说明与评分无障碍语义`, layout.scores && layout.scoreLabel);
+  check(`${width} 出生年月演示逐行修复 2005/9/15 → 2005年09月`, layout.birth);
+  check(`${width} 四行修复前后表格对齐等高`, layout.table);
   check(`${width} 三端入口等宽对齐，移动端单列堆叠`, layout.cards);
 }
 
@@ -1014,7 +918,7 @@ async function checkSegmentedNav(page, width) {
     for (let parent = node; parent && parent !== document.body; parent = parent.parentElement) {
       if (getComputedStyle(parent).overflow !== 'visible') return false;
     }
-    // 底色与阴影由滑块承载；滑块必须完全对准当前按钮，且不截获点击。
+    // 底色与阴影由活动胶囊承载；必须完全对准当前按钮，且不截获点击。
     return node.getAttribute('aria-current') === 'page' && style.backgroundColor === 'rgba(0, 0, 0, 0)' &&
       style.borderWidth === '0px' && style.borderRadius === '7px' && style.outlineStyle === 'none' &&
       surface.backgroundColor === 'rgb(255, 255, 255)' && surface.boxShadow !== 'none' && surface.borderRadius === '7px' &&
@@ -1034,7 +938,7 @@ async function checkSegmentedNav(page, width) {
     return !node.matches(':focus-visible') && style.borderWidth === '0px' &&
       (style.outlineStyle === 'none' || style.outlineColor === 'rgba(0, 0, 0, 0)') && !style.boxShadow.includes('37, 99, 235');
   }));
-  await page.getByRole('slider', { name: '修复前后对比滑块' }).waitFor();
+  await page.locator('[aria-label="首屏"] figure[aria-label="实时无损体检演示"]').waitFor();
 }
 
 async function checkScenarioGrid(page, width) {
@@ -1103,7 +1007,7 @@ async function checkScenarioGrid(page, width) {
 }
 
 async function checkStage2Home(page, width, label) {
-  await page.waitForFunction(() => document.querySelector('[aria-label="首屏"] [role="slider"]'));
+  await page.waitForFunction(() => document.querySelector('[aria-label="首屏"] figure[aria-label="实时无损体检演示"]'));
   await checkLandingLayout(page, width);
   await page.screenshot({ path: `${OUT}/stage2-${label}-home.png` });
   if (width === 390) await page.locator('[aria-label="三端协同"]').screenshot({ path: `${OUT}/stage2-390-roles.png` });
@@ -1163,17 +1067,19 @@ async function checkStage2Home(page, width, label) {
     };
   });
   check(`stage2 ${label} 工程点阵只在 Hero`, grid.heroOnly && grid.elsewhere === 0 && grid.body === 'none', JSON.stringify(grid));
-  const slider = page.getByRole('slider', { name: '修复前后对比滑块' });
-  await checkStage2Focus(page, slider, `stage2 ${label} Slider 键盘焦点轮廓清晰`);
-  await page.keyboard.press('Home');
-  const home = Number(await slider.getAttribute('aria-valuenow'));
-  await page.keyboard.press('ArrowRight');
-  const right = Number(await slider.getAttribute('aria-valuenow'));
-  await page.keyboard.press('End');
-  const end = Number(await slider.getAttribute('aria-valuenow'));
-  await page.keyboard.press('ArrowLeft');
-  const left = Number(await slider.getAttribute('aria-valuenow'));
-  check(`stage2 ${label} Slider 支持 Home / End / 双向键`, home === 0 && right > home && end === 100 && left < end, `${home} → ${right} → ${end} → ${left}`);
+  const demoModes = page.locator('[aria-label="首屏"] figure[aria-label="实时无损体检演示"] [role="group"] button');
+  await checkStage2Focus(page, demoModes.first(), `stage2 ${label} 自动模式键盘焦点轮廓清晰`);
+  await demoModes.nth(1).click();
+  const before = await page.locator('[aria-label="实时无损体检演示"]').getAttribute('data-mode');
+  await demoModes.nth(2).click();
+  const after = await page.locator('[aria-label="实时无损体检演示"]').getAttribute('data-mode');
+  await demoModes.first().click();
+  const automatic = await page.locator('[aria-label="实时无损体检演示"]').getAttribute('data-mode');
+  const scanDuration = await demoModes.first().evaluate(button =>
+    getComputedStyle(button.closest('figure').querySelector('.demo-scanline')).animationDuration,
+  );
+  check(`stage2 ${label} 三态可交互切换并恢复 4.8s 自动扫描`, before === 'before' && after === 'after' && automatic === 'auto' &&
+    scanDuration === '4.8s');
 }
 
 async function checkWorkspaces(width, height, dark) {
@@ -1455,14 +1361,14 @@ for (const [width, height] of [[1440, 900], [1280, 800], [1280, 712], [390, 844]
 {
   const { context, page } = await openStage2Page(1440, 900, 'reduce');
   await page.goto(BASE, { waitUntil: 'networkidle' });
-  await page.waitForFunction(() => document.querySelector('[aria-label="首屏"] [role="slider"]'));
+  await page.waitForFunction(() => document.querySelector('[aria-label="首屏"] figure[aria-label="实时无损体检演示"]'));
   const reducedHome = await page.evaluate(() => ({
     reduce: matchMedia('(prefers-reduced-motion: reduce)').matches,
     running: document.getAnimations().filter((animation) => animation.pending || animation.playState === 'running').length,
     starts: window.__stage2Animations.length,
   }));
   check('stage2 reduce 首页无自动动画', reducedHome.reduce && reducedHome.running === 0 && reducedHome.starts === 0, JSON.stringify(reducedHome));
-  await checkStage2Focus(page, page.getByRole('slider', { name: '修复前后对比滑块' }), 'stage2 reduce Slider 焦点保持可见');
+  await checkStage2Focus(page, page.locator('[aria-label="首屏"] figure[aria-label="实时无损体检演示"] [role="group"] button').first(), 'stage2 reduce 自动模式键盘焦点保持可见');
   await page.screenshot({ path: `${OUT}/stage2-reduce-home.png`, fullPage: false });
   await page.getByRole('button', { name: /先用翻车样表试一把/ }).click();
   await waitStage2Diagnosis(page);

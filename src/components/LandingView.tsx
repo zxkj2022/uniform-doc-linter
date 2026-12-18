@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent } from 'react';
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ArrowRight,
   Check,
@@ -44,28 +44,18 @@ const DEMO_STATES = [
   { key: 'before', name: '修复前', score: 60, status: '3 处必须改 + 1 处建议改' },
   { key: 'after', name: '修复后', score: 100, status: '0 错误，可直接交' },
 ] as const;
-type DemoMode = 'auto' | 'compare' | (typeof DEMO_STATES)[number]['key'];
+type DemoMode = 'auto' | (typeof DEMO_STATES)[number]['key'];
 
 function DemoValue({ text }: { text: string }) {
   return text.endsWith('.docx') ? (
-    <span title={text} className="flex min-w-0 max-w-full">
-      <span className="truncate">{text.slice(0, -5)}</span><span>.docx</span>
+    <span title={text} className="inline-flex min-w-0 max-w-full overflow-hidden whitespace-nowrap">
+      <span className="min-w-0 truncate">{text.slice(0, -5)}</span><span className="shrink-0">.docx</span>
     </span>
   ) : <span>{text}</span>;
 }
 
 function HeroInspectionCard() {
   const [mode, setMode] = useState<DemoMode>('auto');
-  const [position, setPosition] = useState(50);
-  function move(value: number) {
-    const next = Math.max(0, Math.min(100, Math.round(value)));
-    setPosition(next);
-    setMode(next === 0 ? 'after' : next === 100 ? 'before' : next === 50 ? 'auto' : 'compare');
-  }
-  function drag(event: PointerEvent<HTMLDivElement>) {
-    const box = event.currentTarget.getBoundingClientRect();
-    move((event.clientX - box.left) / box.width * 100);
-  }
   return (
     <div className="hero-card-glow relative isolate min-w-0">
       <figure aria-label="实时无损体检演示" data-mode={mode}
@@ -75,26 +65,34 @@ function HeroInspectionCard() {
             <BrandLogo size={20} />
             实时无损体检演示
           </span>
-          <div role="group" aria-label="定格修复效果，再次点击恢复自动演示"
-            className="relative isolate grid grid-cols-2 rounded-lg border border-line-strong/70 bg-line/20 p-0.5 dark:bg-canvas/60">
-            <span className="demo-step demo-switch" aria-hidden />
+          <div role="group" aria-label="自动 / 修复前 / 修复后三态切换"
+            className="relative isolate grid grid-cols-3 rounded-lg border border-line-strong/70 bg-line/20 p-0.5 dark:bg-canvas/60">
+            <span className="demo-switch" aria-hidden />
+            <button type="button" aria-pressed={mode === 'auto'} title="4.8 秒自动逐行扫描" onClick={() => setMode('auto')}
+              className="relative z-10 h-7 rounded-md px-1 text-2xs font-medium transition-colors hover:text-signal-ink sm:px-3 sm:text-xs">自动</button>
             {DEMO_STATES.map(({ key, name, score }) => (
               <button type="button" key={key} aria-pressed={mode === key}
-                title={mode === key ? '恢复自动演示' : `定格${name}的表格`}
-                onClick={() => move(mode === key ? 50 : key === 'before' ? 100 : 0)}
-                className="h-7 rounded-md px-1 text-2xs font-medium transition-colors hover:text-signal-ink sm:px-3 sm:text-xs">
+                title={mode === key ? '自动逐行扫描' : `定格${name}的表格`}
+                onClick={() => setMode(key)}
+                className="relative z-10 h-7 rounded-md px-1 text-2xs font-medium transition-colors hover:text-signal-ink sm:px-3 sm:text-xs">
                 {name} <span className="font-mono font-semibold tabular-nums">{score}</span>
               </button>
             ))}
           </div>
         </div>
 
-        <ul className="sr-only">
-          {DEMO_ROWS.map(row => <li key={row.label}>{row.label}：{row.before}，{row.issue}；修复后：{row.after}</li>)}
-        </ul>
+        <div className="demo-copy sr-only" aria-hidden="true">
+          {DEMO_STATES.filter(({ key }) => mode === 'auto' || mode === key).map(({ key, name, score, status }) => (
+            <div key={key}>
+              <p>{name} {score} 分 · {status}</p>
+              <ul>{DEMO_ROWS.map(row => <li key={row.label}>{row.label}：{row[key]}，{key === 'before' ? row.issue : '已写回'}</li>)}</ul>
+            </div>
+          ))}
+        </div>
         <div className="px-3 pb-3 sm:px-5 sm:pb-5">
-          <div aria-hidden className="flex items-center gap-2 py-1 sm:gap-3">
+          <div className="flex items-center gap-2 py-1 sm:gap-3">
             <div className="h-10 shrink-0 overflow-hidden">
+              <span role="img" aria-label="合规总分 60 / 100" className="sr-only demo-score-label">合规总分 60 / 100</span>
               <div className="demo-score">
                 {[60, 70, 80, 90, 100].map(score => (
                   <div key={score} className={`flex h-10 items-baseline gap-1.5 font-semibold leading-10 ${score === 60 ? 'text-error' : 'text-pass'}`}>
@@ -107,7 +105,7 @@ function HeroInspectionCard() {
             <span className="h-3.5 w-px bg-line-strong" />
             <div className="grid whitespace-nowrap text-xs font-medium sm:text-sm">
               {DEMO_STATES.map(({ key, status }) => (
-                <span key={key} className={`demo-step demo-${key} col-start-1 row-start-1 ${key === 'before' ? 'text-error' : 'text-pass'}`}>{status}</span>
+                <span key={key} className={`demo-step demo-${key} demo-status col-start-1 row-start-1 ${key === 'before' ? 'text-error' : 'text-pass'}`}>{status}</span>
               ))}
             </div>
             <div className="demo-ruler relative ml-auto h-4 w-[24%] max-w-36 max-[380px]:hidden">
@@ -115,51 +113,24 @@ function HeroInspectionCard() {
               <span className="demo-step demo-after absolute inset-0 bg-pass" />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-x-3 pb-2 text-center text-xs font-medium">
-            {DEMO_STATES.map(({ key, score, status }) => (
-              <p key={key} className={key === 'before' ? 'text-error' : 'text-pass'}>
-                {score} 分 · <span className="block sm:inline">{status}</span>
-              </p>
+          <div className="demo-table relative overflow-hidden rounded-lg border border-line">
+            {DEMO_ROWS.map(row => (
+              <div key={row.label} className="inspection-row relative h-12 overflow-hidden border-line [&:not(:first-child)]:border-t sm:h-[52px]">
+                <div className="demo-step demo-before inspection-face border-l-2 border-error bg-error/[0.028]">
+                  <span className="inspection-label">{row.label}</span>
+                  <DemoValue text={row.before} />
+                  <span className="rounded-md bg-error/[0.075] px-2 py-1 text-2xs font-medium text-error">{row.issue}</span>
+                </div>
+                <div className="demo-step demo-after inspection-face border-l-2 border-transparent">
+                  <span className="inspection-label">{row.label}</span>
+                  <DemoValue text={row.after} />
+                  <span className="inline-flex items-center gap-1.5 font-mono text-2xs text-muted">
+                    <Check className="size-4 text-pass" strokeWidth={2.25} /><span>&lt;w:t&gt; 已写回</span>
+                  </span>
+                </div>
+              </div>
             ))}
-          </div>
-          <div role="slider" aria-label="修复前后对比滑块" aria-valuemin={0} aria-valuemax={100}
-            aria-valuenow={position} aria-valuetext={`修复前 ${position}%，修复后 ${100 - position}%`} tabIndex={0}
-            onPointerDown={event => {
-              if (!event.isPrimary || event.button !== 0) return;
-              event.currentTarget.setPointerCapture(event.pointerId);
-              drag(event);
-            }}
-            onPointerMove={event => { if (event.currentTarget.hasPointerCapture(event.pointerId)) drag(event); }}
-            onKeyDown={event => {
-              const keys: Record<string, number> = { Home: 0, End: 100, ArrowLeft: position - 5, ArrowRight: position + 5 };
-              if (!Object.hasOwn(keys, event.key)) return;
-              event.preventDefault();
-              move(keys[event.key]);
-            }}
-            className="relative cursor-ew-resize touch-pan-y select-none overflow-hidden rounded-lg border border-line">
-            <div className="relative grid" style={{ '--split': `${position}%` } as CSSProperties}>
-              {(['after', 'before'] as const).map(side => (
-                <ul key={side} aria-hidden className="col-start-1 row-start-1 min-w-0 divide-y divide-line"
-                  style={{ clipPath: side === 'before' ? 'inset(0 calc(100% - var(--split)) 0 0)' : 'inset(0 0 0 var(--split))' }}>
-                  {DEMO_ROWS.map(row => (
-                    <li key={row.label} className={`inspection-row grid h-11 grid-cols-2 text-xs sm:text-sm ${side === 'before' ? 'bg-error/[0.035]' : 'bg-pass/[0.035]'}`}>
-                      <div className="flex items-center justify-between gap-2 pl-2 pr-8 max-sm:flex-col max-sm:items-start max-sm:justify-center max-sm:gap-0">
-                        <span className="shrink-0 text-2xs text-muted">{row.label}</span>
-                        <DemoValue text={row[side]} />
-                      </div>
-                      <div className="flex items-center justify-between gap-2 pl-8 pr-2">
-                        <DemoValue text={row[side]} />
-                        {side === 'after' ? <Check className="size-4 shrink-0 text-pass" /> : <span className="shrink-0 text-2xs text-error">{row.issue}</span>}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              ))}
-              <span className="pointer-events-none absolute inset-y-0 grid w-0.5 -translate-x-1/2 place-content-center bg-accent" style={{ left: 'var(--split)' }}>
-                <span className="grid size-7 place-content-center rounded-full bg-accent text-white">↔</span>
-              </span>
-              <span className="demo-scanline pointer-events-none absolute inset-0" />
-            </div>
+            <span className="demo-scanline pointer-events-none absolute inset-0" />
           </div>
         </div>
         <figcaption className="flex items-center gap-2 border-t border-line bg-canvas/60 px-3 py-3 text-2xs leading-5 text-muted sm:px-5 sm:text-xs">
@@ -316,7 +287,7 @@ export function LandingView({
             </p>
             <h1 className="mt-4 text-[clamp(1.5rem,8.6vw,3.25rem)] font-bold leading-[1.18] tracking-[-0.035em] text-ink sm:mt-5 lg:text-[min(4.08vw,3.25rem)]">
               <span className="block whitespace-nowrap">大学四年的 Word 表格</span>
-              <span className="mt-1 block whitespace-nowrap">一次填对，<span className="text-signal-ink bg-gradient-to-r from-accent to-cyan bg-clip-text text-transparent">零返工</span></span>
+              <span className="mt-1 block whitespace-nowrap">一次填对，<span className="hero-title-gradient">零返工</span></span>
             </h1>
             <p className="mt-4 text-pretty text-sm leading-6 text-muted sm:mt-5 sm:text-base sm:leading-7">
               民族少写一个「族」、文件名没改、表格多出空白页？
