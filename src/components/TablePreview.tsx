@@ -125,16 +125,6 @@ export function TablePreview({
   /** 正在原地编辑的单元格。 */
   const [editing, setEditing] = useState<{ key: string; draft: string } | null>(null);
   const [imageUrls, setImageUrls] = useState<Record<string, string>>({});
-  const scanUsed = useRef(false);
-  const [scanVisible, setScanVisible] = useState(false);
-
-  useEffect(() => {
-    if (!inspectionScan || scanUsed.current) return;
-    scanUsed.current = true;
-    setScanVisible(true);
-    const timer = window.setTimeout(() => setScanVisible(false), 300);
-    return () => window.clearTimeout(timer);
-  }, [inspectionScan]);
 
   /** 单元格里的图片（证件照）→ Blob URL，用于实时渲染缩略图。 */
   const cellImages = useMemo(() => probeCellImages(parsed), [parsed]);
@@ -545,7 +535,7 @@ export function TablePreview({
               </footer>
             )}
           </article>
-          <div aria-hidden className={`inspection-scan pointer-events-none absolute inset-0 overflow-hidden ${inspectionScan ? 'inspection-scan-active' : 'inspection-scan-idle'} ${scanVisible ? '' : 'inspection-scan-done'}`} />
+          {inspectionScan && <div aria-hidden className="inspection-scan pointer-events-none absolute inset-0 overflow-hidden" />}
         </div>
       </div>
     </div>

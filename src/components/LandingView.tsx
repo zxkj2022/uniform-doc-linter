@@ -115,7 +115,7 @@ function HeroInspectionCard() {
               <span className="demo-step demo-after absolute inset-0 bg-pass" />
             </div>
           </div>
-          <div className="grid grid-cols-2 pb-2 text-center text-xs font-medium">
+          <div className="grid grid-cols-2 gap-x-3 pb-2 text-center text-xs font-medium">
             {DEMO_STATES.map(({ key, score, status }) => (
               <p key={key} className={key === 'before' ? 'text-error' : 'text-pass'}>
                 {score} 分 · <span className="block sm:inline">{status}</span>
@@ -181,7 +181,7 @@ const SCENARIO_FILTERS = [
   ...SCENARIO_GROUPS,
 ];
 const VERIFIED_TEMPLATE_COUNT = 90;
-const SECTION_HEADING = 'text-xl font-semibold tracking-tight text-ink sm:text-2xl';
+const SECTION_HEADING = 'text-xl font-bold tracking-tight text-ink sm:text-2xl';
 
 function CheckExample() {
   const [checked, setChecked] = useState(false);
@@ -244,7 +244,7 @@ function TelemetryBar() {
           <li className="sm:pr-5" title="本页主动请求在线解析的通知内容字节数，学生表格始终在本机处理">文档外发 <strong className="font-medium text-ink">{bytes} B</strong></li>
           <li className="flex items-center gap-2 sm:px-5" title="本地运行环境，OCR 模型在首次使用时按需加载">
             <span aria-hidden className={`relative size-1.5 rounded-full ${engineReady ? 'engine-ready bg-pass' : 'bg-warning'}`} />
-            端侧离线引擎{engineReady ? '就绪 (WASM SIMD)' : '环境不完整'}
+            <span title={engineReady ? 'WASM SIMD 可用' : undefined}>端侧离线引擎{engineReady ? '就绪' : '环境不完整'}</span>
           </li>
           <li className="sm:pl-5">{VERIFIED_TEMPLATE_COUNT} 份真表 + 26 份通知验证</li>
         </ul>
@@ -308,9 +308,9 @@ export function LandingView({
   return (
     <>
       <div ref={revealRoot}>
-        <section aria-label="首屏" className="hero-grid mx-auto grid max-w-[1248px] items-center px-4 sm:px-6 gap-7 py-8 sm:gap-10 sm:py-12 lg:grid-cols-[46fr_54fr] lg:py-16 xl:gap-12">
+        <section aria-label="首屏" className="hero-grid mx-auto grid max-w-[1248px] items-center px-4 sm:px-6 gap-7 py-8 sm:gap-10 sm:py-12 lg:grid-cols-[46fr_54fr] lg:py-10 xl:gap-12">
           <div className="min-w-0">
-            <p className="inline-flex items-center gap-2 text-xs font-medium text-muted sm:text-[13px]">
+            <p className="inline-flex items-center gap-2 rounded-full border border-line bg-surface px-3 py-1 text-xs font-medium text-muted sm:text-[13px]">
               <span className="h-3 w-0.5 bg-accent" aria-hidden />
               高校表格格式质检 · 纯浏览器本地运行
             </p>
@@ -336,7 +336,7 @@ export function LandingView({
           <HeroInspectionCard />
         </section>
 
-        <section aria-label="三端协同" className="band border-t border-line bg-surface px-4 py-10 sm:px-6 sm:py-12">
+        <section aria-label="三端协同" className="band role-band border-t border-line bg-surface px-4 py-10 sm:px-6 sm:pt-8 sm:pb-12">
           <div><p className="eyebrow">01 · 三端协同</p>
             <h2 className={SECTION_HEADING}>三端各干各的活</h2>
           </div>
@@ -366,9 +366,9 @@ export function LandingView({
           <div><p className="eyebrow">02 · 检查能力</p>
             <h2 id="capabilities-title" className={SECTION_HEADING}>6 项高校专属硬核细节</h2>
           </div>
-          <ol className="mt-4 grid grid-cols-1 border-l border-t border-line-strong bg-surface sm:mt-5 sm:grid-cols-2 lg:grid-cols-3 dark:border-line">
+          <ol className="mt-4 grid grid-cols-1 gap-px border border-line-strong bg-line-strong sm:mt-5 sm:grid-cols-2 lg:grid-cols-3 dark:border-line dark:bg-line">
             {CAPABILITIES.map(({ Icon, spec, title, detail, visual }) => (
-              <li key={spec} className="flex min-w-0 flex-col border-b border-r border-line-strong p-5 transition-colors hover:bg-canvas/80 dark:border-line dark:hover:bg-instrument/40 xl:p-6">
+              <li key={spec} className="flex min-w-0 flex-col bg-surface p-5 transition-colors hover:bg-canvas/80 dark:hover:bg-instrument/40 xl:p-6">
                 <div className="flex items-center justify-between">
                   <Icon className="size-5 text-signal-ink" strokeWidth={1.6} aria-hidden />
                   <span className="font-mono text-2xs font-medium tracking-wider text-muted">{spec}</span>
@@ -399,15 +399,17 @@ export function LandingView({
               <ArrowRight className="size-4 shrink-0 text-muted group-hover:text-signal-ink" strokeWidth={1.75} aria-hidden />
             </button>
           </div>
-          <div role="group" aria-label="按场景筛选" className="segments mt-5 flex w-fit max-w-full flex-wrap items-center gap-0.5 rounded-lg bg-instrument p-1">
-            {SCENARIO_FILTERS.map(item => (
-              <button key={item.id} type="button" aria-pressed={group === item.id} onClick={() => setGroup(item.id)}
-                className="rounded-md px-2 py-1.5 text-xs font-medium leading-5 text-ink/70 transition-colors hover:text-ink dark:text-muted dark:hover:text-ink sm:px-3.5 sm:text-[13px]">
-                {item.label}
-              </button>
-            ))}
+          <div className="mt-5 flex justify-center">
+            <div role="group" aria-label="按场景筛选" className="segments flex w-fit max-w-full flex-wrap items-center gap-0.5 rounded-lg bg-instrument p-1">
+              {SCENARIO_FILTERS.map(item => (
+                <button key={item.id} type="button" aria-pressed={group === item.id} onClick={() => setGroup(item.id)}
+                  className="rounded-md px-2 py-1.5 text-xs font-medium leading-5 text-ink/70 hover:text-ink dark:text-muted dark:hover:text-ink sm:px-3.5 sm:text-[13px]">
+                  {item.label}
+                </button>
+              ))}
+            </div>
           </div>
-          <ol key={group} className="scenario-grid mt-4 grid grid-cols-1 gap-4 md:auto-rows-fr md:grid-cols-2 lg:grid-cols-3 lg:gap-x-5">
+          <ol key={group} className="scenario-grid mt-4 grid grid-cols-1 auto-rows-fr gap-4 md:grid-cols-2 lg:grid-cols-3 lg:gap-x-5">
             {matrix.map(entry => (
               <li key={entry.presetId} className="min-w-0">
                 <button type="button" data-preset-id={entry.presetId} onClick={() => onPickPreset(entry.presetId)}
@@ -416,12 +418,12 @@ export function LandingView({
                     <span className="flex items-center justify-between gap-2 text-xs text-muted">
                       {entry.grade}<span className="font-mono text-2xs tracking-wider tabular-nums">{entry.code}</span>
                     </span>
-                    <span className="mt-2 flex items-center justify-between gap-2 text-lg font-semibold leading-7 text-ink">
+                    <span className="mt-2 flex items-center justify-between gap-2 text-lg font-bold leading-7 text-ink">
                       {entry.title}<ArrowRight className="size-4 shrink-0 text-muted group-hover:text-signal-ink motion-safe:transition-transform duration-200 motion-safe:group-hover:translate-x-1" strokeWidth={1.75} aria-hidden />
                     </span>
                     <span className="mt-1 block text-sm leading-5 text-muted">{entry.tagline}</span>
                   </span>
-                  <span className="border-l-2 border-warning pl-2 text-xs leading-4 text-muted">最易踩坑：{entry.pitfall}</span>
+                  <span className="border-l-2 border-amber-400/70 pl-2 text-xs leading-4 text-muted dark:border-amber-400/70">最易踩坑：{entry.pitfall}</span>
                 </button>
               </li>
             ))}

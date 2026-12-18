@@ -123,14 +123,16 @@ async function checkGlobalHeader(page, width) {
     const header = document.querySelector('#app-header');
     const visibleEnabled = (node) => Boolean(node && !node.disabled && node.getClientRects().length && getComputedStyle(node).visibility === 'visible');
     return {
+      total: header.querySelectorAll('button').length,
       brand: visibleEnabled(header?.querySelector('button[aria-label="格度 UniForm，返回首页"]')),
-      navigation: Array.from(header?.querySelectorAll('nav[aria-label="主导航"] button') ?? []).filter(visibleEnabled),
+      navigation: Array.from(header?.querySelectorAll('nav[aria-label="主导航"] button') ?? []).filter(visibleEnabled).length,
       standard: visibleEnabled(header?.querySelector('button[aria-label^="切换表格场景："]')),
       theme: visibleEnabled(header?.querySelector('button[aria-label="切换到暗夜实验室"], button[aria-label="切换到冷白实验室"]')),
     };
   });
+  check(`${width}px 全局顶栏恰好六个按钮`, controls.total === 6);
   check(`${width}px 全局顶栏品牌可见且启用`, controls.brand);
-  check(`${width}px 全局顶栏三项导航可见且启用`, controls.navigation.length === 3);
+  check(`${width}px 全局顶栏三项导航可见且启用`, controls.navigation === 3);
   check(`${width}px 全局顶栏标准入口可见且启用`, controls.standard);
   check(`${width}px 全局顶栏主题切换可见且启用`, controls.theme);
 }
@@ -921,6 +923,11 @@ async function waitStage2Diagnosis(page) {
 }
 
 async function checkLandingLayout(page, width) {
+  // 桌面三张卡依次入场；在过渡结束后比较最终边界，不把 14px 入场位移算成错位。
+  if (page.viewportSize().width >= 768) {
+    await page.waitForFunction(() => [...document.querySelectorAll('[aria-label="三端协同"] li')].every(card =>
+      getComputedStyle(card).opacity === '1' && getComputedStyle(card).transform === 'none'));
+  }
   const layout = await page.evaluate(() => {
     const hero = document.querySelector('[aria-label="首屏"]');
     const rect = (el) => el.getBoundingClientRect();
@@ -996,14 +1003,23 @@ async function checkSegmentedNav(page, width) {
   const keyboardRing = (node) => node.matches(':focus-visible') &&
     getComputedStyle(node).boxShadow.includes('rgba(37, 99, 235, 0.4) 0px 0px 0px 2px');
   await student.click();
-  const active = await student.evaluate((node) => {
+  const active = await student.evaluate(async (node) => {
+    const pill = node.parentElement.querySelector('.nav-pill');
+    await Promise.all(pill.getAnimations().map(animation => animation.finished));
     const style = getComputedStyle(node);
     const group = getComputedStyle(node.parentElement);
+    const surface = getComputedStyle(pill);
+    const bounds = node.getBoundingClientRect();
+    const highlight = pill.getBoundingClientRect();
     for (let parent = node; parent && parent !== document.body; parent = parent.parentElement) {
       if (getComputedStyle(parent).overflow !== 'visible') return false;
     }
-    return node.getAttribute('aria-current') === 'page' && style.backgroundColor === 'rgb(255, 255, 255)' &&
-      style.borderWidth === '0px' && style.borderRadius === '7px' && style.boxShadow !== 'none' &&
+    // 底色与阴影由滑块承载；滑块必须完全对准当前按钮，且不截获点击。
+    return node.getAttribute('aria-current') === 'page' && style.backgroundColor === 'rgba(0, 0, 0, 0)' &&
+      style.borderWidth === '0px' && style.borderRadius === '7px' && style.outlineStyle === 'none' &&
+      surface.backgroundColor === 'rgb(255, 255, 255)' && surface.boxShadow !== 'none' && surface.borderRadius === '7px' &&
+      surface.opacity === '1' && surface.pointerEvents === 'none' && surface.transitionProperty.includes('transform') &&
+      surface.transitionDuration.split(',')[0] === '0.22s' && ['left', 'right', 'top', 'bottom'].every(edge => Math.abs(bounds[edge] - highlight[edge]) < 0.5) &&
       !node.matches(':focus-visible') && group.borderRadius === '10px' && group.padding === '4px';
   });
   check(`${width} 自查激活态无底边、祖先无裁切`, active);
@@ -1160,11 +1176,109 @@ async function checkStage2Home(page, width, label) {
   check(`stage2 ${label} Slider 支持 Home / End / 双向键`, home === 0 && right > home && end === 100 && left < end, `${home} → ${right} → ${end} → ${left}`);
 }
 
+async function checkWorkspaces(width, height, dark) {
+  const { context, page } = await openPage(width, height);
+  const label = `${width}×${height} ${dark ? '暗夜' : '冷白'}`;
+  const header = page.locator('#app-header');
+  const nav = header.getByRole('navigation', { name: '主导航' });
+  const button = (root, name) => root.getByRole('button', { name });
+  try {
+    await button(header, '切换到暗夜实验室').click();
+    if (!dark) await button(header, '切换到冷白实验室').click();
+    check(`${label} 主题切换及 Hero 完全可见`, await page.locator('[aria-label="首屏"]').evaluate((hero, theme) =>
+      document.documentElement.dataset.theme === theme && [hero, ...hero.children, hero.querySelector('h1'), hero.querySelector('figure')]
+        .every(el => el?.getClientRects().length && getComputedStyle(el).opacity === '1'), dark ? 'dark' : 'light'));
+
+    await button(page, /标准空表与避坑指南/).click();
+    const hub = page.getByRole('dialog', { name: '标准空表与避坑指南' });
+    await button(hub, '通用快捷空表').click();
+    const scenes = hub.locator('#template-scenes');
+    const options = scenes.locator('div:last-child > button');
+    const title = hub.locator('[aria-label="标准空表"] h3');
+    if (width === 390) {
+      const picker = hub.locator('[aria-controls="template-scenes"]');
+      const collapsed = await scenes.isHidden() && await picker.getAttribute('aria-expanded') === 'false';
+      await picker.click();
+      check(`${label} 场景选择器展开`, collapsed && await scenes.isVisible() && await picker.getAttribute('aria-expanded') === 'true');
+      const other = options.and(page.locator('[aria-pressed="false"]')).first();
+      const name = await other.innerText();
+      await other.click();
+      check(`${label} 改选后详情同步并收起`, await scenes.isHidden() && await picker.getAttribute('aria-expanded') === 'false' &&
+        (await picker.innerText()).includes(name) && await title.innerText() === name);
+    } else {
+      const left = await options.first().boundingBox();
+      const right = await title.boundingBox();
+      check(`${label} 左侧九项场景导航`, await scenes.locator('div:last-child > button:visible').count() === 9 && left.x + left.width <= right.x);
+      await hub.locator('[aria-label="非套话写作骨架"]').scrollIntoViewIfNeeded();
+      check(`${label} 详情滚动时左栏不动`, (await title.boundingBox()).y < right.y && Math.abs((await options.first().boundingBox()).y - left.y) < 1);
+    }
+    check(`${label} 五项避坑提示`, await hub.locator('[aria-label="最易被退回的 5 个坑"] ol > li:visible').count() === 5);
+    await page.keyboard.press('Escape');
+    await hub.waitFor({ state: 'hidden' });
+    check(`${label} Esc 关闭指南`, await hub.isHidden());
+
+    await button(nav, /自查/).click();
+    const manual = page.locator('[aria-controls="scenario-pick-list"]');
+    await button(page, '手动指定场景').click();
+    check(`${label} 自查空态展开手动指定场景`, await manual.getAttribute('aria-expanded') === 'true' && await page.locator('#scenario-pick-list button').first().isVisible());
+    await button(nav, /班委/).click();
+    const steps = page.locator('[aria-label="三步完成批审"] > li:visible');
+    await steps.first().waitFor();
+    check(`${label} 批审空态三步`, await steps.count() === 3);
+    await button(nav, /学工/).click();
+    const example = page.getByRole('region', { name: '四维编译示例' });
+    await example.scrollIntoViewIfNeeded();
+    const write = button(page, /^写入本院标准/);
+    check(`${label} 学工示例标签、虚线及禁用写入`, await example.getByText(/示例预览.*导入通知后自动替换/).isVisible() &&
+      await example.evaluate(el => getComputedStyle(el).borderStyle === 'dashed') && await write.isVisible() && await write.isDisabled());
+    await page.locator('#affairs-notice').fill('申请理由不少于 200 字，出生年月统一用 2005年04月。');
+    await example.waitFor({ state: 'hidden' });
+    check(`${label} 填写通知后示例消失`, await example.isHidden());
+
+    await button(header, /返回首页/).click();
+    await button(page, /先用翻车样表试一把/).click();
+    const toolbar = documentToolbar(page);
+    const preview = page.locator('[aria-label="文档表格预览"]');
+    await preview.locator('table').first().scrollIntoViewIfNeeded();
+    const standard = await button(header, '本表检查标准').innerText();
+    const inline = await button(toolbar, /^改选场景/).innerText();
+    check(`${label} 全局与内联标准一致`, inline === '自动 · 国奖/助学金' && standard === `本表：${inline}`, `${standard} / ${inline}`);
+    check(`${label} 文档与预览无横向溢出`, await preview.evaluate(root => {
+      for (let el = root.querySelector('table').parentElement; el; el = el.parentElement) {
+        if (el.scrollWidth > el.clientWidth + 1) return false;
+      }
+      return true;
+    }));
+    if (width === 390) await page.locator('[aria-label="视图切换"]').getByText('问题清单').click();
+    const repair = button(toolbar, '一键无损修复');
+    await page.mouse.move(0, 0);
+    const primary = await repair.evaluate(el => getComputedStyle(el).backgroundColor);
+    await repair.click();
+    await page.mouse.move(0, 0);
+    await page.getByRole('img', { name: '合规总分 100 / 100' }).waitFor();
+    const main = button(page.locator('[aria-label="满分完成"]'), '导出规范 .docx');
+    await main.scrollIntoViewIfNeeded();
+    const secondary = button(toolbar, '导出 .docx');
+    const count = await page.locator('button:visible:enabled').evaluateAll((buttons, color) =>
+      buttons.filter(el => getComputedStyle(el).backgroundColor === color).length, primary);
+    check(`${label} 100 分唯一主导出，工具栏导出为次按钮`, count === 1 && await main.isEnabled() &&
+      await main.evaluate((el, color) => getComputedStyle(el).backgroundColor === color, primary) && await secondary.isVisible() &&
+      await secondary.isEnabled() && await secondary.evaluate(el => parseFloat(getComputedStyle(el).borderWidth) > 0), `主按钮 ${count}`);
+  } finally {
+    await context.close();
+  }
+}
+
+for (const [width, height] of [[1280, 712], [1440, 900], [390, 844]]) {
+  for (const dark of [false, true]) await checkWorkspaces(width, height, dark);
+}
+
 // 每档首页使用独立 context，桌面完整流程不会继承旧验收的规则或草稿。
-for (const [width, height] of [[1440, 900], [1280, 800], [390, 844], [1024, 900], [1920, 1080]]) {
+for (const [width, height] of [[1440, 900], [1280, 800], [1280, 712], [390, 844], [1024, 900], [1920, 1080]]) {
   const { context, page } = await openStage2Page(width, height);
   await page.goto(BASE, { waitUntil: 'networkidle' });
-  await checkStage2Home(page, width, String(width));
+  const label = height === 712 ? `${width}x${height}` : String(width);
+  await checkStage2Home(page, height === 712 ? label : width, label);
   if (width !== 1440) {
     await context.close();
     continue;
@@ -1172,7 +1286,14 @@ for (const [width, height] of [[1440, 900], [1280, 800], [390, 844], [1024, 900]
 
   const tokens = await page.evaluate(() => {
     const style = getComputedStyle(document.documentElement);
-    return Object.fromEntries(['--bg', '--ink', '--accent', '--signal'].map((name) => [name, style.getPropertyValue(name).trim().toUpperCase()]));
+    // 同一颜色可能以 RGB 通道变量或十六进制声明，比较浏览器解析后的精确色值。
+    const paint = document.createElement('canvas').getContext('2d');
+    return Object.fromEntries(['--bg', '--ink', '--accent', '--signal'].map(name => {
+      const value = style.getPropertyValue(name).trim();
+      paint.fillStyle = 'transparent';
+      paint.fillStyle = value;
+      return [name, paint.fillStyle.toUpperCase()];
+    }));
   });
   check('stage2 root 冷白 / 墨色 / 电光蓝 tokens', tokens['--bg'] === '#F7F9FC' && tokens['--ink'] === '#0F172A' && tokens['--accent'] === '#2563EB' && tokens['--signal'] === tokens['--accent'], JSON.stringify(tokens));
   const faviconHref = await page.locator('link[rel~="icon"]').first().getAttribute('href');
@@ -1187,6 +1308,9 @@ for (const [width, height] of [[1440, 900], [1280, 800], [390, 844], [1024, 900]
   await page.getByRole('button', { name: /先用翻车样表试一把/ }).click();
   await waitStage2Diagnosis(page);
 
+  // 诊断可能先于浏览器派发首帧的 animationstart 完成。
+  await page.waitForFunction(() => window.__stage2Animations.some(event => event.classes.includes('inspection-scan')),
+    undefined, { timeout: 3000 });
   const scan = await page.evaluate(() => {
     const element = document.querySelector('.inspection-scan');
     const style = element && getComputedStyle(element, '::after');
